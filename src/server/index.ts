@@ -9,6 +9,8 @@ import { buildPositionsView } from "./portfolio.js";
 import { getQuotes, getKlines, searchStocks } from "./quotes.js";
 import { getStoredKlines, syncKlines } from "./klines.js";
 import { normalizeCode } from "../shared/codes.js";
+import { buildRulesView } from "./signals.js";
+import { runBacktest, type BacktestParams } from "./backtest.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUB = path.join(__dirname, "..", "public");
@@ -141,6 +143,38 @@ export function createApp(): express.Express {
       }
       const rows = getStoredKlines(norm.code);
       res.json({ code: norm.code, name: null, rows, sync });
+    }),
+  );
+
+  // ---------- 风控信号 ----------
+  app.get(
+    "/api/rules",
+    wrap(async (_req, res) => {
+      res.json(await buildRulesView());
+    }),
+  );
+
+  // ---------- 回测 ----------
+  app.post(
+    "/api/backtest",
+    wrap(async (req, res) => {
+      const body = (req.body ?? {}) as Partial<BacktestParams> & { code?: string; count?: number };
+      const norm = normalizeCode(String(body.code ?? ""));
+      if (!norm) {
+        res.status(400).json({ error: `无效的股票代码：${body.code}` });
+        return;
+      }
+      const strategy = body.strategy === "breakout" ? "breakout" : "ma_cross";
+      const initialCapital = Number(body.initialCapital);
+      if (!Number.isFinite(initialCapital) || initialCapital <= 0) {
+        res.status(400).json({ error: "initialCapital 必须为正数" });
+        return;
+      }
+      // 同步最近 800 根日K，回测才有足够样本
+      await syncKlines(norm.code, { count: Math.min(Math.max(body.count ?? 250, 30), 800) });
+      const rows = getStoredKlines(norm.code, 800);
+      const result = runBacktest(rows, { ...body, strategy, initialCapital });
+      res.json({ ...result, code: norm.code });
     }),
   );
 

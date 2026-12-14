@@ -9,6 +9,8 @@ const state = {
   watchlist: [],
   watchQuotes: new Map(), // code -> quote
   kline: { code: null, rows: [], range: 120 },
+  rules: null,
+  backtest: null,
   editingId: null,
   autoTimer: null,
   searchTimer: null,
@@ -472,9 +474,167 @@ async function removeWatch(code) {
   }
 }
 
+// ---------- 风控信号 ----------
+async function loadRules() {
+  try {
+    const res = await fetch("/api/rules");
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    state.rules = await res.json();
+    renderRules();
+  } catch (e) {
+    $("#rules-body").innerHTML = `<div class="empty-hint">风控信号加载失败：${esc(e.message)}</div>`;
+  }
+}
+
+function renderRules() {
+  const el = $("#rules-body");
+  const data = state.rules;
+  if (!data || !data.positions || data.positions.length === 0) {
+    el.innerHTML = `<div class="empty-hint">暂无持仓，添加后这里会显示每只持仓的风控体检结果</div>`;
+    return;
+  }
+  el.innerHTML = data.positions
+    .map((p) => {
+      const badges = p.signals
+        .map((s) => `<span class="signal-badge ${s.severity}" title="${esc(s.rule)}">${esc(s.message)}</span>`)
+        .join("");
+      return `<div class="sig-row">
+        <span class="sig-code"><a class="code-link" data-kline="${esc(p.code)}">${esc(p.code)}</a></span>
+        <span class="muted">${esc(p.name || "")}</span>
+        <span style="flex:1">${badges}</span>
+      </div>`;
+    })
+    .join("");
+  $("#rules-meta").textContent = `体检日期 ${data.today} · 止损阶梯 -3%减30% / -5%减50% / -8%清仓 · 止盈 +8%减半 / +15%清仓 · 单票≤50% · T+1 · 整数手`;
+}
+
+// ---------- 策略回测 ----------
+function fmtSignedPct(p) {
+  if (p == null || Number.isNaN(Number(p))) return "--";
+  const v = Number(p);
+  return `${v > 0 ? "+" : ""}${v.toFixed(2)}%`;
+}
+
+async function runBacktest() {
+  const code = normalizeClient($("#bt-code").value.trim());
+  if (!code) {
+    toast("请输入有效的股票代码，如 SH510500", true);
+    return;
+  }
+  const btn = $("#btn-run-bt");
+  btn.disabled = true;
+  btn.textContent = "回测中…";
+  const resultEl = $("#bt-result");
+  resultEl.style.display = "block";
+  resultEl.textContent = "正在同步日K并回测…";
+  try {
+    const payload = {
+      code,
+      strategy: $("#bt-strategy").value,
+      initialCapital: Number($("#bt-capital").value) || 100000,
+      count: Number($("#bt-count").value) || 250,
+    };
+    const res = await fetch("/api/backtest", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error || `HTTP ${res.status}`);
+    }
+    state.backtest = await res.json();
+    renderBacktest();
+  } catch (e) {
+    resultEl.textContent = "回测失败：" + e.message;
+    state.backtest = null;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "运行回测";
+  }
+}
+
+function renderBacktest() {
+  const bt = state.backtest;
+  const resultEl = $("#bt-result");
+  const summaryEl = $("#bt-summary");
+  if (!bt) {
+    summaryEl.style.display = "none";
+    return;
+  }
+  resultEl.style.display = "none";
+  summaryEl.style.display = "grid";
+  const items = [
+    ["区间", `${bt.startDate || "-"} ~ ${bt.endDate || "-"}`],
+    ["总收益率", fmtSignedPct(bt.totalReturnPercent)],
+    ["最大回撤", `-${bt.maxDrawdownPercent.toFixed(2)}%`],
+    ["买入持有", fmtSignedPct(bt.buyHoldReturnPercent)],
+    ["平仓次数", String(bt.closedTrades)],
+    ["胜率", bt.winRatePercent != null ? `${bt.winRatePercent.toFixed(0)}%` : "—"],
+    ["期末权益", fmtMoney(bt.finalEquity)],
+  ];
+  summaryEl.innerHTML = items
+    .map(([label, value]) => `<div><div class="label">${label}</div><div class="value">${value}</div></div>`)
+    .join("");
+  const retEl = summaryEl.children[1]?.querySelector(".value");
+  if (retEl) retEl.className = "value " + cls(bt.totalReturnPercent);
+  renderEquityChart();
+}
+
+function renderEquityChart() {
+  const bt = state.backtest;
+  const el = document.getElementById("bt-chart");
+  if (!bt || !bt.equity || bt.equity.length < 2) {
+    el.innerHTML = "";
+    return;
+  }
+  const rows = bt.equity;
+  const W = el.clientWidth || 900;
+  const H = 220;
+  const padL = 60, padR = 12, padT = 10, padB = 22;
+  const n = rows.length;
+  const vals = rows.map((r) => r.equity);
+  let vMin = Math.min(...vals, bt.initialCapital);
+  let vMax = Math.max(...vals, bt.initialCapital);
+  const pad = (vMax - vMin) * 0.08 || vMax * 0.02 || 1;
+  vMin -= pad; vMax += pad;
+  const x = (i) => padL + ((W - padL - padR) * i) / (n - 1);
+  const y = (v) => padT + (H - padT - padB) * (1 - (v - vMin) / (vMax - vMin));
+
+  let grid = "";
+  for (let i = 0; i <= 4; i++) {
+    const v = vMin + ((vMax - vMin) * i) / 4;
+    const yy = y(v);
+    grid += `<line x1="${padL}" y1="${yy}" x2="${W - padR}" y2="${yy}" stroke="#21262d" stroke-width="1"/>` +
+      `<text x="${padL - 6}" y="${yy + 4}" fill="#8b949e" font-size="10" text-anchor="end">${Math.round(v).toLocaleString("zh-CN")}</text>`;
+  }
+  const baseY = y(bt.initialCapital);
+  grid += `<line x1="${padL}" y1="${baseY}" x2="${W - padR}" y2="${baseY}" stroke="#8b949e" stroke-dasharray="4 4" stroke-width="1"/>`;
+
+  let path = "";
+  rows.forEach((r, i) => {
+    path += (i === 0 ? "M" : "L") + ` ${x(i).toFixed(1)} ${y(r.equity).toFixed(1)} `;
+  });
+
+  let ticks = "";
+  const step = Math.max(Math.floor(n / 6), 1);
+  for (let i = n - 1; i >= 0; i -= step) {
+    ticks += `<text x="${x(i)}" y="${H - 6}" fill="#8b949e" font-size="10" text-anchor="middle">${rows[i].date.slice(0, 7)}</text>`;
+  }
+
+  const lastVal = rows[n - 1].equity;
+  const lineColor = lastVal >= bt.initialCapital ? "#f85149" : "#3fb950";
+  el.innerHTML = `<svg viewBox="0 0 ${W} ${H}" width="100%" height="${H}" style="display:block">
+    ${grid}
+    <path d="${path}" fill="none" stroke="${lineColor}" stroke-width="1.6"/>
+    ${ticks}
+    <text x="${W - padR}" y="${padT + 8}" fill="#8b949e" font-size="10" text-anchor="end">权益曲线（虚线=本金）</text>
+  </svg>`;
+}
+
 // ---------- 刷新 ----------
 async function refreshAll() {
-  await Promise.all([loadPositions(), loadWatchlist()]);
+  await Promise.all([loadPositions(), loadWatchlist(), loadRules()]);
   if (state.kline.code) await loadKline(state.kline.code);
 }
 
@@ -510,6 +670,7 @@ function bindEvents() {
       e.target.value = "";
     }
   });
+  $("#btn-run-bt").addEventListener("click", runBacktest);
 
   const searchInput = $("#search-input");
   searchInput.addEventListener("input", () => {
@@ -567,7 +728,10 @@ function bindEvents() {
     });
   });
 
-  window.addEventListener("resize", () => renderKlineChart());
+  window.addEventListener("resize", () => {
+    renderKlineChart();
+    renderEquityChart();
+  });
 }
 
 // ---------- 启动 ----------
@@ -575,6 +739,7 @@ async function init() {
   bindEvents();
   // 首屏展示三只示例行情（若自选为空且持仓为空）
   await Promise.all([loadWatchlist(), loadPositions()]);
+  loadRules();
   setupAutoRefresh();
   // 若两者都为空，默认展示 SH510500 的K线便于查看
   if (state.watchlist.length === 0 && state.positions.length === 0) {
