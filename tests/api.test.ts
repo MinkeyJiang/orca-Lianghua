@@ -4,17 +4,21 @@ import { openDb, closeDb } from "../src/server/db.ts";
 import { createApp } from "../src/server/index.ts";
 
 async function startTestApp(opts: { offline?: boolean } = {}) {
+  let app: ReturnType<typeof createApp>;
   closeDb(); // 每个用例独立内存库，避免单例跨用例污染
   openDb({ file: ":memory:" });
   if (opts.offline) {
-    // 离线用例：mock 掉上游日K同步，避免测试期真实联网污染数据
-    const klines = await import("../src/server/klines.ts");
-    const orig = klines.syncKlines;
-    (klines as { syncKlines: typeof orig }).syncKlines = async () => ({
+    // 离线用例：依赖注入假的 syncKlines，避免测试期真实联网污染数据。
+    // ESM 命名导出不可赋值，因此不能直接改模块对象（会 TypeError）。
+    const fakeSync = async (): Promise<
+      Awaited<ReturnType<typeof import("../src/server/klines.ts")["syncKlines"]>>
+    > => ({
       code: "", fetched: 0, inserted: 0, updated: 0, latestDate: null, rangeStart: null, rangeEnd: null,
     });
+    app = createApp({ syncKlines: fakeSync });
+  } else {
+    app = createApp();
   }
-  const app = createApp();
   const server = app.listen(0);
   await new Promise((resolve) => server.once("listening", resolve));
   const addr = server.address();
