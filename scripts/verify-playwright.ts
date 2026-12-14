@@ -5,11 +5,21 @@
  *
  *   pnpm verify:playwright
  */
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { chromium } from "playwright";
+import { chromium } from "@playwright/test";
+
+// Prefer the system Chrome (bundled chromium download is extremely slow here).
+async function launchBrowser() {
+  try {
+    return await chromium.launch({ channel: "chrome" });
+  } catch (e) {
+    console.warn("[verify] system Chrome unavailable, falling back to bundled chromium:", (e as Error).message);
+    return chromium.launch();
+  }
+}
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
@@ -52,7 +62,9 @@ async function main() {
     await waitForServer(BASE);
     console.log("[verify] server up");
 
-    // Seed via API (real state in SQLite)
+    // Seed via API (real state in SQLite). Clean slate first so the check
+    // is deterministic even after manual testing.
+    spawnSync("sqlite3", ["data/dashboard.db", "DELETE FROM positions; DELETE FROM watchlist;"], { cwd: ROOT });
     for (const [code, name, qty, cost] of [
       ["SH510500", "中证500ETF", 10000, 6.2],
       ["HK00700", "腾讯控股", 200, 320],
@@ -73,7 +85,7 @@ async function main() {
       });
     }
 
-    const browser = await chromium.launch();
+    const browser = await launchBrowser();
     const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
     page.on("pageerror", (err) => failures.push(`pageerror: ${err.message}`));
 
@@ -131,8 +143,9 @@ async function main() {
     await page.screenshot({ path: path.join(SHOT_DIR, "dashboard.png"), fullPage: true });
     console.log("[verify] screenshot saved: scratch/shots/dashboard.png");
 
-    // 打开另一只股票的K线（HK00700）
-    await page.locator('#watch-tbody [data-kline="HK00700"]').click();
+    // 打开另一只股票的K线（点击自选表中的 HK00700；若自选无则点持仓表）
+    const klineLink = page.locator('[data-kline="HK00700"]').first();
+    await klineLink.click({ timeout: 15000 });
     await page.waitForFunction(
       () => document.querySelector("#kline-title")?.textContent?.includes("HK00700"),
       { timeout: 30000 },
