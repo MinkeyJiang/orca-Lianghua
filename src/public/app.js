@@ -54,8 +54,9 @@ function signNum(n, digits = 2) {
 function esc(s) {
   return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 }
+/** 北京时间今天（③）：以 UTC+8 折算，避免凌晨把“今天”算成昨天。 */
 function today() {
-  return new Date().toISOString().slice(0, 10);
+  return new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10);
 }
 /** 简单判断 A股/港股/美股是否盘中（按本地时间估算，含周末判断） */
 function inTradingHours() {
@@ -505,7 +506,7 @@ function renderRules() {
       </div>`;
     })
     .join("");
-  $("#rules-meta").textContent = `体检日期 ${data.today} · 止损阶梯 -3%减30% / -5%减50% / -8%清仓 · 止盈 +8%减半 / +15%清仓 · 单票≤50% · T+1 · 整数手`;
+  $("#rules-meta").textContent = `体检日期 ${data.today}（北京时间）· 阶梯仅对 A 股生效：止损 -3%减30% / -5%减50% / -8%清仓 · 止盈 +8%减半 / +15%清仓 · 单票 ≤50% · T+1（债券/货币/黄金/跨境 ETF 为 T+0）· 整数手仅 A 股`;
 }
 
 // ---------- 策略回测 ----------

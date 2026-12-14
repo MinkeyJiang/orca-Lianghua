@@ -1,2 +1,7 @@
 allowBuilds:
-  esbuild: set this to true or false
+  esbuild: true
+  better-sqlite3: true
+onlyBuiltDependencies:
+  - esbuild
+  - better-sqlite3
+

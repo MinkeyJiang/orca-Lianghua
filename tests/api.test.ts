@@ -3,9 +3,17 @@ import assert from "node:assert/strict";
 import { openDb, closeDb } from "../src/server/db.ts";
 import { createApp } from "../src/server/index.ts";
 
-async function startTestApp() {
+async function startTestApp(opts: { offline?: boolean } = {}) {
   closeDb(); // 每个用例独立内存库，避免单例跨用例污染
   openDb({ file: ":memory:" });
+  if (opts.offline) {
+    // 离线用例：mock 掉上游日K同步，避免测试期真实联网污染数据
+    const klines = await import("../src/server/klines.ts");
+    const orig = klines.syncKlines;
+    (klines as { syncKlines: typeof orig }).syncKlines = async () => ({
+      code: "", fetched: 0, inserted: 0, updated: 0, latestDate: null, rangeStart: null, rangeEnd: null,
+    });
+  }
   const app = createApp();
   const server = app.listen(0);
   await new Promise((resolve) => server.once("listening", resolve));
@@ -131,5 +139,71 @@ test("API：参数校验返回 400", async () => {
     assert.ok(body.error);
   } finally {
     server.close();
+  }
+});
+
+test("API：/api/backtest 的 count 真正控制回测窗口（⑦）", async () => {
+  const { server, base } = await startTestApp({ offline: true });
+  try {
+    // 顶置 300 根日K 到内存库，然后分别用 count=40 / count=250 回测
+    const total = 300;
+    const { getDb } = await import("../src/server/db.ts");
+    const ins = getDb().prepare(
+      `INSERT INTO kline_day (code, date, open, high, low, close, volume, source, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
+    const tx = getDb().transaction(() => {
+      let price = 10;
+      for (let i = 0; i < total; i++) {
+        price *= 1.001; // 缓慢上行，保证有金叉
+        const date = new Date(Date.UTC(2025, 0, 1 + i)).toISOString().slice(0, 10);
+        ins.run("SH510500", date, price, price, price, price, 10000, "test", "2026-01-01T00:00:00Z");
+      }
+    });
+    tx();
+
+    const post = async (count: number) => {
+      const res = await fetch(`${base}/api/backtest`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ code: "SH510500", strategy: "ma_cross", initialCapital: 100000, count }),
+      });
+      assert.equal(res.status, 200);
+      return res.json();
+    };
+
+    const small = await post(40);
+    const large = await post(250);
+    // ⑦ 旧行为：count 只影响拉取，回测总是用 800 根 → 两者区间相同；新行为：区间应不同
+    assert.equal(small.startDate, new Date(Date.UTC(2025, 0, total - 40 + 1)).toISOString().slice(0, 10), `count=40 应从第 ${total - 40 + 1} 根开始，实际 ${small.startDate}`);
+    assert.equal(large.startDate, new Date(Date.UTC(2025, 0, total - 250 + 1)).toISOString().slice(0, 10));
+    assert.equal(small.equity.length, 40);
+    assert.equal(large.equity.length, 250);
+    // 品种判定随 code 透传（①）
+    assert.equal(small.instrumentType, "etf");
+  } finally {
+    server.close();
+    closeDb();
+  }
+});
+
+test("API：/api/backtest 校验非法参数", async () => {
+  const { server, base } = await startTestApp();
+  try {
+    const bad = await fetch(`${base}/api/backtest`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ code: "NOPE!", initialCapital: 100000 }),
+    });
+    assert.equal(bad.status, 400);
+    const neg = await fetch(`${base}/api/backtest`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ code: "SH510500", initialCapital: -5 }),
+    });
+    assert.equal(neg.status, 400);
+  } finally {
+    server.close();
+    closeDb();
   }
 });

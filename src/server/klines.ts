@@ -32,8 +32,9 @@ function rowToKlineRow(r: KlineDayRow): KlineRow {
 export function getStoredKlines(code: string, limit = 500): KlineRow[] {
   const norm = normalizeCode(code);
   if (!norm) throw new HttpError(400, `无效的股票代码：${code}`);
+  // 取最近 limit 根（按日期倒序取再正序返回），保证回测窗口从最新数据往回数
   const rows = getDb()
-    .prepare("SELECT * FROM kline_day WHERE code = ? ORDER BY date ASC LIMIT ?")
+    .prepare("SELECT * FROM (SELECT * FROM kline_day WHERE code = ? ORDER BY date DESC LIMIT ?) ORDER BY date ASC")
     .all(norm.code, limit) as KlineDayRow[];
   return rows.map(rowToKlineRow);
 }

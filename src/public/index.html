@@ -261,7 +261,7 @@
 
     <!-- 风控信号 -->
     <section class="card" id="rules-card">
-      <h2>风控信号 <span class="hint" id="rules-meta">止损阶梯 -3%减30% / -5%减50% / -8%清仓 · 止盈 +8%减半 / +15%清仓 · 单票≤50% · T+1 · 整数手</span></h2>
+      <h2>风控信号 <span class="hint" id="rules-meta">阶梯仅对 A 股生效 · 止损：-3% 减30% / -5% 减50% / -8% 清仓 · 止盈：+8% 减半 / +15% 清仓 · 单票 ≤50% · T+1（债券/货币/黄金/跨境 ETF 为 T+0）· 整数手仅 A 股</span></h2>
       <div id="rules-body">
         <div class="empty-hint">加载中…</div>
       </div>
@@ -269,7 +269,7 @@
 
     <!-- 策略回测 -->
     <section class="card" id="backtest-card">
-      <h2>策略回测 <span class="hint">信号T日收盘确认，T+1开盘成交 · 整数手 · 含佣金/印花税</span></h2>
+      <h2>策略回测 <span class="hint">信号T日收盘确认，T+1开盘成交 · 整数手 · 股票含佣金/印花税，ETF 免印花税 · 可配滑点/涨跌停</span></h2>
       <div class="bt-form">
         <div class="fld"><label>股票代码</label><input type="text" id="bt-code" placeholder="SH510500" style="width:130px" /></div>
         <div class="fld"><label>策略</label>

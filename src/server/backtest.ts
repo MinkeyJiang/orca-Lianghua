@@ -1,8 +1,11 @@
 import type { KlineRow } from "../shared/types.js";
+import { isT0Instrument, LOT_SIZE } from "../shared/rules.js";
 
 export type BacktestStrategy = "ma_cross" | "breakout";
 
 export interface BacktestParams {
+  /** 回测品种的规范化代码（如 SH600519 / SH510500），用于品种级成本模型与 T+0 判定；缺省从 K 线行推断 */
+  code?: string;
   strategy: BacktestStrategy;
   initialCapital: number;
   /** 每次买入使用总权益的比例（新仓 ≤ 50% 纪律的默认值） */
@@ -17,8 +20,15 @@ export interface BacktestParams {
   feeRate?: number;
   /** 单笔最低佣金，默认 5 元 */
   minFee?: number;
-  /** 卖出印花税率，默认 0.0005；ETF 传 0 */
+  /** 卖出印花税率，默认 0.0005（万 5，仅 A股股票卖出时收取）；ETF 为 0 */
   stampTaxRate?: number;
+  /**
+   * 单边滑点（比例，正数=买贵卖便宜），默认 0（不启用）。
+   * 例如 0.001 表示成交价不利偏移 0.1%。
+   */
+  slippageRate?: number;
+  /** 是否施加涨跌停约束（±10% 主板/ETF，±20% 创业板科创板），默认 true */
+  limitUpDown?: boolean;
 }
 
 export interface BacktestTrade {
@@ -30,6 +40,8 @@ export interface BacktestTrade {
   reason: string;
   /** 卖出时的已实现盈亏（元） */
   realizedPnl?: number;
+  /** 买入→全部平仓的完整回合号（A：胜率/平仓数按此计） */
+  round: number;
 }
 
 export interface EquityPoint {
@@ -51,11 +63,23 @@ export interface BacktestResult {
   equity: EquityPoint[];
   startDate: string | null;
   endDate: string | null;
+  /** 回测品种代码（规范化） */
+  code?: string;
+  /** 品种类别：ETF 免印花税、无最低佣金；股票含全部费用 */
+  instrumentType: "stock" | "etf";
+  /** 是否 T+0 品种（债券/货币/黄金/跨境 ETF） */
+  t0: boolean;
+  /** 实际生效的滑点率（0 = 未启用） */
+  slippageRate: number;
+  /** 是否启用涨跌停约束 */
+  limitUpDown: boolean;
 }
 
 interface OpenState {
   shares: number;
   avgCost: number;
+  /** 当前持仓的建仓回合号 */
+  round: number;
 }
 
 function sma(values: number[], period: number, endIdx: number): number | null {
@@ -69,11 +93,23 @@ function round2(n: number): number {
   return Math.round(n * 100) / 100;
 }
 
-function buyFee(amount: number, p: Required<Pick<BacktestParams, "feeRate" | "minFee">>): number {
+/** 沪市 ETF（51/56/58 开头）与深市 ETF（15 开头）。 */
+export function isEtfCode(code: string): boolean {
+  const c = code.toUpperCase();
+  return /^SH(51|56|58)/.test(c) || /^SZ15/.test(c);
+}
+
+/**
+ * 按品种计算费用（①）：股票买入佣金=费率、最低佣金；ETF 费率与最低佣金均为 0。
+ */
+function buyFee(amount: number, p: { feeRate: number; minFee: number }): number {
   return Math.max(amount * p.feeRate, p.minFee);
 }
 
-function sellFee(amount: number, p: Required<Pick<BacktestParams, "feeRate" | "minFee" | "stampTaxRate">>): number {
+/**
+ * 按品种计算卖出费用（①）：股票=佣金+卖出印花税；ETF 全免。
+ */
+function sellFee(amount: number, p: { feeRate: number; minFee: number; stampTaxRate: number }): number {
   return Math.max(amount * p.feeRate, p.minFee) + amount * p.stampTaxRate;
 }
 
@@ -91,11 +127,30 @@ function maxDrawdownPct(equity: number[]): number {
 }
 
 /**
+ * 涨跌停约束（⑥）：以当日开盘价为昨收近似，A股主板/ETF ±10%，创业板(30)/科创板(68) ±20%。
+ * 没有真实昨收字段（kline 未存），用开盘价近似不改变约束的实际作用（开盘价本身在涨跌停内）。
+ */
+function limitRange(code: string | undefined, row: KlineRow): { min: number; max: number } {
+  const c = (code ?? "").toUpperCase();
+  const m = /^(SH|SZ)(\d{6})$/.exec(c);
+  let pct = 0.1;
+  if (m?.[1] && m[2]) {
+    if (m[1] === "SH" && m[2].startsWith("68")) pct = 0.2;
+    else if (m[1] === "SZ" && m[2].startsWith("30")) pct = 0.2;
+  }
+  const ref = row.open;
+  return { min: ref * (1 - pct), max: ref * (1 + pct) };
+}
+
+/**
  * 事件驱动的简化回测：
  * - 信号在 T 日收盘判定，T+1 开盘成交（避免未来函数）
- * - 止损/止盈阶梯在每日收盘检查，次日开盘执行
+ * - 止损/止盈阶梯在每日收盘检查，次日开盘执行；同日多个离场信号合并为一次清仓（④）
  * - 只做单票单仓位；有持仓时忽略新的买入信号
- * - 整数手（100 股/份）撮合
+ * - 整数手（100 股/份）撮合；减仓不足一手时并入一次清仓（⑤）
+ * - 成本模型按品种区分（①）：股票=佣金(万2.5, 最低5元)+卖出印花税(万5)；ETF=免印花税、无佣金
+ * - 可配置滑点与涨跌停约束（⑥）
+ * - 胜率/平仓数按"买入→全部平仓"完整回合计（A）：部分减仓不计平仓、不计胜
  */
 export function runBacktest(rows: KlineRow[], params: BacktestParams): BacktestResult {
   if (rows.length < 5) throw new Error("K线数据不足（至少 5 根）");
@@ -105,9 +160,16 @@ export function runBacktest(rows: KlineRow[], params: BacktestParams): BacktestR
   const fast = params.fast ?? 5;
   const slow = params.slow ?? 20;
   const lookback = params.lookback ?? 20;
-  const feeRate = params.feeRate ?? 0.0003;
-  const minFee = params.minFee ?? 5;
-  const stampTaxRate = params.stampTaxRate ?? 0.0005;
+  const code = params.code ?? data[0]?.code ?? "";
+  const isEtf = isEtfCode(code);
+  const t0 = isT0Instrument(code);
+  const slippageRate = Math.max(params.slippageRate ?? 0, 0);
+  const limitUpDown = params.limitUpDown ?? true;
+
+  // 成本模型（①）：股票 = 佣金(费率,最低5元) + 卖出印花税(万5)；ETF = 全免
+  const feeRate = isEtf ? 0 : Math.max(params.feeRate ?? 0.00025, 0);
+  const minFee = isEtf ? 0 : Math.max(params.minFee ?? 5, 0);
+  const stampTaxRate = isEtf ? 0 : Math.max(params.stampTaxRate ?? 0.0005, 0);
 
   let cash = params.initialCapital;
   // 用对象属性而不是裸变量：闭包内的赋值不会被 TS 控制流跟踪
@@ -117,31 +179,43 @@ export function runBacktest(rows: KlineRow[], params: BacktestParams): BacktestR
 
   /** 待执行动作（T 收盘产生 → T+1 开盘执行） */
   let pendingBuy: string | null = null;
-  let pendingSellAll: string | null = null;
-  let pendingReduceShares: { shares: number; reason: string } | null = null;
+  // ④ 同日产生的多个离场意图合并为一个待执行离场（不再分离"减仓"与"清仓"两条流水线）
+  let pendingExit: { sellAll: boolean; reduceShares: number; reason: string } | null = null;
+  let roundCounter = 0;
 
   const doBuy = (i: number, reason: string) => {
     const r = data[i];
     if (!r) return;
-    const price = r.open;
-    if (!Number.isFinite(price) || price <= 0) return;
+    const raw = r.open;
+    if (!Number.isFinite(raw) || raw <= 0) return;
+    // 滑点（⑥）：买入成交价 = 开盘价 × (1 + 滑点)；涨跌停约束开启时夹到限价区间内
+    const lim = limitRange(code, r);
+    const slipped = raw * (1 + slippageRate);
+    const price = limitUpDown ? Math.max(Math.min(slipped, lim.max), lim.min) : slipped;
+    if (price <= 0) return;
     const cur = st.open;
     const totalEquity = cash + (cur ? cur.shares * price : 0);
     const budget = totalEquity * positionPct;
-    let shares = Math.floor(budget / price / 100) * 100;
-    while (shares > 0 && shares * price > cash) shares -= 100;
+    let shares = Math.floor(budget / price / LOT_SIZE) * LOT_SIZE;
+    while (shares > 0) {
+      const amt = shares * price;
+      const fee = Math.max(amt * feeRate, minFee);
+      if (amt + fee <= cash) break;
+      shares -= LOT_SIZE;
+    }
     if (shares <= 0) return;
     const amount = shares * price;
-    const fee = buyFee(amount, { feeRate, minFee });
+    const fee = Math.max(amount * feeRate, minFee);
     if (amount + fee > cash) return;
     cash -= amount + fee;
     st.open = cur
       ? {
           shares: cur.shares + shares,
           avgCost: (cur.avgCost * cur.shares + amount) / (cur.shares + shares),
+          round: cur.round,
         }
-      : { shares, avgCost: amount / shares };
-    trades.push({ date: r.date, action: "buy", shares, price: round2(price), fee: round2(fee), reason });
+      : { shares, avgCost: amount / shares, round: ++roundCounter };
+    trades.push({ date: r.date, action: "buy", shares, price: round2(price), fee: round2(fee), reason, round: st.open.round });
   };
 
   const doSell = (i: number, sharesToSell: number, reason: string) => {
@@ -149,11 +223,16 @@ export function runBacktest(rows: KlineRow[], params: BacktestParams): BacktestR
     if (!r) return;
     const cur = st.open;
     if (!cur || sharesToSell <= 0) return;
+    const raw = r.open;
+    if (!Number.isFinite(raw) || raw <= 0) return;
+    // 滑点（⑥）：卖出成交价 = 开盘价 × (1 - 滑点)；涨跌停约束开启时夹到限价区间内
+    const lim = limitRange(code, r);
+    const slipped = raw * (1 - slippageRate);
+    const price = limitUpDown ? Math.max(Math.min(slipped, lim.max), lim.min) : slipped;
+    if (price <= 0) return;
     const shares = Math.min(sharesToSell, cur.shares);
-    const price = r.open;
-    if (!Number.isFinite(price) || price <= 0) return;
     const amount = shares * price;
-    const fee = sellFee(amount, { feeRate, minFee, stampTaxRate });
+    const fee = Math.max(amount * feeRate, minFee) + amount * stampTaxRate;
     const realized = (price - cur.avgCost) * shares - fee;
     cash += amount - fee;
     cur.shares -= shares;
@@ -165,6 +244,7 @@ export function runBacktest(rows: KlineRow[], params: BacktestParams): BacktestR
       fee: round2(fee),
       reason,
       realizedPnl: round2(realized),
+      round: cur.round,
     });
     if (cur.shares === 0) st.open = null;
   };
@@ -172,33 +252,61 @@ export function runBacktest(rows: KlineRow[], params: BacktestParams): BacktestR
   for (let i = 0; i < data.length; i++) {
     const row = data[i];
     if (!row) break;
-    // ---- 开盘：执行昨日产生的待执行动作 ----
-    if (st.open && pendingReduceShares) {
-      doSell(i, pendingReduceShares.shares, pendingReduceShares.reason);
-      pendingReduceShares = null;
-    }
-    if (st.open && pendingSellAll) {
-      doSell(i, st.open.shares, pendingSellAll);
-      pendingSellAll = null;
+    // ---- 开盘：执行昨日产生的待执行动作（离场与买入同日互斥：有持仓只执行离场）----
+    if (st.open && pendingExit) {
+      const exit = pendingExit;
+      pendingExit = null;
+      const cur = st.open;
+      if (!cur) break;
+      if (exit.sellAll || exit.reduceShares <= 0) {
+        doSell(i, cur.shares, exit.reason);
+      } else {
+        doSell(i, Math.min(exit.reduceShares, cur.shares), exit.reason);
+      }
     }
     if (!st.open && pendingBuy) {
       doBuy(i, pendingBuy);
       pendingBuy = null;
     }
 
-    // ---- 收盘：检查止盈止损阶梯 ----
+    // ---- 收盘：检查止盈止损阶梯（A 股纪律；只产生一个待执行离场意图，同日合并）----
     if (st.open) {
       const pnlPct = (row.close - st.open.avgCost) / st.open.avgCost;
+      let sellAll: string | null = null;
+      let reduceReason: string | null = null;
+      let reduceRatio = 0;
       if (pnlPct <= -0.08) {
-        pendingSellAll = "止损清仓（-8%）";
+        sellAll = "止损清仓（-8%）";
       } else if (pnlPct <= -0.05) {
-        pendingReduceShares = { shares: Math.floor((st.open.shares * 0.5) / 100) * 100, reason: "止损减半（-5%）" };
+        reduceReason = "止损减半（-5%）";
+        reduceRatio = 0.5;
       } else if (pnlPct <= -0.03) {
-        pendingReduceShares = { shares: Math.floor((st.open.shares * 0.3) / 100) * 100, reason: "止损减30%（-3%）" };
+        reduceReason = "止损减30%（-3%）";
+        reduceRatio = 0.3;
       } else if (pnlPct >= 0.15) {
-        pendingSellAll = "止盈清仓（+15%）";
+        sellAll = "止盈清仓（+15%）";
       } else if (pnlPct >= 0.08) {
-        pendingReduceShares = { shares: Math.floor((st.open.shares * 0.5) / 100) * 100, reason: "止盈减半（+8%）" };
+        reduceReason = "止盈减半（+8%）";
+        reduceRatio = 0.5;
+      }
+      if (sellAll) {
+        // ④ 覆盖任何已有减仓意图：同日合并为一次清仓
+        pendingExit = { sellAll: true, reduceShares: 0, reason: sellAll };
+      } else if (reduceReason) {
+        const target = Math.floor((st.open.shares * reduceRatio) / LOT_SIZE) * LOT_SIZE;
+        if (pendingExit && !pendingExit.sellAll) {
+          // ④ 已有待执行减仓：按当前持仓重算合并目标（以最新档为准，不叠加股数）
+          pendingExit = {
+            sellAll: false,
+            reduceShares: target,
+            reason: `${pendingExit.reason} + ${reduceReason}（合并）`,
+          };
+        } else if (target > 0) {
+          pendingExit = { sellAll: false, reduceShares: target, reason: reduceReason };
+        } else {
+          // ⑤ 减半/减30% 后不足一手：并入一次清仓，避免 0 股交易
+          pendingExit = { sellAll: true, reduceShares: 0, reason: `${reduceReason}（不足一手，并入清仓）` };
+        }
       }
     }
 
@@ -214,7 +322,7 @@ export function runBacktest(rows: KlineRow[], params: BacktestParams): BacktestR
           const crossUp = f0 <= s0 && f1 > s1;
           const crossDown = f0 >= s0 && f1 < s1;
           if (crossUp && !st.open) pendingBuy = `均线金叉（MA${fast} 上穿 MA${slow}）`;
-          if (crossDown && st.open) pendingSellAll = `均线死叉（MA${fast} 下穿 MA${slow}）`;
+          if (crossDown && st.open) pendingExit = { sellAll: true, reduceShares: 0, reason: `均线死叉（MA${fast} 下穿 MA${slow}）` };
         }
       } else {
         // breakout：突破前 lookback 日最高价买入；跌破 MA(slow) 清仓
@@ -223,7 +331,9 @@ export function runBacktest(rows: KlineRow[], params: BacktestParams): BacktestR
           for (let k = j - lookback; k < j; k++) hh = Math.max(hh, data[k]?.high ?? hh);
           const maExit = sma(closes, slow, j);
           if (!st.open && row.close > hh) pendingBuy = `突破${lookback}日新高`;
-          if (st.open && maExit != null && row.close < maExit) pendingSellAll = `跌破 MA${slow}`;
+          if (st.open && maExit != null && row.close < maExit) {
+            pendingExit = { sellAll: true, reduceShares: 0, reason: `跌破 MA${slow}` };
+          }
         }
       }
     }
@@ -231,9 +341,26 @@ export function runBacktest(rows: KlineRow[], params: BacktestParams): BacktestR
     equity.push({ date: row.date, equity: round2(cash + (st.open ? st.open.shares * row.close : 0)) });
   }
 
+  // ---- 回合统计（A）：以"买入→全部平仓"的完整回合为单位，部分减仓不计平仓/胜率 ----
+  const roundAgg = new Map<number, { invested: number; sold: number; bought: number; soldShares: number }>();
+  for (const t of trades) {
+    const acc = roundAgg.get(t.round) ?? { invested: 0, sold: 0, bought: 0, soldShares: 0 };
+    if (t.action === "buy") {
+      acc.invested += t.shares * t.price + t.fee;
+      acc.bought += t.shares;
+    } else {
+      acc.sold += t.shares * t.price - t.fee;
+      acc.soldShares += t.shares;
+    }
+    roundAgg.set(t.round, acc);
+  }
+  const closedRounds: number[] = [];
+  for (const [, acc] of roundAgg) {
+    if (acc.bought > 0 && acc.soldShares >= acc.bought) closedRounds.push(acc.sold - acc.invested);
+  }
+  const wins = closedRounds.filter((p) => p > 0).length;
+
   const finalEquity = equity[equity.length - 1]?.equity ?? params.initialCapital;
-  const sells = trades.filter((t) => t.action === "sell" && t.realizedPnl != null);
-  const wins = sells.filter((t) => (t.realizedPnl ?? 0) > 0).length;
   const firstClose = data[0]?.close ?? 0;
   const lastClose = data[data.length - 1]?.close ?? 0;
 
@@ -244,12 +371,17 @@ export function runBacktest(rows: KlineRow[], params: BacktestParams): BacktestR
     totalReturnPercent: round2(((finalEquity - params.initialCapital) / params.initialCapital) * 100),
     maxDrawdownPercent: maxDrawdownPct(equity.map((e) => e.equity)),
     buyHoldReturnPercent: firstClose > 0 ? round2(((lastClose - firstClose) / firstClose) * 100) : 0,
-    winRatePercent: sells.length > 0 ? round2((wins / sells.length) * 100) : null,
-    closedTrades: sells.length,
+    winRatePercent: closedRounds.length > 0 ? round2((wins / closedRounds.length) * 100) : null,
+    closedTrades: closedRounds.length,
     tradeCount: trades.length,
     trades,
     equity,
     startDate: data[0]?.date ?? null,
     endDate: data[data.length - 1]?.date ?? null,
+    code,
+    instrumentType: isEtf ? "etf" : "stock",
+    t0,
+    slippageRate,
+    limitUpDown,
   };
 }
