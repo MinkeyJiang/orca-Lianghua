@@ -1,0 +1,176 @@
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import express from "express";
+import type { NextFunction, Request, Response } from "express";
+import { openDb, closeDb, dbPath } from "./db.js";
+import * as positions from "./positions.js";
+import * as watchlist from "./watchlist.js";
+import { buildPositionsView } from "./portfolio.js";
+import { getQuotes, getKlines, searchStocks } from "./quotes.js";
+import { getStoredKlines, syncKlines } from "./klines.js";
+import { normalizeCode } from "../shared/codes.js";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const PUB = path.join(__dirname, "..", "public");
+
+export function createApp(): express.Express {
+  const app = express();
+  app.use(express.json());
+  app.use(express.static(PUB));
+
+  const wrap =
+    (fn: (req: Request, res: Response) => Promise<unknown>) =>
+    (req: Request, res: Response, next: NextFunction) => {
+      fn(req, res).catch(next);
+    };
+
+  // ---------- 持仓 CRUD ----------
+  app.get(
+    "/api/positions",
+    wrap(async (_req, res) => {
+      const view = await buildPositionsView();
+      res.json(view);
+    }),
+  );
+
+  app.post(
+    "/api/positions",
+    wrap(async (req, res) => {
+      const created = positions.createPosition(req.body ?? {});
+      res.status(201).json(created);
+    }),
+  );
+
+  app.put(
+    "/api/positions/:id",
+    wrap(async (req, res) => {
+      const updated = positions.updatePosition(Number(req.params.id), req.body ?? {});
+      res.json(updated);
+    }),
+  );
+
+  app.delete(
+    "/api/positions/:id",
+    wrap(async (req, res) => {
+      res.json(positions.deletePosition(Number(req.params.id)));
+    }),
+  );
+
+  // ---------- 自选 ----------
+  app.get(
+    "/api/watchlist",
+    wrap(async (_req, res) => {
+      res.json(watchlist.listWatchlist());
+    }),
+  );
+
+  app.post(
+    "/api/watchlist",
+    wrap(async (req, res) => {
+      const { code, name } = req.body ?? {};
+      const item = watchlist.addWatch(String(code ?? ""), typeof name === "string" ? name : "");
+      // Best-effort: backfill the display name from a live quote.
+      if (!item.name) {
+        try {
+          const { quotes } = await getQuotes([item.code]);
+          const q = quotes.find((x) => x.code.toUpperCase() === item.code.toUpperCase());
+          if (q?.name && q.name !== "---") {
+            watchlist.updateWatchName(item.code, q.name);
+            item.name = q.name;
+          }
+        } catch {
+          // ignore; name stays empty
+        }
+      }
+      res.status(201).json(item);
+    }),
+  );
+
+  app.delete(
+    "/api/watchlist/:key",
+    wrap(async (req, res) => {
+      res.json(watchlist.removeWatch(req.params.key as string));
+    }),
+  );
+
+  // ---------- 行情 ----------
+  app.get(
+    "/api/quotes",
+    wrap(async (req, res) => {
+      const codesParam = String(req.query.codes ?? "").trim();
+      if (!codesParam) {
+        res.json({ quotes: [], failed: [] });
+        return;
+      }
+      const codes = codesParam.split(",").map((c) => c.trim()).filter(Boolean);
+      res.json(await getQuotes(codes));
+    }),
+  );
+
+  app.get(
+    "/api/search",
+    wrap(async (req, res) => {
+      const key = String(req.query.key ?? "");
+      res.json(await searchStocks(key));
+    }),
+  );
+
+  // ---------- 日K ----------
+  app.get(
+    "/api/klines/:code",
+    wrap(async (req, res) => {
+      const norm = normalizeCode(String(req.params.code ?? ""));
+      if (!norm) {
+        res.status(400).json({ error: `无效的股票代码：${req.params.code}` });
+        return;
+      }
+      // Incremental refresh from upstream, then serve the merged store.
+      let sync;
+      try {
+        sync = await syncKlines(norm.code, { count: 120 });
+      } catch (err) {
+        // Serve whatever we have locally; report sync failure.
+        const rows = getStoredKlines(norm.code);
+        res.json({
+          code: norm.code,
+          name: null,
+          rows,
+          syncError: String((err as Error).message ?? err),
+        });
+        return;
+      }
+      const rows = getStoredKlines(norm.code);
+      res.json({ code: norm.code, name: null, rows, sync });
+    }),
+  );
+
+  app.get(
+    "/api/health",
+    wrap(async (_req, res) => {
+      res.json({ ok: true, db: dbPath(), time: new Date().toISOString() });
+    }),
+  );
+
+  // JSON error handler
+  app.use((err: Error, _req: Request, res: Response, _next: NextFunction) => {
+    const status = (err as { status?: number }).status ?? 500;
+    if (status >= 500) console.error("[api:error]", err);
+    res.status(status).json({ error: err.message || "服务器内部错误" });
+  });
+
+  return app;
+}
+
+export function main(): void {
+  const port = Number(process.env.PORT || 3000);
+  openDb();
+  const app = createApp();
+  app.listen(port, () => {
+    console.log(`[stock-dashboard] listening on http://localhost:${port}`);
+    console.log(`[stock-dashboard] sqlite: ${dbPath()}`);
+  });
+}
+
+if (process.argv[1] && import.meta.url.endsWith(path.basename(process.argv[1]))) {
+  main();
+}
