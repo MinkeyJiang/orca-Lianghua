@@ -31,6 +31,13 @@ function fmtPct(p) {
   const sign = v > 0 ? "+" : "";
   return `${sign}${v.toFixed(2)}%`;
 }
+/** 输入已是百分数（5.89 表示 +5.89%），不再乘 100。 */
+function fmtPctValue(p) {
+  if (p == null || Number.isNaN(Number(p))) return "--";
+  const v = Number(p);
+  const sign = v > 0 ? "+" : "";
+  return `${sign}${v.toFixed(2)}%`;
+}
 function cls(v) {
   const n = Number(v);
   if (!Number.isFinite(n) || n === 0) return "flat";
@@ -115,7 +122,7 @@ function renderPositions() {
           <td class="num ${pctCls}">${q ? fmtPct(q.percent) : "—"}</td>
           <td class="num">${p.marketValue != null ? fmtMoney(p.marketValue) : "—"}</td>
           <td class="num ${cls(p.pnl)}">${signNum(p.pnl)}</td>
-          <td class="num ${cls(p.pnlPercent)}">${p.pnlPercent != null ? fmtPct(p.pnlPercent / 100) : "—"}</td>
+          <td class="num ${cls(p.pnlPercent)}">${p.pnlPercent != null ? fmtPctValue(p.pnlPercent) : "—"}</td>
           <td class="num pct-cell">${p.weightPercent != null ? p.weightPercent.toFixed(2) + "%" : "—"}${weightBar}</td>
           <td>
             <button class="ghost" data-edit="${p.id}" title="编辑">✎</button>
@@ -133,7 +140,7 @@ function renderPositions() {
     $("#sum-cost").textContent = fmtMoney(s.totalCost);
     $("#sum-pnl").textContent = signNum(s.totalPnl);
     $("#sum-pnl").className = "value " + cls(s.totalPnl);
-    $("#sum-pnl-pct").textContent = s.totalPnlPercent ? fmtPct(s.totalPnlPercent / 100) : "0.00%";
+    $("#sum-pnl-pct").textContent = s.totalPnlPercent ? fmtPctValue(s.totalPnlPercent) : "0.00%";
     $("#sum-pnl-pct").className = "value " + cls(s.totalPnlPercent);
     const miss = s.missingQuoteCodes || [];
     $("#positions-meta").textContent = miss.length

@@ -125,6 +125,25 @@ async function main() {
       failures.push(`SH510500 现价异常: "${shPrice}"`);
     }
 
+    // 盈亏% 契约断言：页面显示的盈亏%必须等于 (现价-成本)/成本*100（±0.05）。
+    // 回归防护：曾出现前端对已是百分数的字段再除以100导致数值缩小100倍的 bug。
+    const apiRes = await fetch(`${BASE}/api/positions`);
+    const apiData = await apiRes.json();
+    for (const p of apiData.positions) {
+      if (!p.quote || !p.quote.now) continue;
+      const expectedPct = ((p.quote.now - p.costPrice) / p.costPrice) * 100;
+      const displayed = await page
+        .locator("#positions-tbody tr", { hasText: p.code })
+        .locator("td")
+        .nth(9)
+        .innerText();
+      const shown = Number(String(displayed).replace(/[%+]/g, ""));
+      console.log(`[verify] ${p.code} pnl% shown=${shown} expected=${expectedPct.toFixed(2)}`);
+      if (Number.isNaN(shown) || Math.abs(shown - expectedPct) > 0.05) {
+        failures.push(`${p.code} 盈亏%显示异常：页面 ${displayed}，应约 ${expectedPct.toFixed(2)}%`);
+      }
+    }
+
     // 自选表
     const watchText = await page.locator("#watch-tbody").innerText();
     for (const code of ["SZ000651", "USQQQ"]) {

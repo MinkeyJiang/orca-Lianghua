@@ -48,7 +48,8 @@ export async function buildPositionsView(): Promise<PositionsResponse> {
       quote: q,
       marketValue: marketValue != null ? round2(marketValue) : null,
       pnl: pnl != null ? round2(pnl) : null,
-      pnlPercent: pnlPercent != null ? round2(pnlPercent * 100) / 100 : null,
+      // 契约：pnlPercent 是"已乘100的百分数"（5.89 表示 +5.89%），保留两位小数
+      pnlPercent: pnlPercent != null ? Math.round(pnlPercent * 10000) / 100 : null,
       weightPercent: null,
     };
   });

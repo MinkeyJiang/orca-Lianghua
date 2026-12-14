@@ -85,6 +85,8 @@ export interface PositionsResponse {
   summary: PortfolioSummary;
 }
 
+/** 百分比字段单位约定：pnlPercent / totalPnlPercent / weightPercent 均为"已乘100的百分数"（5.89 表示 +5.89%）；stock-api 的 quote.percent 为小数（0.01 表示 1%）。前端展示时两者不可混用。 */
+
 /** Normalized code rules enforced on input. */
 export type Market = "SH" | "SZ" | "HK" | "US";
 
