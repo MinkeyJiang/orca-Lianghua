@@ -40,6 +40,36 @@ test("日K：同日期覆盖更新（收盘价变化）", () => {
   assert.equal(rows[0].close, 6.55);
 });
 
+test("日K：数据超过 limit 时返回最近 N 根且按日期升序", () => {
+  // 预置 30 根日K（2026-01-01 ~ 2026-01-30），只取最近 10 根
+  const total = 30;
+  const limit = 10;
+  for (let i = 0; i < total; i++) {
+    const date = new Date(Date.UTC(2026, 0, 1 + i)).toISOString().slice(0, 10);
+    upsertRow("SH510500", date, 1 + i);
+  }
+  const rows = getStoredKlines("SH510500", limit);
+  assert.equal(rows.length, limit);
+  // 必须是最近的 N 根（2026-01-21 ~ 2026-01-30），而不是库内最早的 N 根
+  assert.equal(rows[0].date, "2026-01-21");
+  assert.equal(rows[limit - 1].date, "2026-01-30");
+  // 且按日期升序返回
+  for (let i = 1; i < rows.length; i++) {
+    assert.ok(rows[i - 1].date < rows[i].date, `日期应升序：${rows[i - 1].date} < ${rows[i].date}`);
+  }
+});
+
+test("日K：数据不超过 limit 时返回全部并按日期升序", () => {
+  for (let i = 0; i < 5; i++) {
+    const date = new Date(Date.UTC(2026, 0, 1 + i)).toISOString().slice(0, 10);
+    upsertRow("SH510500", date, 1 + i);
+  }
+  const rows = getStoredKlines("SH510500", 10);
+  assert.equal(rows.length, 5);
+  assert.equal(rows[0].date, "2026-01-01");
+  assert.equal(rows[4].date, "2026-01-05");
+});
+
 test("日K：syncKlines 对非法代码报错", async () => {
   await assert.rejects(() => syncKlines("BAD_CODE_1"), /无效的股票代码/);
 });
