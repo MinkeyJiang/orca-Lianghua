@@ -15,7 +15,11 @@ import { runBacktest, type BacktestParams } from "./backtest.js";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUB = path.join(__dirname, "..", "public");
 
-export function createApp(): express.Express {
+export function createApp(
+  deps: { syncKlines?: typeof syncKlines } = {},
+): express.Express {
+  // 依赖注入：测试可传入假的 syncKlines，避免对 ESM 命名导出赋值（不可行）
+  const syncKlinesFn = deps.syncKlines ?? syncKlines;
   const app = express();
   app.use(express.json());
   app.use(express.static(PUB));
@@ -129,7 +133,7 @@ export function createApp(): express.Express {
       // Incremental refresh from upstream, then serve the merged store.
       let sync;
       try {
-        sync = await syncKlines(norm.code, { count: 120 });
+        sync = await syncKlinesFn(norm.code, { count: 120 });
       } catch (err) {
         // Serve whatever we have locally; report sync failure.
         const rows = getStoredKlines(norm.code);
@@ -170,10 +174,22 @@ export function createApp(): express.Express {
         res.status(400).json({ error: "initialCapital 必须为正数" });
         return;
       }
-      // 同步最近 800 根日K，回测才有足够样本
-      await syncKlines(norm.code, { count: Math.min(Math.max(body.count ?? 250, 30), 800) });
-      const rows = getStoredKlines(norm.code, 800);
-      const result = runBacktest(rows, { ...body, strategy, initialCapital });
+      // ⑦ count 真正控制回测窗口：同步并读取同一窗口（30~800），不再硬编码 800
+      const count = Math.min(Math.max(Number(body.count) || 250, 30), 800);
+      try {
+        await syncKlinesFn(norm.code, { count });
+      } catch (err) {
+        // 同步失败时若本地已有足够历史则降级继续（与 /api/klines 行为一致）
+        const stored = getStoredKlines(norm.code, count);
+        if (stored.length < 5) {
+          res.status(502).json({
+            error: `日K获取失败且本地数据不足：${norm.code}（${(err as Error).message ?? err}）`,
+          });
+          return;
+        }
+      }
+      const rows = getStoredKlines(norm.code, count);
+      const result = runBacktest(rows, { ...body, code: norm.code, strategy, initialCapital });
       res.json({ ...result, code: norm.code });
     }),
   );
