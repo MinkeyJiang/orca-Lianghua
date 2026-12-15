@@ -309,7 +309,86 @@ test("回测：涨跌停约束夹住超限成交价，可配置关闭（⑥）",
   assert.equal(unclamped.limitUpDown, false);
 });
 
-// ---------- ② T+0 品种回测标记 ----------
+// ---------- 复验②：阶梯每档每回合只触发一次，清仓后新买入重新武装 ----------
+
+test("回测：价格停在同一档位区间多日，该档只触发一次（复验②）", () => {
+  // 复现行：+8%~+15% 带内停留 8 天，旧实现 +8% 档每天重复减半（8 次连减到只剩零头）
+  const closes = [10, 10, 10, 10, 10.5, 11.5, 12.6, 12.6, 12.6, 12.6, 12.6, 12.6, 12.6, 12.6, 12.6];
+  const rows: KlineRow[] = closes.map((p, idx) => ({
+    code: "SH600519",
+    date: new Date(Date.UTC(2026, 0, idx + 1)).toISOString().slice(0, 10),
+    open: p,
+    high: p,
+    low: p,
+    close: p,
+    volume: 10000,
+    source: "test",
+    updatedAt: "2026-01-01T00:00:00Z",
+  }));
+  const result = runBacktest(rows, BASE);
+  const sells = result.trades.filter((t) => t.action === "sell" && t.reason.startsWith("止盈减半"));
+  assert.equal(sells.length, 1, `+8% 档应只触发一次，实际 ${sells.length} 次：${sells.map((s) => s.date).join(",")}`);
+  const sold8 = sells.reduce((s, t) => s + t.shares, 0);
+  const bought = result.trades.filter((t) => t.action === "buy").reduce((s, t) => s + t.shares, 0);
+  assert.equal(sold8, Math.floor(bought / 2 / 100) * 100, "首次减半后持仓应减去一半（一手取整）");
+});
+
+test("回测：清仓后新买入重新武装阶梯（复验②）", () => {
+  // 回合1：买入后 +8% 减半，跌回 -3% 以下触发减30%（新档位，未触发过），继续跌回 -5% 减半清仓，回合结束
+  const closes = [10, 10, 10, 10, 10.5, 11.5, 12.6, 12.6, 9.0, 8.8, 8.5, 8.0, 7.0, 7.0, 10.5, 11.5, 12.6, 12.6, 12.6, 12.6, 12.6];
+  const rows: KlineRow[] = closes.map((p, idx) => ({
+    code: "SH600519",
+    date: new Date(Date.UTC(2026, 0, idx + 1)).toISOString().slice(0, 10),
+    open: p,
+    high: p,
+    low: p,
+    close: p,
+    volume: 10000,
+    source: "test",
+    updatedAt: "2026-01-01T00:00:00Z",
+  }));
+  const result = runBacktest(rows, BASE);
+  const buys = result.trades.filter((t) => t.action === "buy");
+  assert.ok(buys.length >= 2, `清仓后应产生第二笔买入，实际 ${buys.length}`);
+  const rounds = new Set(buys.map((b) => b.round));
+  assert.ok(rounds.size >= 2, `应有多个买入回合，实际 ${rounds.size}`);
+  // 新回合里 +8% 档应重新武装：第二回合再出现一次止盈减半
+  const round2Sells = result.trades.filter(
+    (t) => t.action === "sell" && t.reason.startsWith("止盈减半") && t.round === [...rounds][1]
+  );
+  assert.ok(round2Sells.length >= 1, "第二回合 +8% 档应重新触发");
+});
+
+test("回测：-3%~-5% 带盘整多日，止损减30%只触发一次（复验②）", () => {
+  // breakout 策略离场参照 MA20，盘整带内不触发清仓信号，可隔离观察阶梯行为：
+  // 突破买入后价格停在 -3%~-5% 带 8 天，旧实现每天重复减30%，新实现只触发一次
+  const closes = [
+    10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10,
+    10.6, 10.6, 10.1, 10.1, 10.1, 10.1, 10.1, 10.1, 10.1, 10.1,
+  ];
+  const rows: KlineRow[] = closes.map((p, idx) => ({
+    code: "SH600519",
+    date: new Date(Date.UTC(2026, 0, idx + 1)).toISOString().slice(0, 10),
+    open: p,
+    high: p,
+    low: p,
+    close: p,
+    volume: 10000,
+    source: "test",
+    updatedAt: "2026-01-01T00:00:00Z",
+  }));
+  const result = runBacktest(rows, {
+    strategy: "breakout",
+    initialCapital: 1000000,
+    lookback: 5,
+    slow: 20,
+  });
+  const reduce3 = result.trades.filter((t) => t.action === "sell" && t.reason.startsWith("止损减30%"));
+  assert.equal(reduce3.length, 1, `-3% 档应只触发一次，实际 ${reduce3.length} 次：${reduce3.map((s) => s.date).join(",")}`);
+  // 价格始终停在 -3%~-5% 带（pnl ≈ -4.7%），不应触发其他止损档或清仓
+  const otherSells = result.trades.filter((t) => t.action === "sell" && !t.reason.startsWith("止损减30%"));
+  assert.equal(otherSells.length, 0, `不应有其他离场：${otherSells.map((s) => s.reason).join(",")}`);
+});
 
 test("回测：T+0 品种标记 t0=true（②）", () => {
   assert.equal(runBacktest(flatKlines(10, "SH511010"), { strategy: "ma_cross", initialCapital: 100000 }).t0, true);

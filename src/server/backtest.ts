@@ -80,6 +80,14 @@ interface OpenState {
   avgCost: number;
   /** 当前持仓的建仓回合号 */
   round: number;
+  /** 本回合已触发过的阶梯档位（每档每回合只触发一次；回合清仓后随新买入重新武装） */
+  ladderFired: {
+    reduce3: boolean; // 止损减30%（-3%）
+    reduce5: boolean; // 止损减半（-5%）
+    reduce8: boolean; // 止盈减半（+8%）
+    stopAll8: boolean; // 止损清仓（-8%）
+    takeAll15: boolean; // 止盈清仓（+15%）
+  };
 }
 
 function sma(values: number[], period: number, endIdx: number): number | null {
@@ -146,6 +154,8 @@ function limitRange(code: string | undefined, row: KlineRow): { min: number; max
  * 事件驱动的简化回测：
  * - 信号在 T 日收盘判定，T+1 开盘成交（避免未来函数）
  * - 止损/止盈阶梯在每日收盘检查，次日开盘执行；同日多个离场信号合并为一次清仓（④）
+ * - 阶梯每档每买入回合只触发一次（afb5e43 复验②）：价格持续停在档位区间不再重复减仓；
+ *   回合清仓后状态随回合结束重置，清仓后新买入=新回合，阶梯重新武装
  * - 只做单票单仓位；有持仓时忽略新的买入信号
  * - 整数手（100 股/份）撮合；减仓不足一手时并入一次清仓（⑤）
  * - 成本模型按品种区分（①）：股票=佣金(万2.5, 最低5元)+卖出印花税(万5)；ETF=免印花税、无佣金
@@ -182,6 +192,14 @@ export function runBacktest(rows: KlineRow[], params: BacktestParams): BacktestR
   // ④ 同日产生的多个离场意图合并为一个待执行离场（不再分离"减仓"与"清仓"两条流水线）
   let pendingExit: { sellAll: boolean; reduceShares: number; reason: string } | null = null;
   let roundCounter = 0;
+  /** 新建仓回合的阶梯档位触发状态（全部未触发） */
+  const freshLadder = () => ({
+    reduce3: false,
+    reduce5: false,
+    reduce8: false,
+    stopAll8: false,
+    takeAll15: false,
+  });
 
   const doBuy = (i: number, reason: string) => {
     const r = data[i];
@@ -213,8 +231,9 @@ export function runBacktest(rows: KlineRow[], params: BacktestParams): BacktestR
           shares: cur.shares + shares,
           avgCost: (cur.avgCost * cur.shares + amount) / (cur.shares + shares),
           round: cur.round,
+          ladderFired: cur.ladderFired,
         }
-      : { shares, avgCost: amount / shares, round: ++roundCounter };
+      : { shares, avgCost: amount / shares, round: ++roundCounter, ladderFired: freshLadder() };
     trades.push({ date: r.date, action: "buy", shares, price: round2(price), fee: round2(fee), reason, round: st.open.round });
   };
 
@@ -270,24 +289,42 @@ export function runBacktest(rows: KlineRow[], params: BacktestParams): BacktestR
     }
 
     // ---- 收盘：检查止盈止损阶梯（A 股纪律；只产生一个待执行离场意图，同日合并）----
+    // 每档每买入回合只触发一次（afb5e43 复验②）：先扣减/清仓执行后，减仓档随持仓缩量而消失，
+    // 但价格持续停留在同一带内时，收盘重检不得对同一档反复触发。
     if (st.open) {
       const pnlPct = (row.close - st.open.avgCost) / st.open.avgCost;
+      const fired = st.open.ladderFired;
       let sellAll: string | null = null;
       let reduceReason: string | null = null;
       let reduceRatio = 0;
       if (pnlPct <= -0.08) {
-        sellAll = "止损清仓（-8%）";
+        if (!fired.stopAll8) {
+          fired.stopAll8 = true;
+          sellAll = "止损清仓（-8%）";
+        }
       } else if (pnlPct <= -0.05) {
-        reduceReason = "止损减半（-5%）";
-        reduceRatio = 0.5;
+        if (!fired.reduce5) {
+          fired.reduce5 = true;
+          reduceReason = "止损减半（-5%）";
+          reduceRatio = 0.5;
+        }
       } else if (pnlPct <= -0.03) {
-        reduceReason = "止损减30%（-3%）";
-        reduceRatio = 0.3;
+        if (!fired.reduce3) {
+          fired.reduce3 = true;
+          reduceReason = "止损减30%（-3%）";
+          reduceRatio = 0.3;
+        }
       } else if (pnlPct >= 0.15) {
-        sellAll = "止盈清仓（+15%）";
+        if (!fired.takeAll15) {
+          fired.takeAll15 = true;
+          sellAll = "止盈清仓（+15%）";
+        }
       } else if (pnlPct >= 0.08) {
-        reduceReason = "止盈减半（+8%）";
-        reduceRatio = 0.5;
+        if (!fired.reduce8) {
+          fired.reduce8 = true;
+          reduceReason = "止盈减半（+8%）";
+          reduceRatio = 0.5;
+        }
       }
       if (sellAll) {
         // ④ 覆盖任何已有减仓意图：同日合并为一次清仓
