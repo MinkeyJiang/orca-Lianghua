@@ -12,8 +12,10 @@ import { normalizeCode } from "../shared/codes.js";
 import { buildRulesView } from "./signals.js";
 import { runBacktest, type BacktestParams } from "./backtest.js";
 import { beijingToday } from "./signals.js";
+import { listStrategies, setStrategyEnabled, updateStrategyParams } from "./strategies.js";
 import {
   runScan,
+  runScanAsync,
   getScanResults,
   startScanScheduler,
   DEFAULT_STRATEGIES,
@@ -245,7 +247,7 @@ export function createApp(
         strategies = valid.length > 0 ? valid : undefined;
       }
       try {
-        res.json(runScan({ date, strategies }));
+        res.json(await runScanAsync({ date, strategies }));
       } catch (err) {
         // stock_meta fixture 缺失/损坏等：扫描无法进行，返回 502
         res.status(502).json({ error: `扫描失败：${(err as Error).message ?? err}` });
@@ -265,6 +267,35 @@ export function createApp(
       const strategyRaw = String(req.query.strategy ?? "").trim();
       const results = getScanResults(date, strategyRaw || undefined);
       res.json({ date, strategy: strategyRaw || null, count: results.length, results });
+    }),
+  );
+
+  // ---------- 策略管理（v2阶段2批2c） ----------
+  // GET /api/strategies：全量策略列表（含 enabled 与 params）
+  app.get(
+    "/api/strategies",
+    wrap(async (_req, res) => {
+      res.json({ strategies: listStrategies() });
+    }),
+  );
+
+  // POST /api/strategies/:name/enabled：启停（body {enabled:boolean}）；未知名 404，非法 body 400
+  app.post(
+    "/api/strategies/:name/enabled",
+    wrap(async (req, res) => {
+      const body = (req.body ?? {}) as { enabled?: unknown };
+      const row = setStrategyEnabled(String(req.params.name ?? ""), body);
+      res.json(row);
+    }),
+  );
+
+  // PUT /api/strategies/:name/params：参数更新（body {fast?,slow?,lookback?}）；未知名 404，非法 400
+  app.put(
+    "/api/strategies/:name/params",
+    wrap(async (req, res) => {
+      const body = (req.body ?? {}) as { fast?: unknown; slow?: unknown; lookback?: unknown };
+      const row = updateStrategyParams(String(req.params.name ?? ""), body);
+      res.json(row);
     }),
   );
 

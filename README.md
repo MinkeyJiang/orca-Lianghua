@@ -20,13 +20,16 @@ PORT=3456 pnpm dev  # 自定义端口
 
 ## 数据存哪里
 
-本地 SQLite，默认路径 `data/dashboard.db`（WAL 模式），共 3 张表：
+本地 SQLite，默认路径 `data/dashboard.db`（WAL 模式），共 6 张表：
 
 | 表 | 用途 |
 | --- | --- |
 | `positions` | 持仓（代码、数量、成本价、买入日期、备注） |
 | `watchlist` | 自选/关注 |
 | `kline_day` | 日K历史，主键 `(code, date)`，增量 upsert，服务 v2 回测 |
+| `stock_meta` | 全市场股票元数据（批2a；批2c 起侧车 /stock-meta 成功后自动 upsert） |
+| `scan_results` | 盘后扫描信号结果，主键策略×代码×日期 |
+| `strategies` | 策略启停与参数（批2c，迁移 v4；seed ma_cross/breakout） |
 
 数据目录可通过 `git` 忽略（已在 `.gitignore`）。查看数据：
 
@@ -112,7 +115,13 @@ curl -X POST http://localhost:3000/api/positions \
 | GET | `/api/quotes?codes=SH510500,HK00700` | 批量实时行情 |
 | GET | `/api/klines/SH510500?count=120` | 日K（上游拉取 + 增量落库 + 返回库内全量） |
 | GET | `/api/search?key=腾讯` | 股票搜索（用于添加自选） |
+| GET | `/api/strategies` | 策略列表（批2c：含启停状态与参数） |
+| POST | `/api/strategies/:name/enabled` | 策略启停（body `{"enabled":true\|false}`；未知名 404） |
+| PUT | `/api/strategies/:name/params` | 策略参数（body `{fast?,slow?,lookback?}`，正整数；非法 400） |
 | GET | `/api/health` | 健康检查 |
+
+策略启停与参数即时生效：扫描（`POST /api/scan/run`、盘后定时）读 strategies 表，
+禁用策略不再出信号，params 传给信号判定器（坏数据/缺字段用默认值）。
 
 ## 看板功能
 

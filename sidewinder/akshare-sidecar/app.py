@@ -342,6 +342,199 @@ def theme_map(date: str = Query(..., description="Trading date, YYYYMMDD")):
     return ok_response(_compute_theme_map(df))
 
 
+# ---------------------------------------------------------------------------
+# Stock metadata (batch 2c): full A-share market list + ST flags.
+# Optional date param (defaults to today, unused by upstream but kept for
+# interface uniformity with the other endpoints).
+# ---------------------------------------------------------------------------
+
+def _normalize_code(raw: Any) -> str:
+    """6-digit raw exchange code -> prefixed SH/SZ/BJ code (meta universe form)."""
+    text = str(raw or "").split(".")[0].strip()
+    digits = "".join(ch for ch in text if ch.isdigit())
+    if not digits:
+        return ""
+    digits = digits.zfill(6)
+    if digits.startswith(("6", "5", "9")):
+        return f"SH{digits}"
+    if digits.startswith(("4", "8")):
+        return f"BJ{digits}"
+    return f"SZ{digits}"
+
+
+def _to_list_date(raw: Any) -> Optional[str]:
+    """Normalize various upstream date shapes to YYYY-MM-DD (None if absent)."""
+    cleaned = _clean_value(raw)
+    if cleaned is None:
+        return None
+    if isinstance(cleaned, datetime):
+        return cleaned.date().isoformat()
+    text = str(cleaned).strip()
+    if not text:
+        return None
+    for fmt in ("%Y-%m-%d", "%Y%m%d", "%Y/%m/%d"):
+        try:
+            return datetime.strptime(text, fmt).date().isoformat()
+        except ValueError:
+            continue
+    return None
+
+
+def _compute_stock_meta(raw_rows: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """Merge per-exchange frames into the unified meta universe.
+
+    Input rows are pre-extracted dicts from stock_info_sh_name_code (main board
+    A + STAR), stock_info_sz_name_code and stock_info_bj_name_code. Fields kept
+    when available: code (prefixed), name, list_date, is_st.
+    """
+    stocks: List[Dict[str, Any]] = []
+    seen = set()
+    for record in raw_rows:
+        code = _normalize_code(record.get("code"))
+        if not code or code in seen:
+            continue
+        seen.add(code)
+        name = _clean_value(record.get("name"))
+        if isinstance(name, str):
+            name = name.strip() or None
+        else:
+            name = None
+        is_st = 1 if isinstance(name, str) and "ST" in name.upper() else 0
+        stocks.append(
+            {
+                "code": code,
+                "name": name,
+                "list_date": _to_list_date(record.get("list_date")),
+                "is_st": is_st,
+            }
+        )
+    stocks.sort(key=lambda s: s["code"])
+    return {"count": len(stocks), "stocks": stocks}
+
+
+def _fetch_stock_meta_rows() -> List[Dict[str, Any]]:
+    """Call akshare for the full A-share list (best effort per exchange)."""
+    rows: List[Dict[str, Any]] = []
+
+    # SH main board A + STAR market (has list_date)
+    for symbol in ("主板A股", "科创板"):
+        try:
+            df = _call_akshare(lambda s=symbol: ak.stock_info_sh_name_code(symbol=s))
+        except Exception as exc:  # noqa: BLE001 - per-exchange failure is soft
+            logger.warning("stock_info_sh_name_code(%s) failed: %s", symbol, exc)
+            continue
+        if df is None or len(df) == 0:
+            continue
+        for record in df.to_dict(orient="records"):
+            rows.append(
+                {
+                    "code": record.get("证券代码"),
+                    "name": record.get("证券简称"),
+                    "list_date": record.get("上市日期"),
+                }
+            )
+
+    # SZ main board + ChiNext (has list_date)
+    try:
+        df = _call_akshare(lambda: ak.stock_info_sz_name_code(symbol="A股列表"))
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("stock_info_sz_name_code failed: %s", exc)
+        df = None
+    if df is not None and len(df) > 0:
+        for record in df.to_dict(orient="records"):
+            rows.append(
+                {
+                    "code": record.get("A股代码"),
+                    "name": record.get("A股简称"),
+                    "list_date": record.get("A股上市日期"),
+                }
+            )
+
+    # BSE (has list_date)
+    try:
+        df = _call_akshare(lambda: ak.stock_info_bj_name_code())
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("stock_info_bj_name_code failed: %s", exc)
+        df = None
+    if df is not None and len(df) > 0:
+        for record in df.to_dict(orient="records"):
+            rows.append(
+                {
+                    "code": record.get("证券代码"),
+                    "name": record.get("证券简称"),
+                    "list_date": record.get("上市日期"),
+                }
+            )
+
+    # Fallback: bare code+name list (no list_date) when all detail calls failed
+    if not rows:
+        try:
+            df = _call_akshare(lambda: ak.stock_info_a_code_name())
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("stock_info_a_code_name failed: %s", exc)
+            df = None
+        if df is not None and len(df) > 0:
+            for record in df.to_dict(orient="records"):
+                rows.append(
+                    {
+                        "code": record.get("code"),
+                        "name": record.get("name"),
+                        "list_date": None,
+                    }
+                )
+    return rows
+
+
+@app.get("/stock-meta")
+def stock_meta(date: Optional[str] = Query(None, description="Optional date, YYYYMMDD (ignored upstream)")):
+    if date is not None and date != "":
+        err = _validate_date(date)
+        if err:
+            return err
+    rows = _fetch_stock_meta_rows()
+    if not rows:
+        return degraded_response("upstream akshare failed: no stock meta rows returned")
+    return ok_response(_compute_stock_meta(rows))
+
+
+# ---------------------------------------------------------------------------
+# Trade calendar (batch 2c optional): Sina trade-date history for holiday
+# awareness. Optional date param (upper bound filter) for interface uniformity.
+# ---------------------------------------------------------------------------
+
+def _compute_trade_dates(df: pd.DataFrame, date: Optional[str]) -> Dict[str, Any]:
+    """Normalize the trade calendar frame; optional date cuts at that day."""
+    if df is None or len(df) == 0:
+        return {"count": 0, "trade_dates": []}
+    out: List[str] = []
+    for record in df.to_dict(orient="records"):
+        raw = record.get("trade_date")
+        cleaned = _clean_value(raw)
+        if isinstance(cleaned, datetime):
+            iso = cleaned.date().isoformat()
+        else:
+            iso = _to_list_date(cleaned)
+        if not iso:
+            continue
+        if date is not None and iso > f"{date[:4]}-{date[4:6]}-{date[6:]}".strip():
+            continue
+        out.append(iso)
+    return {"count": len(out), "trade_dates": out}
+
+
+@app.get("/trade-dates")
+def trade_dates(date: Optional[str] = Query(None, description="Optional upper-bound date, YYYYMMDD")):
+    if date is not None and date != "":
+        err = _validate_date(date)
+        if err:
+            return err
+    try:
+        df = _call_akshare(lambda: ak.tool_trade_date_hist_sina())
+    except Exception as exc:  # noqa: BLE001
+        return degraded_response(f"upstream akshare failed: {exc}")
+    return ok_response(_compute_trade_dates(df, date if date else None))
+
+
 def _compute_theme_map(df: pd.DataFrame) -> Dict[str, Any]:
     """Industry/theme board list from Eastmoney, sorted by change pct."""
     if df is None or len(df) == 0:

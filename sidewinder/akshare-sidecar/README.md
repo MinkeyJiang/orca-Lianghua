@@ -38,6 +38,15 @@ python3 -m venv .venv
 | GET | `/limit-height?date=YYYYMMDD` | 连板高度分布 | `stock_zt_pool_em`（派生） |
 | GET | `/break-rate?date=YYYYMMDD` | 炸板率 | `stock_zt_pool_zbgc_em` + `stock_zt_pool_em` |
 | GET | `/theme-map?date=YYYYMMDD` | 题材/行业板块 | `stock_board_industry_name_em` |
+| GET | `/stock-meta?date=YYYYMMDD` | 全市场股票元数据（批2c；date 可选） | `stock_info_sh_name_code` + `stock_info_sz_name_code` + `stock_info_bj_name_code`（失败回退 `stock_info_a_code_name`） |
+| GET | `/trade-dates?date=YYYYMMDD` | 交易日历（批2c 可选加分；date 为可选上界） | `tool_trade_date_hist_sina` |
+
+`/stock-meta` 返回 `{ count, stocks: [{ code, name, list_date, is_st }] }`：
+code 为带交易所前缀的规范码（SH/SZ/BJ + 6位，按代码字典序排序）；list_date 统一
+`YYYY-MM-DD`（上交所/深交所/北交所明细接口均可取到上市日；全部失败时回退
+`stock_info_a_code_name`，该接口无上市日，list_date 为 null）；is_st 由名称含
+"ST" 判定（0/1）。响应结构与四接口统一（`{ok,data,schema_version,fetched_at}`
+/ 降级 `{ok:false,degraded,reason}`）；超时+重试1次+线程锁同既有约定。
 
 ### 响应结构
 
@@ -96,7 +105,8 @@ cd sidewinder/akshare-sidecar
 
 - 分支：`feat/akshare-sidecar`（基线 main@d674860）
 - venv：系统 **Python 3.9.6** + akshare==1.18.88（全部依赖有 cp39 wheel，安装成功）
-- pytest：**26 passed**（`pytest -v`，全 mock，无真实网络）
+- pytest：**35 passed**（`pytest -v`，全 mock，无真实网络；批2c新增 /stock-meta 与
+  /trade-dates 用例后 26→35）
 - smoke（`scripts/smoke.py`，真实网络，date=20261216）：**4/6 OK**
   - OK `stock_zt_pool_em`：32 行（涨停池真实数据）
   - OK `stock_zt_pool_zbgc_em`：21 行（炸板池真实数据）

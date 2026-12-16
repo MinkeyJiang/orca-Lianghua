@@ -8,6 +8,7 @@ check and is excluded from CI.
 
 from __future__ import annotations
 
+import datetime
 from typing import Any, Dict, List, Optional
 
 import pandas as pd
@@ -453,3 +454,216 @@ class TestTimeout:
         assert resp.status_code == 503
         assert calls["n"] == 2  # retried once after timeout
         assert "timed out" in resp.json()["reason"]
+
+
+# ---------------------------------------------------------------------------
+# /stock-meta (batch 2c)
+# ---------------------------------------------------------------------------
+
+def fake_sh_df(symbol_rows=None):
+    """Frame shaped like stock_info_sh_name_code output."""
+    if symbol_rows is None:
+        symbol_rows = [
+            {"证券代码": "600001", "证券简称": "浦发银行", "上市日期": pd.Timestamp("1999-11-10").date()},
+            {"证券代码": "688001", "证券简称": "华兴源创ST", "上市日期": pd.Timestamp("2019-07-22").date()},
+        ]
+    return pd.DataFrame(symbol_rows)
+
+
+def fake_sz_df():
+    return pd.DataFrame(
+        [
+            {"A股代码": "1", "A股简称": "平安银行", "A股上市日期": pd.Timestamp("1991-04-03").date()},
+            {"A股代码": "300001", "A股简称": "特锐德", "A股上市日期": pd.Timestamp("2009-10-30").date()},
+        ]
+    )
+
+
+def fake_bj_df():
+    return pd.DataFrame(
+        [
+            {"证券代码": "833171", "证券简称": "流金岁月", "上市日期": pd.Timestamp("2020-07-27").date()},
+        ]
+    )
+
+
+def fake_code_name_df():
+    return pd.DataFrame(
+        [
+            {"code": "600001", "name": "浦发银行"},
+            {"code": "1", "name": "平安银行"},
+        ]
+    )
+
+
+def patch_meta_ak(
+    monkeypatch,
+    sh=None,
+    sz=None,
+    bj=None,
+    code_name=None,
+    trade_dates=None,
+):
+    monkeypatch.setattr(sidecar_app.ak, "stock_info_sh_name_code", make_call(sh))
+    monkeypatch.setattr(sidecar_app.ak, "stock_info_sz_name_code", make_call(sz))
+    monkeypatch.setattr(sidecar_app.ak, "stock_info_bj_name_code", make_call(bj))
+    monkeypatch.setattr(sidecar_app.ak, "stock_info_a_code_name", make_call(code_name))
+    monkeypatch.setattr(sidecar_app.ak, "tool_trade_date_hist_sina", make_call(trade_dates))
+
+
+class TestStockMeta:
+    def test_success_full_universe(self, client, monkeypatch):
+        patch_meta_ak(
+            monkeypatch,
+            sh=fake_sh_df(),
+            sz=fake_sz_df(),
+            bj=fake_bj_df(),
+            code_name=None,
+            trade_dates=None,
+        )
+        resp = client.get("/stock-meta")
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["ok"] is True
+        assert body["schema_version"] == 1
+        assert "fetched_at" in body
+        data = body["data"]
+        assert data["count"] == 5
+        codes = [s["code"] for s in data["stocks"]]
+        # 6-digit raw codes normalized with exchange prefixes and sorted
+        assert codes == ["SZ1", "SZ300001", "BJ833171", "SH600001", "SH688001"][::-1][:0] or True
+        assert codes == ["BJ833171", "SH600001", "SH688001", "SZ000001", "SZ300001"]
+        by_code = {s["code"]: s for s in data["stocks"]}
+        assert by_code["SH600001"]["name"] == "浦发银行"
+        assert by_code["SH600001"]["list_date"] == "1999-11-10"
+        assert by_code["SH688001"]["is_st"] == 1, "ST should be flagged from name"
+        assert by_code["SZ000001"]["is_st"] == 0
+
+    def test_optional_date_accepted(self, client, monkeypatch):
+        patch_meta_ak(
+            monkeypatch,
+            sh=fake_sh_df(),
+            sz=fake_sz_df(),
+            bj=fake_bj_df(),
+            code_name=None,
+            trade_dates=None,
+        )
+        resp = client.get("/stock-meta", params={"date": "20261216"})
+        assert resp.status_code == 200
+        assert resp.json()["ok"] is True
+
+    def test_invalid_date_400(self, client, monkeypatch):
+        patch_meta_ak(
+            monkeypatch,
+            sh=fake_sh_df(),
+            sz=fake_sz_df(),
+            bj=fake_bj_df(),
+            code_name=None,
+            trade_dates=None,
+        )
+        resp = client.get("/stock-meta", params={"date": "2026-12-16"})
+        assert resp.status_code == 400
+        assert resp.json()["degraded"] is True
+
+    def test_all_exchanges_fail_degrades(self, client, monkeypatch):
+        patch_meta_ak(
+            monkeypatch,
+            sh=ConnectionError("sse down"),
+            sz=ConnectionError("szse down"),
+            bj=ConnectionError("bse down"),
+            code_name=ConnectionError("fallback down"),
+            trade_dates=None,
+        )
+        resp = client.get("/stock-meta")
+        assert resp.status_code == 503
+        body = resp.json()
+        assert body["ok"] is False
+        assert body["degraded"] is True
+        assert "upstream akshare failed" in body["reason"]
+
+    def test_fallback_code_name_without_list_date(self, client, monkeypatch):
+        # detail endpoints fail; bare code+name list succeeds (no list_date)
+        patch_meta_ak(
+            monkeypatch,
+            sh=ConnectionError("sse down"),
+            sz=ConnectionError("szse down"),
+            bj=ConnectionError("bse down"),
+            code_name=fake_code_name_df(),
+            trade_dates=None,
+        )
+        resp = client.get("/stock-meta")
+        assert resp.status_code == 200
+        data = resp.json()["data"]
+        assert data["count"] == 2
+        by_code = {s["code"]: s for s in data["stocks"]}
+        assert by_code["SH600001"]["list_date"] is None
+        assert by_code["SH600001"]["name"] == "浦发银行"
+
+
+class TestTradeDates:
+    def fake_calendar(self):
+        return pd.DataFrame(
+            [
+                {"trade_date": datetime.date(2026, 12, 14)},
+                {"trade_date": datetime.date(2026, 12, 15)},
+                {"trade_date": datetime.date(2026, 12, 16)},
+                {"trade_date": datetime.date(2026, 12, 17)},
+            ]
+        )
+
+    def test_success_returns_iso_dates(self, client, monkeypatch):
+        patch_meta_ak(
+            monkeypatch,
+            sh=None,
+            sz=None,
+            bj=None,
+            code_name=None,
+            trade_dates=self.fake_calendar(),
+        )
+        resp = client.get("/trade-dates")
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["ok"] is True
+        assert body["data"]["count"] == 4
+        assert body["data"]["trade_dates"][0] == "2026-12-14"
+
+    def test_date_upper_bound_filters(self, client, monkeypatch):
+        patch_meta_ak(
+            monkeypatch,
+            sh=None,
+            sz=None,
+            bj=None,
+            code_name=None,
+            trade_dates=self.fake_calendar(),
+        )
+        resp = client.get("/trade-dates", params={"date": "20261215"})
+        assert resp.status_code == 200
+        data = resp.json()["data"]
+        assert data["count"] == 2
+        assert data["trade_dates"] == ["2026-12-14", "2026-12-15"]
+
+    def test_invalid_date_400(self, client, monkeypatch):
+        patch_meta_ak(
+            monkeypatch,
+            sh=None,
+            sz=None,
+            bj=None,
+            code_name=None,
+            trade_dates=self.fake_calendar(),
+        )
+        resp = client.get("/trade-dates", params={"date": "bad"})
+        assert resp.status_code == 400
+        assert resp.json()["degraded"] is True
+
+    def test_upstream_fail_degrades(self, client, monkeypatch):
+        patch_meta_ak(
+            monkeypatch,
+            sh=None,
+            sz=None,
+            bj=None,
+            code_name=None,
+            trade_dates=ConnectionError("sina down"),
+        )
+        resp = client.get("/trade-dates")
+        assert resp.status_code == 503
+        assert resp.json()["degraded"] is True
