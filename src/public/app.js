@@ -10,6 +10,7 @@ const state = {
   watchQuotes: new Map(), // code -> quote
   kline: { code: null, rows: [], range: 120 },
   rules: null,
+  riskRules: [],
   backtest: null,
   editingId: null,
   autoTimer: null,
@@ -549,6 +550,7 @@ function renderAdvice(data) {
           <span class="adv-rec adv-badge ${cls}">${esc(it.advice)}</span>
         </div>
         <div class="adv-reason">${it.reasons.map((r) => esc(r)).join("；")}</div>
+        ${Array.isArray(it.riskFlags) && it.riskFlags.length ? `<div class="adv-risk">${it.riskFlags.map((f) => `<span class="risk-flag-badge ${esc(f.status)}" title="${esc(f.missingData ? f.message + "（缺失：" + f.missingData + "）" : f.message)}">${esc(f.status === "triggered" ? "⛔" : f.status === "passed" ? "✓" : "–")} ${esc(f.rule)}</span>`).join("")}</div>` : ""}
         <div class="adv-risk">${esc(it.riskNote || "")}</div>
       </div>`;
     })
@@ -744,12 +746,109 @@ function renderEquityChart() {
   </svg>`;
 }
 
+// ---------- 风控规则设置（批3a M7） ----------
+const RISK_PARAM_LABELS = {
+  limit: "次数",
+  maxPct: "上限%",
+  surgePct: "拉升≥%",
+  windowMs: "窗口ms",
+  volumeRatio: "量比≥",
+  upPct: "涨停≥%",
+  downPct: "跌停≤%",
+};
+
+async function loadRiskRules() {
+  const body = $("#risk-rules-body");
+  if (!body) return;
+  try {
+    const res = await fetch("/api/risk/rules");
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    state.riskRules = Array.isArray(data.rules) ? data.rules : [];
+    renderRiskRules();
+  } catch (e) {
+    body.innerHTML = `<div class="empty-hint">风控规则加载失败：${esc(e.message)}</div>`;
+  }
+}
+
+function renderRiskRules() {
+  const body = $("#risk-rules-body");
+  const rules = state.riskRules || [];
+  if (rules.length === 0) {
+    body.innerHTML = `<div class="empty-hint">暂无规则配置</div>`;
+    return;
+  }
+  body.innerHTML = rules
+    .map((r) => {
+      const paramsHtml = (Object.keys(r.params || {}))
+        .map((k) => {
+          const label = RISK_PARAM_LABELS[k] || k;
+          return `<label data-param="${esc(k)}">${esc(label)}
+            <input type="number" data-rule="${esc(r.name)}" data-key="${esc(k)}" value="${r.params[k]}" step="any" />
+          </label>`;
+        })
+        .join("");
+      const missingNote =
+        r.name === "max_monthly_trades"
+          ? `<span class="risk-hint" title="当前库无成交记录，评估时显式标注缺失不拦截">暂无成交数据，暂不拦截</span>`
+          : r.name === "sector_exposure"
+            ? `<span class="risk-hint" title="stock_meta 无行业字段，归属数据未接入">板块归属未接入，暂不拦截</span>`
+            : "";
+      return `<div class="risk-rule-row" data-rule-row="${esc(r.name)}">
+        <span class="risk-rule-name">${esc(r.label)}
+          <span class="rule-desc">${esc(r.description || "")}</span>
+        </span>
+        <label class="risk-switch" title="启用/停用">
+          <input type="checkbox" data-enabled="${esc(r.name)}" ${r.enabled ? "checked" : ""} /> 启用
+        </label>
+        <span class="risk-params">${paramsHtml}</span>
+        ${missingNote}
+        <button data-save-rule="${esc(r.name)}">保存</button>
+      </div>`;
+    })
+    .join("");
+}
+
+async function saveRiskRule(name) {
+  const row = document.querySelector(`[data-rule-row="${name}"]`);
+  if (!row) return;
+  const enabled = row.querySelector("[data-enabled]")?.checked ?? true;
+  const params = {};
+  for (const input of row.querySelectorAll("input[data-key]")) {
+    params[input.dataset.key] = Number(input.value);
+  }
+  const btn = row.querySelector("[data-save-rule]");
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = "保存中…";
+  }
+  try {
+    const res = await fetch(`/api/risk/rules/${encodeURIComponent(name)}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ enabled, params }),
+    });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(body.error || `HTTP ${res.status}`);
+    toast(`风控规则已保存：${body.label || name}`);
+    await loadRiskRules();
+  } catch (e) {
+    toast("风控规则保存失败：" + e.message, true);
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = "保存";
+    }
+  }
+}
+
 // ---------- 刷新 ----------
 async function refreshAll() {
   await Promise.all([loadPositions(), loadWatchlist(), loadRules()]);
   // N3/N4（批2e）：自动刷新时同步轮询涨幅榜与异动流（Node 侧 30s 进程缓存控频）
   loadSpotRank();
   loadAnomaly();
+  loadRiskRules();
   if (state.kline.code) await loadKline(state.kline.code);
 }
 
@@ -786,6 +885,14 @@ function bindEvents() {
     }
   });
   $("#btn-run-bt").addEventListener("click", runBacktest);
+
+  // 风控规则保存（批3a：事件代理，动态渲染的行）
+  document.addEventListener("click", (e) => {
+    const save = e.target.closest("[data-save-rule]");
+    if (save) {
+      saveRiskRule(save.dataset.saveRule);
+    }
+  });
 
   const searchInput = $("#search-input");
   searchInput.addEventListener("input", () => {
@@ -858,6 +965,7 @@ async function init() {
   loadAdvice();
   loadSpotRank();
   loadAnomaly();
+  loadRiskRules();
   setupAutoRefresh();
   // 若两者都为空，默认展示 SH510500 的K线便于查看
   if (state.watchlist.length === 0 && state.positions.length === 0) {

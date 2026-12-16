@@ -11,7 +11,7 @@ import type Database from "better-sqlite3";
  */
 
 /** 当前 schema 目标版本（新增迁移时递增，并在 MIGRATIONS 追加对应步骤） */
-export const TARGET_SCHEMA_VERSION = 4;
+export const TARGET_SCHEMA_VERSION = 5;
 
 type MigrationStep = {
   version: number;
@@ -150,8 +150,48 @@ const v4: MigrationStep = {
   },
 };
 
+/**
+ * v5：风控规则表（v2阶段3批3a，M7 风控规则引擎）。
+ * - risk_rules：用户可配置的风控规则（name 主键 / enabled 启停 / params_json 参数阈值），
+ *   迁移时 seed 全部内置规则（含 N4 异动阈值规则化迁移入表的 4 条 anomaly 规则），
+ *   默认值与批2e anomaly.ts 写死常量完全一致（回归保障：默认行为不变）；
+ * - 规则清单与默认参数以 risk.ts 的 RISK_RULE_DEFS 为唯一来源（此处 hardcode 同值，
+ *   由 risk-rules.test.ts 断言两边一致防漂移）；
+ * - 幂等：CREATE TABLE IF NOT EXISTS；seed 用 INSERT OR IGNORE，不覆盖用户已有改动。
+ */
+const v5: MigrationStep = {
+  version: 5,
+  name: "risk-rules-table",
+  up: (d) => {
+    d.exec(`
+      CREATE TABLE IF NOT EXISTS risk_rules (
+        name        TEXT PRIMARY KEY,
+        enabled     INTEGER NOT NULL DEFAULT 1,
+        params_json TEXT,
+        created_at  TEXT    NOT NULL,
+        updated_at  TEXT    NOT NULL
+      );
+    `);
+    // 内置规则 seed（幂等：已存在的行不覆盖，保护用户改动）。
+    const now = new Date().toISOString();
+    const seed = d.prepare(
+      `INSERT OR IGNORE INTO risk_rules (name, enabled, params_json, created_at, updated_at)
+       VALUES (?, 1, ?, ?, ?)`,
+    );
+    const seedTx = d.transaction(() => {
+      seed.run("max_monthly_trades", JSON.stringify({ limit: 20 }), now, now);
+      seed.run("sector_exposure", JSON.stringify({ maxPct: 40 }), now, now);
+      seed.run("single_position", JSON.stringify({ maxPct: 30 }), now, now);
+      seed.run("anomaly_surge", JSON.stringify({ surgePct: 3.0, windowMs: 300000 }), now, now);
+      seed.run("anomaly_volume", JSON.stringify({ volumeRatio: 2.0 }), now, now);
+      seed.run("anomaly_limit", JSON.stringify({ upPct: 9.9, downPct: -9.9 }), now, now);
+    });
+    seedTx();
+  },
+};
+
 /** 按版本号升序排列的迁移步骤 */
-const MIGRATIONS: MigrationStep[] = [v1, v2, v3, v4];
+const MIGRATIONS: MigrationStep[] = [v1, v2, v3, v4, v5];
 
 /**
  * 执行迁移：从 user_version 逐级推进到 TARGET_SCHEMA_VERSION。

@@ -72,7 +72,8 @@ const RISING = [...Array(20).fill(10), 10.5];
 test("strategy：迁移 v4 建 strategies 表并 seed 内置两策略", () => {
   freshDb();
   const db = getDb();
-  assert.equal(TARGET_SCHEMA_VERSION, 4);
+  // 批3a：schema 递增到 v5（risk_rules）；此处仅断言 ≥4，v5 断言在 risk-rules.test.ts
+  assert.ok(TARGET_SCHEMA_VERSION >= 4);
   assert.ok(Number(db.pragma("user_version", { simple: true })) >= 4);
   const cols = (db.prepare("PRAGMA table_info(strategies)").all() as { name: string }[]).map((c) => c.name);
   assert.deepEqual(cols, ["name", "enabled", "params_json", "created_at", "updated_at"]);
