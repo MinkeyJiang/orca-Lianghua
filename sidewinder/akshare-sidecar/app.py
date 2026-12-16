@@ -535,6 +535,104 @@ def trade_dates(date: Optional[str] = Query(None, description="Optional upper-bo
     return ok_response(_compute_trade_dates(df, date if date else None))
 
 
+# ---------------------------------------------------------------------------
+# Spot snapshot (batch 2e, N3): full-market realtime quote snapshot from
+# Eastmoney (ak.stock_zh_a_spot_em). Heavy upstream call (~5000+ rows), so
+# results are cached for SPOT_TTL seconds with single-flight: concurrent
+# requests while a fetch is in progress share that in-flight call instead of
+# hammering the upstream.
+# ---------------------------------------------------------------------------
+
+SPOT_TTL = 15.0  # seconds
+
+_SPOT_CACHE: Dict[str, Any] = {"data": None, "ts": 0.0}
+_SPOT_INFLIGHT: Optional[threading.Event] = None
+_SPOT_INFLIGHT_LOCK = threading.Lock()
+
+
+def _compute_spot(df: pd.DataFrame) -> Dict[str, Any]:
+    """Normalize the full-market spot frame into prefixed-code stock rows."""
+    stocks: List[Dict[str, Any]] = []
+    if df is None or len(df) == 0:
+        return {"count": 0, "stocks": []}
+    for record in df.to_dict(orient="records"):
+        code = _normalize_code(record.get("代码"))
+        if not code:
+            continue
+        stocks.append(
+            {
+                "code": code,
+                "name": _clean_value(record.get("名称")),
+                "price": _clean_value(record.get("最新价")),
+                "pct_chg": _clean_value(record.get("涨跌幅")),
+                "volume": _clean_value(record.get("成交量")),
+                "amount": _clean_value(record.get("成交额")),
+            }
+        )
+    return {"count": len(stocks), "stocks": stocks}
+
+
+def _fetch_spot() -> Dict[str, Any]:
+    """Call the upstream spot snapshot and normalize it. Raises on failure."""
+    df = _call_akshare(lambda: ak.stock_zh_a_spot_em())
+    if df is None or len(df) == 0:
+        raise RuntimeError("upstream akshare failed: empty spot snapshot")
+    return _compute_spot(df)
+
+
+def _get_spot_cached() -> Dict[str, Any]:
+    """Spot with SPOT_TTL result cache + single-flight over in-flight fetches.
+
+    Single-flight without double-fetch: the request that finds a stale cache
+    grabs the in-flight slot (if free) and does the upstream call; concurrent
+    requests see an active in-flight event and wait for it, then read the
+    refreshed cache.
+    """
+    now = time.time()
+    data = _SPOT_CACHE["data"]
+    if data is not None and (now - _SPOT_CACHE["ts"]) < SPOT_TTL:
+        return data
+
+    global _SPOT_INFLIGHT
+    with _SPOT_INFLIGHT_LOCK:
+        if _SPOT_INFLIGHT is not None:
+            event = _SPOT_INFLIGHT
+            follower = True
+        else:
+            event = threading.Event()
+            _SPOT_INFLIGHT = event
+            follower = False
+
+    if follower:
+        # Another request is fetching; wait (bounded by AK_TIMEOUT*retries
+        # plus slack) and serve whatever lands in the cache.
+        event.wait(timeout=(AK_TIMEOUT + 5.0) * (AK_RETRIES + 1))
+        data = _SPOT_CACHE["data"]
+        if data is not None:
+            return data
+        return {"count": 0, "stocks": []}
+
+    try:
+        result = _fetch_spot()
+        _SPOT_CACHE["data"] = result
+        _SPOT_CACHE["ts"] = time.time()
+        return result
+    finally:
+        event.set()
+        with _SPOT_INFLIGHT_LOCK:
+            _SPOT_INFLIGHT = None
+
+
+@app.get("/spot")
+def spot():
+    """Full-market realtime snapshot (no date: it is a live quote board)."""
+    try:
+        data = _get_spot_cached()
+    except Exception as exc:  # noqa: BLE001 - degrade, never 500 on upstream
+        return degraded_response(f"upstream akshare failed: {exc}")
+    return ok_response(data)
+
+
 def _compute_theme_map(df: pd.DataFrame) -> Dict[str, Any]:
     """Industry/theme board list from Eastmoney, sorted by change pct."""
     if df is None or len(df) == 0:

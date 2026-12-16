@@ -315,3 +315,111 @@ export function createAkshareCalendarClient(deps: { fetchTradeDates?: FetchTrade
 /** 进程级单例（scan.ts 交易日判定用；默认走 HTTP 侧车） */
 export const akshareCalendar = createAkshareCalendarClient();
 export const fetchTradeDates: FetchTradeDates = akshareCalendar.fetchTradeDates;
+
+// ---------------------------------------------------------------------------
+// spot（批2e N3）：侧车 GET /spot 客户端（对齐既有客户端风格）
+// ---------------------------------------------------------------------------
+
+/** 侧车 /spot 返回的单行全市场快照 */
+export interface SpotQuote {
+  code: string;
+  name: string | null;
+  price: number | null;
+  pct_chg: number | null;
+  volume: number | null;
+  amount: number | null;
+}
+
+export type SpotResult =
+  | { ok: true; degraded: false; fetchedAt: string; stocks: SpotQuote[] }
+  | { ok: false; degraded: true; reason: string };
+
+export type FetchSpot = () => Promise<SpotResult>;
+
+/** 数值规整：undefined/null/非法字符串/NaN → null（不虚构 0）；null 语义保留为 null */
+function toNum(v: unknown): number | null {
+  if (v == null) return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+}
+
+/** 把侧车返回的 spot 行容错规整为 SpotQuote（不合法行丢弃） */
+export function normalizeSpotItems(items: unknown): SpotQuote[] {
+  if (!Array.isArray(items)) return [];
+  const out: SpotQuote[] = [];
+  for (const item of items) {
+    const rec = item as Partial<SpotQuote>;
+    if (typeof rec?.code !== "string" || !rec.code) continue;
+    out.push({
+      code: rec.code,
+      name: typeof rec.name === "string" && rec.name ? rec.name : null,
+      price: toNum(rec.price),
+      pct_chg: toNum(rec.pct_chg),
+      volume: toNum(rec.volume),
+      amount: toNum(rec.amount),
+    });
+  }
+  return out;
+}
+
+/** 默认网络实现：GET {base}/spot，超时 4s，失败降级不抛出 */
+export const httpFetchSpot: FetchSpot = async () => {
+  try {
+    const url = new URL("/spot", akshareBaseUrl());
+    const res = await fetch(url, {
+      method: "GET",
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(DEFAULT_TIMEOUT_MS),
+    });
+    if (!res.ok) {
+      const body: unknown = await res.json().catch(() => null);
+      const reason =
+        body && typeof body === "object" && typeof (body as { reason?: unknown }).reason === "string"
+          ? ((body as { reason: string }).reason)
+          : `侧车响应 ${res.status}`;
+      return { ok: false, degraded: true, reason };
+    }
+    const body: unknown = await res.json();
+    if (body && typeof body === "object" && (body as { ok?: unknown }).ok === true) {
+      const data = (body as { data?: { stocks?: unknown; fetched_at?: unknown } }).data;
+      const stocks = normalizeSpotItems(data?.stocks);
+      const fetchedAt =
+        typeof (body as { fetched_at?: unknown }).fetched_at === "string"
+          ? ((body as { fetched_at: string }).fetched_at)
+          : "";
+      return { ok: true, degraded: false, fetchedAt, stocks };
+    }
+    const reason =
+      body && typeof body === "object" && typeof (body as { reason?: unknown }).reason === "string"
+        ? ((body as { reason: string }).reason)
+        : "侧车响应结构不符（ok!=true）";
+    return { ok: false, degraded: true, reason };
+  } catch (err) {
+    const msg = (err as Error).message ?? String(err);
+    return { ok: false, degraded: true, reason: `侧车不可达：${msg}` };
+  }
+};
+
+/**
+ * 拉取全市场实时快照（默认实现：HTTP 侧车；永不抛出，失败返回 ok:false）。
+ * 测试用 createAkshareSpotClient({ fetchSpot }) 注入替身。
+ */
+export function createAkshareSpotClient(deps: { fetchSpot?: FetchSpot } = {}) {
+  const fetchSpotFn: FetchSpot = deps.fetchSpot ?? httpFetchSpot;
+  let lastDegraded = false;
+  const fetchSpot: FetchSpot = async () => {
+    try {
+      const r = await fetchSpotFn();
+      lastDegraded = !r.ok;
+      return r;
+    } catch (err) {
+      lastDegraded = true;
+      return { ok: false, degraded: true, reason: `fetchSpot 异常：${(err as Error).message ?? err}` };
+    }
+  };
+  return { fetchSpot, lastDegraded: () => lastDegraded };
+}
+
+/** 进程级单例（spot.ts 涨幅榜用；默认走 HTTP 侧车） */
+export const akshareSpot = createAkshareSpotClient();
+export const fetchSpot: FetchSpot = akshareSpot.fetchSpot;

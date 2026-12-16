@@ -7,6 +7,7 @@
  */
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
+import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "@playwright/test";
@@ -46,9 +47,28 @@ function waitForServer(url, timeoutMs = 30000) {
   });
 }
 
+/** 等待 3456 端口释放（批2e：涨幅榜验收要换环境重启服务，必须等旧进程退净） */
+function waitForServerClosed(port = PORT, timeoutMs = 15000) {
+  const start = Date.now();
+  return new Promise((resolve, reject) => {
+    const tick = () => {
+      const leftover = spawnSync("lsof", ["-ti", `:${port}`]);
+      const out = (leftover.stdout || "").toString().trim();
+      if (leftover.status === 0 && out.length === 0) return resolve();
+      if (Date.now() - start > timeoutMs) {
+        // 最后手段：杀残留进程（验证环境，非用户数据）
+        spawnSync("sh", ["-c", `lsof -ti :${port} | xargs kill -9 2>/dev/null; true`]);
+        return resolve();
+      }
+      setTimeout(tick, 300);
+    };
+    tick();
+  });
+}
+
 async function main() {
   console.log("[verify] starting server on", BASE);
-  const server = spawn("node_modules/.bin/tsx", ["src/server/index.ts"], {
+  let server = spawn("node_modules/.bin/tsx", ["src/server/index.ts"], {
     cwd: ROOT,
     env: { ...process.env, PORT: String(PORT) },
     stdio: ["ignore", "pipe", "pipe"],
@@ -392,6 +412,126 @@ closeDb();
           console.log("[verify] advice fixture cleaned:", cleanup.stdout?.toString().trim());
         }
       }
+    }
+
+    // 批2e：N3 实时涨幅榜 + N4 异动流验收（首页卡片）
+    // 1) 真实侧车多半不通（push2.eastmoney 断连/未启动）：断言降级态 —— 卡片显示“实时数据不可用”且不虚造数据。
+    // 2) fixture 注入：起一个本地 stub 侧车（AKSHARE_BASE_URL 指向它），重开页面断言 Top10 真实渲染；try/finally 收尾。
+    {
+      console.log("[verify] spot rank & anomaly card checks");
+      // --- 1) 降级态（侧车不可达：指到无监听端口） ---
+      {
+        const savedBase = process.env.AKSHARE_BASE_URL;
+        process.env.AKSHARE_BASE_URL = "http://127.0.0.1:3499"; // 无服务的端口
+        server.kill("SIGTERM");
+        await waitForServerClosed();
+        const server2 = spawn("node_modules/.bin/tsx", ["src/server/index.ts"], {
+          cwd: ROOT,
+          env: { ...process.env, PORT: String(PORT) },
+          stdio: ["ignore", "pipe", "pipe"],
+        });
+        server2.stdout.on("data", (d) => (serverLog += d));
+        server2.stderr.on("data", (d) => (serverLog += d));
+        try {
+          await waitForServer(BASE);
+          await page.goto(BASE, { waitUntil: "domcontentloaded" });
+          await page.waitForFunction(
+            () => {
+              const t = document.querySelector("#spot-rank-tbody");
+              return t && /实时数据不可用/.test(t.textContent || "");
+            },
+            { timeout: 20000 },
+          );
+          console.log("[verify] spot rank degrade state OK (实时数据不可用)");
+          const spotText = await page.locator("#spot-rank-card").innerText();
+          if (/SH6|SZ0|BJ8/.test(spotText)) failures.push("降级态不应渲染任何股票行（虚造数据）");
+          await page.screenshot({ path: path.join(SHOT_DIR, "spot-rank-degraded.png"), fullPage: false });
+        } finally {
+          if (savedBase === undefined) delete process.env.AKSHARE_BASE_URL;
+          else process.env.AKSHARE_BASE_URL = savedBase;
+          server2.kill("SIGTERM");
+          await waitForServerClosed();
+        }
+      }
+
+      // --- 2) fixture 注入：本地 stub 侧车返回合成快照 → 首页涨幅榜真实渲染 + 异动流事件 ---
+      {
+        const stubServer = http.createServer((req, res) => {
+          const url = new URL(req.url || "/", "http://localhost");
+          if (url.pathname === "/spot") {
+            const stocks = [
+              { code: "SH600001", name: "验收一号", price: 12.34, pct_chg: 7.8, volume: 123456, amount: 12345678 },
+              { code: "SZ000002", name: "验收二号", price: 5.67, pct_chg: 5.1, volume: 654321, amount: 5000000 },
+              { code: "SH600519", name: "验收三号", price: 1520.5, pct_chg: 3.3, volume: 999, amount: 88888 },
+            ];
+            res.setHeader("Content-Type", "application/json");
+            res.end(JSON.stringify({ ok: true, data: { count: stocks.length, stocks, fetched_at: new Date().toISOString() }, schema_version: 1, fetched_at: new Date().toISOString() }));
+            return;
+          }
+          res.statusCode = 404;
+          res.end(JSON.stringify({ ok: false, degraded: true, reason: "not found" }));
+        });
+        await new Promise<void>((resolve) => stubServer.listen(0, "127.0.0.1", resolve));
+        const stubPort = (stubServer.address() as { port: number }).port;
+        const savedBase = process.env.AKSHARE_BASE_URL;
+        process.env.AKSHARE_BASE_URL = `http://127.0.0.1:${stubPort}`;
+        const server3 = spawn("node_modules/.bin/tsx", ["src/server/index.ts"], {
+          cwd: ROOT,
+          env: { ...process.env, PORT: String(PORT) },
+          stdio: ["ignore", "pipe", "pipe"],
+        });
+        server3.stdout.on("data", (d) => (serverLog += d));
+        server3.stderr.on("data", (d) => (serverLog += d));
+        try {
+          await waitForServer(BASE);
+          await page.goto(BASE, { waitUntil: "domcontentloaded" });
+          await page.waitForFunction(
+            () => {
+              const t = document.querySelector("#spot-rank-tbody");
+              return t && t.textContent?.includes("SH600001");
+            },
+            { timeout: 20000 },
+          );
+          const spotText = await page.locator("#spot-rank-card").innerText();
+          if (!spotText.includes("SH600001")) failures.push("涨幅榜缺少 SH600001");
+          if (!spotText.includes("验收一号")) failures.push("涨幅榜缺少名称 验收一号");
+          if (!spotText.includes("SZ000002")) failures.push("涨幅榜缺少 SZ000002");
+          // 降序断言：SH600001 (7.8) 应在 SZ000002 (5.1) 之前
+          const idx1 = spotText.indexOf("SH600001");
+          const idx2 = spotText.indexOf("SZ000002");
+          if (!(idx1 >= 0 && idx2 > idx1)) failures.push("涨幅榜排序异常：7.8% 应排在 5.1% 之前");
+          await page.screenshot({ path: path.join(SHOT_DIR, "spot-rank.png"), fullPage: false });
+          console.log("[verify] screenshot saved: scratch/shots/spot-rank.png");
+        } finally {
+          if (savedBase === undefined) delete process.env.AKSHARE_BASE_URL;
+          else process.env.AKSHARE_BASE_URL = savedBase;
+          server3.kill("SIGTERM");
+          await waitForServerClosed();
+          stubServer.close();
+        }
+      }
+
+      // --- 3) 恢复主服务（后续 K线/汇总断言仍用它） ---
+      server = spawn("node_modules/.bin/tsx", ["src/server/index.ts"], {
+        cwd: ROOT,
+        env: { ...process.env, PORT: String(PORT) },
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      server.stdout.on("data", (d) => (serverLog += d));
+      server.stderr.on("data", (d) => (serverLog += d));
+      await waitForServer(BASE);
+      // 重新加载首页：涨幅榜验收换了服务端环境，K线/汇总断言必须在恢复后的主服务上重取
+      // （否则页面还停在 stub 服务会话状态，日K不拉数据 → 无 SVG 假失败）。
+      await page.goto(BASE, { waitUntil: "domcontentloaded" });
+      await page.waitForFunction(
+        () => {
+          const t = document.querySelector("#status-text");
+          return t && /已更新|刷新失败/.test(t.textContent || "");
+        },
+        { timeout: 45000 },
+      );
+      await page.waitForTimeout(2500); // give kline fetch a moment
+      console.log("[verify] spot/anomaly checks done, main server restored + homepage reloaded");
     }
 
     // 批2b：K线切换前先做信号页检查（信号页注入会改 data/dashboard.db，放在首页断言后无影响）

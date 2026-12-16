@@ -667,3 +667,129 @@ class TestTradeDates:
         resp = client.get("/trade-dates")
         assert resp.status_code == 503
         assert resp.json()["degraded"] is True
+
+
+# ---------------------------------------------------------------------------
+# /spot (batch 2e, N3): full-market realtime snapshot with TTL cache +
+# single-flight. Tests reset the module-level cache so cases stay independent.
+# ---------------------------------------------------------------------------
+
+
+def fake_spot_df(rows: Optional[List[Dict[str, Any]]] = None) -> pd.DataFrame:
+    """Build a frame shaped like stock_zh_a_spot_em output (cn column names)."""
+    if rows is None:
+        rows = [
+            {"代码": "600001", "名称": "测试一号", "最新价": 12.34, "涨跌幅": 5.2, "成交量": 123456, "成交额": 123456789.0},
+            {"代码": "000002", "名称": "测试二号", "最新价": 5.67, "涨跌幅": -2.1, "成交量": 654321, "成交额": 5000000.0},
+            {"代码": "833171", "名称": "北交所股", "最新价": 3.21, "涨跌幅": 10.01, "成交量": 999, "成交额": 88888.0},
+            {"代码": "600001", "名称": "重复行", "最新价": 1.0, "涨跌幅": 1.0, "成交量": 1, "成交额": 1.0},
+        ]
+    return pd.DataFrame(rows)
+
+
+@pytest.fixture()
+def reset_spot_cache():
+    sidecar_app._SPOT_CACHE["data"] = None
+    sidecar_app._SPOT_CACHE["ts"] = 0.0
+    yield
+    sidecar_app._SPOT_CACHE["data"] = None
+    sidecar_app._SPOT_CACHE["ts"] = 0.0
+
+
+class TestSpot:
+    def test_success_structure_and_prefixes(self, client, monkeypatch, reset_spot_cache):
+        monkeypatch.setattr(sidecar_app.ak, "stock_zh_a_spot_em", make_call(fake_spot_df()))
+        resp = client.get("/spot")
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["ok"] is True
+        assert body["data"]["count"] == 4  # raw frame row count (no dedup by design)
+        codes = [s["code"] for s in body["data"]["stocks"]]
+        assert codes[0] == "SH600001"
+        assert "SZ000002" in codes
+        assert "BJ833171" in codes
+        first = body["data"]["stocks"][0]
+        assert first["name"] == "测试一号"
+        assert first["price"] == 12.34
+        assert first["pct_chg"] == 5.2
+        assert first["volume"] == 123456
+        assert first["amount"] == 123456789.0
+        assert "fetched_at" in body
+
+    def test_cache_hit_calls_upstream_once(self, client, monkeypatch, reset_spot_cache):
+        calls = {"n": 0}
+
+        def counting_call(*args, **kwargs):
+            calls["n"] += 1
+            return fake_spot_df()
+
+        monkeypatch.setattr(sidecar_app.ak, "stock_zh_a_spot_em", counting_call)
+        r1 = client.get("/spot")
+        r2 = client.get("/spot")
+        assert r1.status_code == 200 and r2.status_code == 200
+        assert calls["n"] == 1  # second hit served from 15s TTL cache
+        assert r2.json()["data"] == r1.json()["data"]
+
+    def test_concurrent_requests_share_inflight(self, client, monkeypatch, reset_spot_cache):
+        import threading
+
+        calls = {"n": 0}
+        gate = threading.Event()
+
+        def slow_call(*args, **kwargs):
+            calls["n"] += 1
+            gate.wait(timeout=5)  # hold the first fetch open
+            return fake_spot_df()
+
+        monkeypatch.setattr(sidecar_app.ak, "stock_zh_a_spot_em", slow_call)
+        results: Dict[int, Any] = {}
+
+        def hit():
+            results["main"] = client.get("/spot")
+
+        first = threading.Thread(target=hit)
+        first.start()
+        import time as _time
+
+        _time.sleep(0.3)  # let the first request enter the in-flight window
+        second = client.get("/spot")  # rides the in-flight fetch
+        gate.set()
+        first.join(timeout=10)
+        assert calls["n"] == 1
+        assert first.is_alive() is False
+        assert results["main"].status_code == 200
+        assert second.status_code == 200
+        assert second.json()["data"] == results["main"].json()["data"]
+
+    def test_upstream_fail_degrades(self, client, monkeypatch, reset_spot_cache):
+        monkeypatch.setattr(
+            sidecar_app.ak, "stock_zh_a_spot_em", make_call(ConnectionError("em down"))
+        )
+        resp = client.get("/spot")
+        assert resp.status_code == 503
+        body = resp.json()
+        assert body["degraded"] is True
+        assert "em down" in body["reason"]
+
+    def test_empty_snapshot_degrades(self, client, monkeypatch, reset_spot_cache):
+        monkeypatch.setattr(
+            sidecar_app.ak, "stock_zh_a_spot_em", make_call(pd.DataFrame())
+        )
+        resp = client.get("/spot")
+        assert resp.status_code == 503
+        assert resp.json()["degraded"] is True
+
+    def test_failed_fetch_not_cached(self, client, monkeypatch, reset_spot_cache):
+        state = {"fail": True}
+
+        def flaky(*args, **kwargs):
+            if state["fail"]:
+                raise ConnectionError("flaky")
+            return fake_spot_df()
+
+        monkeypatch.setattr(sidecar_app.ak, "stock_zh_a_spot_em", flaky)
+        r1 = client.get("/spot")
+        assert r1.status_code == 503
+        state["fail"] = False
+        r2 = client.get("/spot")
+        assert r2.status_code == 200  # failure must not poison the cache

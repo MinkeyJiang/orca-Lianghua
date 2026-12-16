@@ -6,3 +6,8 @@ data/
 playwright-report/
 test-results/
 scratch/
+
+# Python venv / caches (sidecar)
+sidewinder/akshare-sidecar/.venv/
+__pycache__/
+*.pyc
