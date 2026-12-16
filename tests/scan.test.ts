@@ -4,12 +4,14 @@
  * - 过滤链（ST 剔除 / 次新剔除）
  * - 幂等重跑（同 date 跑两次结果不重复）
  * - 定时触发的交易日判定逻辑（mock 时钟）
+ * - 交易日历（批2c 收尾：mock fetchTradeDates 注入 → 日历判定/节假日/降级回退/进程缓存）
  * - API 三个端点（POST /api/scan/run、GET /api/scan/results、404/400 路径）
  */
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { openDb, closeDb, getDb } from "../src/server/db.ts";
@@ -22,10 +24,15 @@ import {
   shouldTriggerScheduledScan,
   enabledStrategies,
   loadStockMetaFromFixture,
+  refreshTradeCalendar,
+  resetTradeCalendarForTest,
+  TRADE_CALENDAR_TTL_MS,
+  TRADE_CALENDAR_RETRY_MS,
   DEFAULT_STRATEGIES,
   NEW_STOCK_MIN_DAYS,
 } from "../src/server/scan.ts";
 import type { StockMeta } from "../src/server/scan.ts";
+import { httpFetchTradeDates, normalizeTradeDates } from "../src/server/akshare.ts";
 
 // ---------- 工具 ----------
 
@@ -328,6 +335,162 @@ test("scan：shouldTriggerScheduledScan —— mock 时钟判定 15:30 前后", 
   const satAfter = new Date("2026-12-12T07:31:00Z");
   assert.equal(shouldTriggerScheduledScan(satAfter, getDb(), "2026-12-12"), false);
   closeDb();
+});
+
+// ---------- 交易日历（批2c 收尾：侧车 trade_dates 接入，mock fetchTradeDates 注入） ----------
+
+/** 由北京时间日期+时刻构造注入时钟（isTradingDay 按北京时间口径折算） */
+function bjDate(dateStr: string, hhmm = "16:00"): Date {
+  return new Date(`${dateStr}T${hhmm}:00+08:00`);
+}
+
+test("calendar：日历含当日（北京时间）→ 交易日", async () => {
+  resetTradeCalendarForTest();
+  try {
+    const st = await refreshTradeCalendar({
+      fetcher: async () => ({ ok: true, degraded: false, tradeDates: ["2026-12-15", "2026-12-16", "2026-12-17"] }),
+    });
+    assert.equal(st.degraded, false);
+    assert.deepEqual(st.dates ? [...st.dates].sort() : [], ["2026-12-15", "2026-12-16", "2026-12-17"]);
+    assert.equal(isTradingDay(bjDate("2026-12-16")), true, "日历含当日 → 交易日");
+    // 北京时间跨日边界：UTC 2026-12-15T17:00Z = 北京 12-16 01:00 → 按北京日期判定
+    assert.equal(isTradingDay(new Date("2026-12-15T17:00:00Z")), true);
+    // UTC 2026-12-16T16:00Z = 北京 12-17 00:00 → 12-17 亦在日历 → 交易日
+    assert.equal(isTradingDay(new Date("2026-12-16T16:00:00Z")), true);
+  } finally {
+    resetTradeCalendarForTest();
+  }
+});
+
+test("calendar：日历不含当日（法定节假日）→ 非交易日，节假日不触发定时扫描", async () => {
+  resetTradeCalendarForTest();
+  freshDb();
+  try {
+    // 2026-12-16 周三模拟节假日（日历跳过），12-15/12-17 正常交易日
+    await refreshTradeCalendar({
+      fetcher: async () => ({ ok: true, degraded: false, tradeDates: ["2026-12-15", "2026-12-17"] }),
+    });
+    assert.equal(isTradingDay(bjDate("2026-12-16")), false, "工作日但不在日历 → 非交易日");
+    assert.equal(isTradingDay(bjDate("2026-12-15")), true);
+    // 定时判定端到端：已过 15:30、当天未跑过，但节假日 → 不触发
+    const after = new Date("2026-12-16T07:31:00Z"); // 北京 15:31
+    assert.equal(shouldTriggerScheduledScan(after, getDb(), "2026-12-16"), false);
+  } finally {
+    resetTradeCalendarForTest();
+    closeDb();
+  }
+});
+
+test("calendar：侧车降级 → 回退周一~五口径（不抛）", async () => {
+  resetTradeCalendarForTest();
+  try {
+    const st = await refreshTradeCalendar({
+      fetcher: async () => ({ ok: false, degraded: true, reason: "侧车不可达" }),
+    });
+    assert.equal(st.dates, null);
+    assert.equal(st.degraded, true);
+    assert.ok(st.reason);
+    assert.equal(isTradingDay(bjDate("2026-12-11")), true, "周五照常为交易日");
+    assert.equal(isTradingDay(bjDate("2026-12-12")), false, "周六照常为非交易日");
+    // 回退口径不识别节假日：2026-10-01 周四按周一~五视为交易日（降级行为如实断言）
+    assert.equal(isTradingDay(bjDate("2026-10-01")), true);
+    // 侧车 200 但空日历：同样视为降级回退（避免把所有日子判成非交易日）
+    const st2 = await refreshTradeCalendar({
+      fetcher: async () => ({ ok: true, degraded: false, tradeDates: [] }),
+      force: true,
+    });
+    assert.equal(st2.dates, null);
+    assert.equal(st2.degraded, true);
+  } finally {
+    resetTradeCalendarForTest();
+  }
+});
+
+test("calendar：缓存生效 —— TTL 内/在途并发/降级重试间隔内只拉一次", async () => {
+  resetTradeCalendarForTest();
+  try {
+    let calls = 0;
+    const fetcher = async (): Promise<{ ok: true; degraded: false; tradeDates: string[] }> => {
+      calls += 1;
+      return { ok: true, degraded: false, tradeDates: ["2026-12-16"] };
+    };
+    const t0 = 1_000_000;
+    await refreshTradeCalendar({ fetcher, now: t0 });
+    await refreshTradeCalendar({ fetcher, now: t0 + 3600_000 }); // TTL 内：不重拉
+    isTradingDay(bjDate("2026-12-16")); // 读缓存判定，不触发拉取
+    assert.equal(calls, 1, "TTL 内多次调用只应拉取一次");
+    await refreshTradeCalendar({ fetcher, now: t0 + TRADE_CALENDAR_TTL_MS + 1 }); // 过期后才重拉
+    assert.equal(calls, 2, "TTL 过期后重新拉取");
+
+    // 并发在途去重：同一时刻只打一次侧车
+    resetTradeCalendarForTest();
+    await Promise.all([
+      refreshTradeCalendar({ fetcher, now: t0, force: true }),
+      refreshTradeCalendar({ fetcher, now: t0, force: true }),
+    ]);
+    assert.equal(calls, 3, "并发调用复用在途请求（含此前两次共 3 次）");
+
+    // 降级后重试间隔内不重复尝试，间隔过后才重试
+    resetTradeCalendarForTest();
+    let badCalls = 0;
+    const badFetcher = async (): Promise<{ ok: false; degraded: true; reason: string }> => {
+      badCalls += 1;
+      return { ok: false, degraded: true, reason: "down" };
+    };
+    await refreshTradeCalendar({ fetcher: badFetcher, now: t0 });
+    await refreshTradeCalendar({ fetcher: badFetcher, now: t0 + 60_000 }); // 间隔内不重试
+    assert.equal(badCalls, 1);
+    await refreshTradeCalendar({ fetcher: badFetcher, now: t0 + TRADE_CALENDAR_RETRY_MS + 1 }); // 间隔后重试
+    assert.equal(badCalls, 2);
+  } finally {
+    resetTradeCalendarForTest();
+  }
+});
+
+test("calendar：httpFetchTradeDates 客户端 —— 协议解析与降级（对齐侧车 /trade-dates）", async () => {
+  const { httpFetchTradeDates: fetcher, normalizeTradeDates: normalize } = await import(
+    "../src/server/akshare.ts"
+  );
+  // 依次返回：200 协议数据 / 503 降级 / 200 ok!=true / 200 非 JSON
+  const script: { status: number; body: string }[] = [
+    {
+      status: 200,
+      body: JSON.stringify({
+        ok: true,
+        data: { count: 2, trade_dates: ["2026-12-16", "bad", "2026-12-17"] },
+      }),
+    },
+    { status: 503, body: JSON.stringify({ ok: false, degraded: true, reason: "upstream akshare failed" }) },
+    { status: 200, body: JSON.stringify({ ok: false, degraded: true, reason: "upstream down" }) },
+    { status: 200, body: "not-json" },
+  ];
+  const server = http.createServer((req, res) => {
+    const next = script.shift() ?? { status: 500, body: "" };
+    res.writeHead(next.status, { "Content-Type": "application/json" });
+    res.end(next.body);
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  process.env.AKSHARE_BASE_URL = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  try {
+    const r1 = await fetcher();
+    assert.equal(r1.ok, true);
+    assert.deepEqual(r1.ok ? r1.tradeDates : [], ["2026-12-16", "2026-12-17"], "非法日期行剔除");
+    assert.deepEqual(normalize(["2026-12-17", "20261217", 42, null, "2026-12-17"]), ["2026-12-17"], "去重升序");
+
+    const r2 = await fetcher();
+    assert.equal(r2.ok, false, "HTTP 503 → 降级不抛");
+    assert.ok(r2.degraded);
+
+    const r3 = await fetcher();
+    assert.equal(r3.ok, false, "200 但 ok!=true → 降级");
+    assert.equal(r3.ok ? null : r3.reason, "upstream down", "透传侧车 reason");
+
+    const r4 = await fetcher();
+    assert.equal(r4.ok, false, "非 JSON 响应 → 降级不抛");
+  } finally {
+    delete process.env.AKSHARE_BASE_URL;
+    server.close();
+  }
 });
 
 // ---------- API ----------
