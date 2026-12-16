@@ -1,0 +1,271 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>信号列表 · 股票看板</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🚦</text></svg>" />
+  <style>
+    /* ============================================================
+       信号列表页 · 白底 v2.2 风格（自包含，不引用 mockup 目录）
+       ============================================================ */
+    :root {
+      /* 浅底三级层次 */
+      --bg: #f2f4f8;
+      --panel: #ffffff;
+      --panel-2: #f7f9fc;
+      --panel-3: #eef1f6;
+      --border: #e2e7ef;
+      --border-soft: #edf0f5;
+      --text: #1a2230;
+      --text-dim: #5c6a82;
+      --text-faint: #909cb2;
+      /* 红涨绿跌（白底校准） */
+      --up: #e0202c;
+      --up-dim: rgba(224,32,44,.08);
+      --down: #0a9e4b;
+      --down-strong: #07793a;
+      --down-dim: rgba(10,158,75,.08);
+      --accent: #2563eb;
+      --accent-2: #7c3aed;
+      --warn: #b45309;
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; }
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif;
+      font-size: 13px;
+      line-height: 1.45;
+      -webkit-font-smoothing: antialiased;
+    }
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { color: var(--up-strong); }
+
+    /* ===== 顶栏 ===== */
+    header.topbar {
+      position: sticky; top: 0; z-index: 100;
+      background: rgba(255,255,255,.92); backdrop-filter: blur(10px);
+      border-bottom: 1px solid var(--border);
+      padding: 10px 18px;
+      display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
+    }
+    .topbar .brand { font-size: 16px; font-weight: 700; letter-spacing: .5px; display: flex; align-items: center; gap: 8px; color: var(--text); }
+    .topbar .brand .logo { font-size: 20px; }
+    .topbar .clock { color: var(--text-dim); font-size: 12px; font-variant-numeric: tabular-nums; }
+    .spacer { flex: 1; }
+
+    /* ===== 导航 ===== */
+    nav.page-nav { display: flex; gap: 2px; flex-wrap: wrap; }
+    nav.page-nav a {
+      padding: 6px 13px; border-radius: 7px; font-size: 13px; font-weight: 500;
+      color: var(--text-dim);
+    }
+    nav.page-nav a:hover { background: var(--panel-3); color: var(--text); }
+    nav.page-nav a.active { background: var(--accent); color: #fff; }
+
+    .container { max-width: 1440px; margin: 0 auto; padding: 0 16px 40px; }
+
+    /* ===== 面板 ===== */
+    .panel {
+      background: var(--panel); border: 1px solid var(--border);
+      border-radius: 12px; padding: 14px 16px; margin-top: 14px;
+      box-shadow: 0 1px 2px rgba(16,24,40,.04); overflow-x: hidden;
+    }
+    .panel-h { display: flex; align-items: center; gap: 10px; margin: 0 0 10px; flex-wrap: wrap; }
+    .panel-h h2 { font-size: 14px; margin: 0; font-weight: 700; letter-spacing: .3px; color: var(--text); }
+    .panel-h .hint { font-weight: 400; font-size: 11px; color: var(--text-faint); }
+
+    /* ===== 表格 ===== */
+    table { width: 100%; border-collapse: collapse; }
+    th, td { padding: 7px 10px; text-align: right; border-bottom: 1px solid var(--border-soft); white-space: nowrap; }
+    th { color: var(--text-faint); font-weight: 600; font-size: 11px; text-transform: uppercase; letter-spacing: .4px; }
+    th:first-child, td:first-child, th:nth-child(2), td:nth-child(2) { text-align: left; }
+    tbody tr:hover { background: var(--panel-2); }
+    tbody tr:last-child td { border-bottom: none; }
+    td.num { font-variant-numeric: tabular-nums; }
+    .code-link { color: var(--accent); cursor: pointer; }
+    .code-link:hover { text-decoration: underline; }
+    .pos-name { color: var(--text-dim); font-size: 11px; margin-left: 6px; }
+    .muted { color: var(--text-dim); }
+
+    /* ===== 徽章 ===== */
+    .badge {
+      display: inline-block; padding: 1px 8px; border-radius: 9px; font-size: 11px;
+      margin: 1px 4px 1px 0; border: 1px solid var(--border); color: var(--text-dim); background: var(--panel-2);
+    }
+    .badge.info { color: var(--accent); border-color: rgba(37,99,235,.35); background: rgba(37,99,235,.06); }
+    .badge.danger { color: var(--up); border-color: rgba(224,32,44,.4); background: var(--up-dim); }
+    .badge.ok { color: var(--down-strong); border-color: rgba(10,158,75,.4); background: var(--down-dim); }
+    .badge.purple { color: var(--accent-2); border-color: rgba(124,58,237,.35); background: rgba(124,58,237,.06); }
+
+    /* ===== 控件 ===== */
+    .toolbar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 12px; }
+    button {
+      background: #fff; color: var(--text);
+      border: 1px solid var(--border); border-radius: 7px;
+      padding: 6px 13px; cursor: pointer; font-size: 12px;
+    }
+    button:hover { background: var(--panel-3); border-color: var(--text-faint); }
+    button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+    button.primary:hover { background: #1d4fd7; }
+    input, select {
+      background: #fff; color: var(--text);
+      border: 1px solid var(--border); border-radius: 7px;
+      padding: 6px 10px; font-size: 12px; outline: none;
+    }
+    input:focus, select:focus { border-color: var(--accent); }
+
+    /* ===== 空态 / 加载 ===== */
+    .empty-hint { color: var(--text-faint); padding: 22px 6px; text-align: center; }
+    .spin { display: inline-block; animation: spin 1s linear infinite; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    .up { color: var(--up); }
+    .down { color: var(--down); }
+
+    ::-webkit-scrollbar { width: 8px; height: 8px; }
+    ::-webkit-scrollbar-thumb { background: #cdd4e0; border-radius: 4px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+
+    @media (max-width: 760px) {
+      th, td { padding: 6px 6px; }
+      .container { padding: 0 10px 30px; }
+      .topbar { padding: 8px 10px; }
+      .panel { overflow-x: auto; }
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><span class="logo">🚦</span>信号列表</div>
+    <span class="clock" id="clock"></span>
+    <span class="spacer"></span>
+    <nav class="page-nav">
+      <a href="/">首页</a>
+      <a href="/market.html" title="建设中">热力盯盘</a>
+      <a class="active" href="/signals.html">信号</a>
+      <a href="/recommend.html" title="建设中">推荐</a>
+      <a href="/positions.html" title="建设中">持仓</a>
+      <a href="/strategy.html" title="建设中">策略</a>
+    </nav>
+  </header>
+
+  <div class="container">
+    <section class="panel">
+      <div class="panel-h">
+        <h2>盘后全市场信号</h2>
+        <span class="hint">扫描日收盘判定 · 止损 -3%减30% / -5%减50% / -8%清仓 · 止盈 +8%减半 / +15%清仓</span>
+      </div>
+      <div class="toolbar">
+        <label style="display:flex;align-items:center;gap:6px">日期
+          <input type="date" id="scan-date" />
+        </label>
+        <label style="display:flex;align-items:center;gap:6px">策略
+          <select id="scan-strategy">
+            <option value="">全部策略</option>
+            <option value="ma_cross">均线金叉/死叉（MA5/20）</option>
+            <option value="breakout">突破20日新高 / 跌破MA20</option>
+          </select>
+        </label>
+        <button id="btn-load">查询</button>
+        <span class="muted" id="signals-meta" style="font-size:12px"></span>
+      </div>
+      <div style="overflow-x:auto">
+        <table id="signals-table">
+          <thead>
+            <tr>
+              <th>代码</th><th>信号</th><th>策略</th><th>信号价（收盘）</th><th>产生时间</th>
+            </tr>
+          </thead>
+          <tbody id="signals-tbody">
+            <tr><td colspan="5" class="empty-hint"><span class="spin">⟳</span> 加载中…</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+
+  <script type="module">
+    const $ = (sel) => document.querySelector(sel);
+
+    /** 北京时间今天（UTC+8 折算，与服务端 beijingToday 口径一致） */
+    function beijingToday() {
+      return new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10);
+    }
+    function esc(s) {
+      return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+    }
+    function fmtTime(iso) {
+      if (!iso) return "—";
+      try {
+        return new Date(iso).toLocaleString("zh-CN", { hour12: false, timeZone: "Asia/Shanghai" });
+      } catch {
+        return String(iso);
+      }
+    }
+    /** 信号类型 → 展示徽章（绝不虚造：未知类型原样展示为中性样式） */
+    function signalBadge(type, reason) {
+      const map = { buy: ["买入", "ok"], exit: ["离场", "danger"] };
+      const [label, cls] = map[type] ?? [String(type ?? "—"), "info"];
+      return `<span class="badge ${cls}">${esc(label)}</span><div class="pos-name">${esc(reason ?? "")}</div>`;
+    }
+    function strategyLabel(s) {
+      const map = { ma_cross: "均线金叉/死叉", breakout: "突破20日新高" };
+      return map[s] ?? esc(s ?? "—");
+    }
+
+    async function loadSignals() {
+      const date = $("#scan-date").value || beijingToday();
+      const strategy = $("#scan-strategy").value;
+      const tbody = $("#signals-tbody");
+      const meta = $("#signals-meta");
+      tbody.innerHTML = `<tr><td colspan="5" class="empty-hint"><span class="spin">⟳</span> 加载中…</td></tr>`;
+      try {
+        const params = new URLSearchParams({ date });
+        if (strategy) params.set("strategy", strategy);
+        const res = await fetch(`/api/scan/results?${params}`);
+        if (!res.ok) {
+          const body = await res.json().catch(() => ({}));
+          throw new Error(body.error || `HTTP ${res.status}`);
+        }
+        const data = await res.json();
+        const rows = Array.isArray(data.results) ? data.results : [];
+        meta.textContent = `${data.date} · ${strategy ? strategyLabel(strategy) : "全部策略"} · ${rows.length} 条信号`;
+        if (rows.length === 0) {
+          tbody.innerHTML = `<tr><td colspan="5" class="empty-hint">该日期暂无扫描信号（未运行扫描或无信号触发）</td></tr>`;
+          return;
+        }
+        tbody.innerHTML = rows
+          .map(
+            (r) => `<tr data-code="${esc(r.code)}">
+              <td><a class="code-link" href="/?code=${encodeURIComponent(r.code)}">${esc(r.code)}</a></td>
+              <td>${signalBadge(r.signal?.type, r.signal?.reason)}</td>
+              <td>${strategyLabel(r.strategy)}</td>
+              <td class="num">${r.signal?.close != null ? Number(r.signal.close).toFixed(2) : "—"}</td>
+              <td class="num muted">${esc(fmtTime(r.createdAt))}</td>
+            </tr>`,
+          )
+          .join("");
+      } catch (e) {
+        tbody.innerHTML = `<tr><td colspan="5" class="empty-hint">加载失败：${esc(e.message)}</td></tr>`;
+        meta.textContent = "";
+      }
+    }
+
+    function tickClock() {
+      $("#clock").textContent = new Date().toLocaleString("zh-CN", { hour12: false, timeZone: "Asia/Shanghai" });
+    }
+
+    $("#btn-load").addEventListener("click", loadSignals);
+    $("#scan-strategy").addEventListener("change", loadSignals);
+    $("#scan-date").addEventListener("change", loadSignals);
+
+    $("#scan-date").value = beijingToday();
+    tickClock();
+    setInterval(tickClock, 30000);
+    loadSignals();
+  </script>
+</body>
+</html>
