@@ -148,6 +148,15 @@
     .toast.show { opacity: 1; }
     .toast.error { border-color: rgba(248,81,73,.5); color: var(--up); }
 
+    /* 页面导航（v2.2：多页互链；未实现页为占位路由） */
+    nav.page-nav { display: flex; gap: 2px; flex-wrap: wrap; }
+    nav.page-nav a {
+      padding: 5px 12px; border-radius: 6px; font-size: 13px; font-weight: 500;
+      color: var(--text-dim); text-decoration: none;
+    }
+    nav.page-nav a:hover { background: #21262d; color: var(--text); }
+    nav.page-nav a.active { background: #1f6feb; color: #fff; }
+
     .empty-hint { color: var(--text-dim); padding: 18px 6px; text-align: center; }
     .spin { display:inline-block; animation: spin 1s linear infinite; }
     @keyframes spin { to { transform: rotate(360deg); } }
@@ -179,6 +188,14 @@
     <h1>📈 股票看板</h1>
     <span class="subtitle">持仓 · 行情 · 日K</span>
     <span class="spacer"></span>
+    <nav class="page-nav">
+      <a class="active" href="/">首页</a>
+      <a href="/market.html" title="建设中">热力盯盘</a>
+      <a href="/signals.html">信号</a>
+      <a href="/recommend.html" title="建设中">推荐</a>
+      <a href="/positions.html" title="建设中">持仓</a>
+      <a href="/strategy.html" title="建设中">策略</a>
+    </nav>
     <span id="refresh-status"><span class="dot" id="status-dot"></span><span id="status-text">就绪</span></span>
     <button id="btn-refresh" title="立即刷新全部行情">⟳ 手动刷新</button>
     <label style="font-size:12px;color:var(--text-dim);display:flex;align-items:center;gap:4px;cursor:pointer">
