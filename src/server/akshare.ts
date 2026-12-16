@@ -147,3 +147,91 @@ export function createAkshareClient(deps: { fetchFactor?: FetchFactor } = {}): A
 
 /** 进程级单例（后续 sync 逻辑直接 import 使用） */
 export const akshare = createAkshareClient();
+
+// ---------------------------------------------------------------------------
+// stock-meta（批2c）：侧车 GET /stock-meta 客户端（对齐既有客户端风格）
+// ---------------------------------------------------------------------------
+
+/** 侧车 /stock-meta 返回的单行元数据 */
+export interface StockMetaRecord {
+  code: string;
+  name: string | null;
+  list_date: string | null;
+  is_st: number;
+}
+
+export type StockMetaResult =
+  | { ok: true; degraded: false; metas: StockMetaRecord[] }
+  | { ok: false; degraded: true; reason: string };
+
+export type FetchStockMeta = () => Promise<StockMetaResult>;
+
+/** 把侧车返回的 {code,name,list_date,is_st} 行容错规整为 StockMetaRecord（不合法行丢弃） */
+export function normalizeStockMetaItems(items: unknown): StockMetaRecord[] {
+  if (!Array.isArray(items)) return [];
+  const out: StockMetaRecord[] = [];
+  for (const item of items) {
+    const rec = item as Partial<StockMetaRecord>;
+    if (typeof rec?.code !== "string" || !rec.code) continue;
+    out.push({
+      code: rec.code,
+      name: typeof rec.name === "string" && rec.name ? rec.name : null,
+      list_date: typeof rec.list_date === "string" && rec.list_date ? rec.list_date : null,
+      is_st: Number(rec.is_st) === 1 ? 1 : 0,
+    });
+  }
+  return out;
+}
+
+/** 默认网络实现：GET {base}/stock-meta，超时 4s，失败降级不抛出 */
+export const httpFetchStockMeta: FetchStockMeta = async () => {
+  try {
+    const url = new URL("/stock-meta", akshareBaseUrl());
+    const res = await fetch(url, {
+      method: "GET",
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(DEFAULT_TIMEOUT_MS),
+    });
+    if (!res.ok) {
+      return { ok: false, degraded: true, reason: `侧车响应 ${res.status}` };
+    }
+    const body: unknown = await res.json();
+    if (body && typeof body === "object" && (body as { ok?: unknown }).ok === true) {
+      const data = (body as { data?: { stocks?: unknown } }).data;
+      const metas = normalizeStockMetaItems(data?.stocks);
+      return { ok: true, degraded: false, metas };
+    }
+    const reason =
+      body && typeof body === "object" && typeof (body as { reason?: unknown }).reason === "string"
+        ? ((body as { reason: string }).reason)
+        : "侧车响应结构不符（ok!=true）";
+    return { ok: false, degraded: true, reason };
+  } catch (err) {
+    const msg = (err as Error).message ?? String(err);
+    return { ok: false, degraded: true, reason: `侧车不可达：${msg}` };
+  }
+};
+
+/**
+ * 拉取全市场 stock_meta（默认实现：HTTP 侧车；永不抛出，失败降级返回 null 语义即 ok:false）。
+ * 测试用 createAkshareMetaClient({ fetchStockMeta }) 注入替身。
+ */
+export function createAkshareMetaClient(deps: { fetchStockMeta?: FetchStockMeta } = {}) {
+  const fetchStockMetaFn: FetchStockMeta = deps.fetchStockMeta ?? httpFetchStockMeta;
+  let lastDegraded = false;
+  const fetchStockMeta: FetchStockMeta = async () => {
+    try {
+      const r = await fetchStockMetaFn();
+      lastDegraded = !r.ok;
+      return r;
+    } catch (err) {
+      lastDegraded = true;
+      return { ok: false, degraded: true, reason: `fetchStockMeta 异常：${(err as Error).message ?? err}` };
+    }
+  };
+  return { fetchStockMeta, lastDegraded: () => lastDegraded };
+}
+
+/** 进程级单例（scan.ts 预取 stock_meta 用；默认走 HTTP 侧车） */
+export const akshareMeta = createAkshareMetaClient();
+export const fetchStockMeta: FetchStockMeta = akshareMeta.fetchStockMeta;

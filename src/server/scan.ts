@@ -23,6 +23,8 @@ import { getDb } from "./db.js";
 import { beijingToday } from "./signals.js";
 import { createSignalEvaluator, type RawStrategySignal } from "./backtest.js";
 import type { BacktestStrategy } from "./backtest.js";
+import { fetchStockMeta } from "./akshare.js";
+import type { StockMetaRecord } from "./akshare.js";
 
 export type { BacktestStrategy };
 import type { KlineRow } from "../shared/types.js";
@@ -54,6 +56,54 @@ export const DEFAULT_STRATEGIES: BacktestStrategy[] = ["ma_cross", "breakout"];
 /** 逐股信号判定窗口：取每股最近 60 根日K（足够覆盖 MA20/突破20 日窗口） */
 const SIGNAL_WINDOW = 60;
 
+/** 单策略生效参数（strategies 表 params_json 解析后，缺字段用默认） */
+export interface StrategyParams {
+  fast?: number;
+  slow?: number;
+  lookback?: number;
+}
+
+/**
+ * strategies 表 params_json 容错解析（scan 用，与 strategies.ts 口径一致）：
+ * null/坏 JSON/非对象 → null；仅保留有限数值字段。
+ */
+export function parseStrategyParams(raw: string | null): StrategyParams | null {
+  if (raw == null || raw.trim() === "") return null;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+    const out: StrategyParams = {};
+    const obj = parsed as Record<string, unknown>;
+    for (const key of ["fast", "slow", "lookback"] as const) {
+      const v = obj[key];
+      if (typeof v === "number" && Number.isFinite(v)) out[key] = v;
+    }
+    return Object.keys(out).length > 0 ? out : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 读取策略参数表：name → params（表不存在/行缺失/解析失败 → null，用默认值）。
+ */
+export function loadStrategyParams(db: Database.Database): Map<string, StrategyParams> {
+  const map = new Map<string, StrategyParams>();
+  try {
+    const rows = db.prepare("SELECT name, params_json FROM strategies").all() as {
+      name: string;
+      params_json: string | null;
+    }[];
+    for (const r of rows) {
+      const p = parseStrategyParams(r.params_json);
+      if (p) map.set(r.name, p);
+    }
+  } catch {
+    // 表不存在：全部用默认参数
+  }
+  return map;
+}
+
 // ---------- stock_meta：本批 fixture 注入（AKSHARE_META_FILE），批2c 接侧车 ----------
 
 /**
@@ -80,17 +130,59 @@ export function loadStockMetaFromFixture(file: string): StockMeta[] {
   return metas;
 }
 
-/**
- * 拉取全市场 stock_meta：
- * - 优先 AKSHARE_META_FILE fixture 注入（本批约定路径）；
- * - fixture 未设置时回退读 stock_meta 表（表空则返回空数组，扫描结果为空但不报错）。
- */
+  /**
+   * 拉取全市场 stock_meta（优先级）：
+   * 1. AKSHARE_META_FILE fixture（测试与离线）；
+   * 2. 侧车 GET /stock-meta 预取结果（prepareStockMeta 已 upsert 进表，此处读到的是最新入库数据）；
+   * 3. stock_meta 表（侧车不可用/未预取时：universe 按表内现有数据，不阻塞扫描）。
+   */
 export function loadStockMeta(): StockMeta[] {
   const file = process.env.AKSHARE_META_FILE?.trim();
   if (file) return loadStockMetaFromFixture(file);
   const db = getDb();
   const rows = db.prepare("SELECT code, name, list_date, is_st FROM stock_meta ORDER BY code").all() as StockMeta[];
   return rows;
+}
+
+/*
+ * 侧车接入（批2c）：runScan 保持同步签名（旧测试/调用方不变），侧车拉取
+ * 通过异步预取入口完成 —— fetchStockMeta 是异步的，不引入 deasync 依赖：
+ * - prepareStockMeta()：fixture 优先；否则侧车 GET /stock-meta，成功则 upsert
+ *   进 stock_meta 表（单事务），失败返回 null（不阻塞扫描）；
+ * - runScanAsync()：await prepareStockMeta() 后走同步 runScan —— HTTP 层与
+ *   定时器用它；同步 runScan 直接读 stock_meta 表（预取后的最新数据）。
+ */
+export async function prepareStockMeta(): Promise<StockMeta[] | null> {
+  const file = process.env.AKSHARE_META_FILE?.trim();
+  if (file) return loadStockMetaFromFixture(file);
+  if (process.env.AKSHARE_SIDECAR_DISABLE?.trim() === "1") return null;
+  try {
+    const result = await fetchStockMeta();
+    if (!result.ok) {
+      console.warn(`[scan] 侧车 stock-meta 不可用，降级读表：${result.reason}`);
+      return null;
+    }
+    const metas: StockMeta[] = result.metas.map((m: StockMetaRecord) => ({
+      code: m.code,
+      name: m.name,
+      list_date: m.list_date,
+      is_st: m.is_st,
+    }));
+    if (metas.length > 0) seedStockMeta(metas); // 单事务 upsert（seedStockMeta 内部事务）
+    return metas;
+  } catch (err) {
+    console.warn(`[scan] 侧车 stock-meta 拉取异常，降级读表：${(err as Error).message ?? err}`);
+    return null;
+  }
+}
+
+/** runScan 的异步入口：先预取 stock_meta（fixture > 侧车），再走同步扫描核心 */
+export async function runScanAsync(options: RunScanAsyncOptions = {}): Promise<RunScanSummary> {
+  if (options.prefetch ?? true) {
+    await prepareStockMeta();
+  }
+  const { prefetch: _prefetch, ...rest } = options;
+  return runScan(rest);
 }
 
 /** 把 fixture 注入 stock_meta 表（测试与开发用；按 code upsert） */
@@ -204,12 +296,15 @@ function evaluateStockSignals(
   rows: KlineRow[],
   strategy: BacktestStrategy,
   scanDate: string,
+  params: StrategyParams = {},
 ): (RawStrategySignal & { close: number | null })[] {
   // 只判定 ≤ scanDate 的窗口（回看窗口完整，但信号日期不越过扫描日）
   const idx = rows.findIndex((r) => r.date === scanDate);
   const upto = idx >= 0 ? idx : rows.length - 1;
   const window = rows.slice(0, upto + 1);
-  const evaluate = createSignalEvaluator(window, { strategy });
+  // createSignalEvaluator 签名支持 { strategy, fast, slow, lookback }；
+  // params 解析失败/缺字段时 createSignalEvaluator 内部用默认值（5/20/20）。
+  const evaluate = createSignalEvaluator(window, { strategy, ...params });
   const last = window[window.length - 1];
   const raw = last ? evaluate(window.length - 1) : [];
   return raw.map((s) => ({ ...s, close: last ? last.close : null }));
@@ -224,6 +319,11 @@ export interface RunScanOptions {
   window?: number;
   /** 日志开关（测试静默） */
   log?: boolean;
+}
+
+export interface RunScanAsyncOptions extends RunScanOptions {
+  /** 预取开关（默认 true）：false 时跳过侧车/fixture 预取，直接读表（纯表内测试用） */
+  prefetch?: boolean;
 }
 
 export interface RunScanSummary {
@@ -269,8 +369,9 @@ export function runScan(options: RunScanOptions = {}): RunScanSummary {
     }
   }
 
-  // 3) 逐策略 × 逐股信号判定
+  // 3) 逐策略 × 逐股信号判定（params 来自 strategies 表，缺省用默认值）
   const strategies = options.strategies ?? enabledStrategies(db);
+  const paramTable = options.strategies ? new Map<string, StrategyParams>() : loadStrategyParams(db);
   const klines = loadRecentKlines(db, options.window ?? SIGNAL_WINDOW);
 
   /** 待写入行：date + strategy + code + signal_json */
@@ -283,7 +384,7 @@ export function runScan(options: RunScanOptions = {}): RunScanSummary {
         const rows = klines.get(meta.code);
         // 停牌股无行情：自然无信号（约束说明，不特判不报错）
         if (!rows || rows.length === 0) continue;
-        const signals = evaluateStockSignals(rows, strategy, date);
+        const signals = evaluateStockSignals(rows, strategy, date, paramTable.get(strategy) ?? {});
         for (const sig of signals) {
           pending.push({
             date,
@@ -409,7 +510,8 @@ export function startScanScheduler(intervalMs = 3600_000): NodeJS.Timeout {
       const today = beijingToday(now);
       if (shouldTriggerScheduledScan(now, getDb(), today)) {
         console.log(`[scan] 定时触发：${today} 盘后扫描（北京时间 15:30 后首次）`);
-        runScan({ date: today });
+        runScanAsync({ date: today })
+          .catch((err) => console.error("[scan] 定时扫描失败：", (err as Error).message ?? err));
       }
     } catch (err) {
       // 定时任务异常不杀死进程

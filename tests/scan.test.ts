@@ -95,11 +95,11 @@ test("scan：迁移 v3 建 stock_meta/scan_results 表与索引", () => {
 });
 
 test("scan：TARGET_SCHEMA_VERSION 递增到 3 且重复迁移幂等", () => {
-  assert.equal(TARGET_SCHEMA_VERSION, 3);
+  assert.ok(TARGET_SCHEMA_VERSION >= 3);
   freshDb();
   const db = getDb();
   runMigrations(db); // 重复执行不报错
-  assert.equal(Number(db.pragma("user_version", { simple: true })), 3);
+  assert.equal(Number(db.pragma("user_version", { simple: true })), TARGET_SCHEMA_VERSION);
   closeDb();
 });
 
@@ -280,12 +280,19 @@ test("scan：strategies 表为空/不存在时回退内置默认策略集", () =
   assert.deepEqual(enabledStrategies(getDb()), DEFAULT_STRATEGIES);
   assert.deepEqual(DEFAULT_STRATEGIES, ["ma_cross", "breakout"]);
   // strategies 表存在且有行：以表为准（未知策略名忽略；全未知回退默认）
+  // （批2c 起 strategies 表由迁移 v4 自动建并 seed，此处直接清空后注入测试行；
+  //   created_at/updated_at 为 NOT NULL，注入时补齐）
   const db = getDb();
-  db.exec("CREATE TABLE strategies (name TEXT PRIMARY KEY, enabled INTEGER DEFAULT 1)");
-  db.prepare("INSERT INTO strategies (name, enabled) VALUES ('ma_cross', 1), ('unknown_x', 1)").run();
+  const now = new Date().toISOString();
+  const ins = db.prepare(
+    "INSERT INTO strategies (name, enabled, params_json, created_at, updated_at) VALUES (?, ?, NULL, ?, ?)",
+  );
+  db.prepare("DELETE FROM strategies").run();
+  ins.run("ma_cross", 1, now, now);
+  ins.run("unknown_x", 1, now, now);
   assert.deepEqual(enabledStrategies(db), ["ma_cross"]);
   db.prepare("DELETE FROM strategies").run();
-  db.prepare("INSERT INTO strategies (name, enabled) VALUES ('nope', 1)").run();
+  ins.run("nope", 1, now, now);
   assert.deepEqual(enabledStrategies(db), DEFAULT_STRATEGIES, "全未知策略名回退默认");
   closeDb();
 });

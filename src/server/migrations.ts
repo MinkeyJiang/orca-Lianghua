@@ -11,7 +11,7 @@ import type Database from "better-sqlite3";
  */
 
 /** 当前 schema 目标版本（新增迁移时递增，并在 MIGRATIONS 追加对应步骤） */
-export const TARGET_SCHEMA_VERSION = 3;
+export const TARGET_SCHEMA_VERSION = 4;
 
 type MigrationStep = {
   version: number;
@@ -115,8 +115,43 @@ const v3: MigrationStep = {
   },
 };
 
+/**
+ * v4：策略管理表（v2阶段2批2c）。
+ * - strategies：策略启停与参数（name 主键 / enabled 启停 / params_json 参数）。
+ *   scan.ts 的 enabledStrategies() 已约定读此表（表不存在/为空回退内置默认集）；
+ *   迁移时 seed 内置两策略 ma_cross / breakout（enabled=1 + params 默认值），
+ *   保证既有部署升级后行为不变（默认全启用、参数默认）。
+ * - 幂等：CREATE TABLE IF NOT EXISTS；seed 用 INSERT OR IGNORE，不覆盖已有行。
+ */
+const v4: MigrationStep = {
+  version: 4,
+  name: "strategy-admin-table",
+  up: (d) => {
+    d.exec(`
+      CREATE TABLE IF NOT EXISTS strategies (
+        name        TEXT PRIMARY KEY,
+        enabled     INTEGER NOT NULL DEFAULT 1,
+        params_json TEXT,
+        created_at  TEXT    NOT NULL,
+        updated_at  TEXT    NOT NULL
+      );
+    `);
+    // 内置策略 seed（幂等：已存在的行不覆盖）。
+    const now = new Date().toISOString();
+    const seed = d.prepare(
+      `INSERT OR IGNORE INTO strategies (name, enabled, params_json, created_at, updated_at)
+       VALUES (?, 1, ?, ?, ?)`,
+    );
+    const seedTx = d.transaction(() => {
+      seed.run("ma_cross", JSON.stringify({ fast: 5, slow: 20 }), now, now);
+      seed.run("breakout", JSON.stringify({ lookback: 20, slow: 20 }), now, now);
+    });
+    seedTx();
+  },
+};
+
 /** 按版本号升序排列的迁移步骤 */
-const MIGRATIONS: MigrationStep[] = [v1, v2, v3];
+const MIGRATIONS: MigrationStep[] = [v1, v2, v3, v4];
 
 /**
  * 执行迁移：从 user_version 逐级推进到 TARGET_SCHEMA_VERSION。
