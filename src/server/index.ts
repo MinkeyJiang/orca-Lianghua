@@ -11,15 +11,33 @@ import { getStoredKlines, syncKlines, parseAdjust, applyAdjust } from "./klines.
 import { normalizeCode } from "../shared/codes.js";
 import { buildRulesView } from "./signals.js";
 import { runBacktest, type BacktestParams } from "./backtest.js";
+import { beijingToday } from "./signals.js";
+import {
+  runScan,
+  getScanResults,
+  startScanScheduler,
+  DEFAULT_STRATEGIES,
+  type BacktestStrategy,
+} from "./scan.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUB = path.join(__dirname, "..", "public");
 
+export interface CreateAppOptions {
+  syncKlines?: typeof syncKlines;
+  /** 启动盘后扫描定时器（默认 false；生产 main() 开启，测试默认关） */
+  scanScheduler?: boolean;
+}
+
 export function createApp(
-  deps: { syncKlines?: typeof syncKlines } = {},
+  deps: CreateAppOptions = {},
 ): express.Express {
   // 依赖注入：测试可传入假的 syncKlines，避免对 ESM 命名导出赋值（不可行）
   const syncKlinesFn = deps.syncKlines ?? syncKlines;
+  if (deps.scanScheduler) {
+    // 盘后扫描定时器：每小时检查，交易日北京时间 15:30 后未跑过当天则跑一次
+    startScanScheduler();
+  }
   const app = express();
   app.use(express.json());
   app.use(express.static(PUB));
@@ -203,6 +221,53 @@ export function createApp(
     }),
   );
 
+  // ---------- 盘后全市场扫描（v2阶段2批2a） ----------
+  // POST /api/scan/run：手动触发（body 可传 date，默认北京时间今天）
+  app.post(
+    "/api/scan/run",
+    wrap(async (req, res) => {
+      const body = (req.body ?? {}) as { date?: unknown; strategies?: unknown };
+      let date = beijingToday();
+      if (body.date != null && body.date !== "") {
+        const s = String(body.date);
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(s) || Number.isNaN(Date.parse(`${s}T00:00:00Z`))) {
+          res.status(400).json({ error: `非法的 date 参数：${String(body.date)}（应为 YYYY-MM-DD）` });
+          return;
+        }
+        date = s;
+      }
+      // strategies 可选覆盖（缺省用 strategies 表 / 内置默认集）；未知名忽略
+      let strategies: BacktestStrategy[] | undefined;
+      if (Array.isArray(body.strategies) && body.strategies.length > 0) {
+        const valid = body.strategies
+          .map((s) => String(s))
+          .filter((s): s is BacktestStrategy => (DEFAULT_STRATEGIES as string[]).includes(s));
+        strategies = valid.length > 0 ? valid : undefined;
+      }
+      try {
+        res.json(runScan({ date, strategies }));
+      } catch (err) {
+        // stock_meta fixture 缺失/损坏等：扫描无法进行，返回 502
+        res.status(502).json({ error: `扫描失败：${(err as Error).message ?? err}` });
+      }
+    }),
+  );
+
+  // GET /api/scan/results?date=&strategy=：读 scan_results
+  app.get(
+    "/api/scan/results",
+    wrap(async (req, res) => {
+      const date = String(req.query.date ?? "").trim();
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+        res.status(400).json({ error: "缺少或非法的 date 参数（应为 YYYY-MM-DD）" });
+        return;
+      }
+      const strategyRaw = String(req.query.strategy ?? "").trim();
+      const results = getScanResults(date, strategyRaw || undefined);
+      res.json({ date, strategy: strategyRaw || null, count: results.length, results });
+    }),
+  );
+
   app.get(
     "/api/health",
     wrap(async (_req, res) => {
@@ -223,7 +288,7 @@ export function createApp(
 export function main(): void {
   const port = Number(process.env.PORT || 3000);
   openDb();
-  const app = createApp();
+  const app = createApp({ scanScheduler: true });
   app.listen(port, () => {
     console.log(`[stock-dashboard] listening on http://localhost:${port}`);
     console.log(`[stock-dashboard] sqlite: ${dbPath()}`);
