@@ -509,6 +509,52 @@ function renderRules() {
   $("#rules-meta").textContent = `体检日期 ${data.today}（北京时间）· 阶梯仅对 A 股生效：止损 -3%减30% / -5%减50% / -8%清仓 · 止盈 +8%减半 / +15%清仓 · 单票 ≤50% · T+1（债券/货币/黄金/跨境 ETF 为 T+0）· 整数手仅 A 股`;
 }
 
+// ---------- 策略建议（N1，批2d） ----------
+const ADVICE_CLS = { "强买": "adv-strongbuy", "持有": "adv-hold", "减持": "adv-reduce", "卖出": "adv-sell" };
+
+async function loadAdvice() {
+  try {
+    const res = await fetch("/api/advice");
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    renderAdvice(await res.json());
+  } catch (e) {
+    $("#adv-grid").innerHTML = `<div class="empty-hint">策略建议加载失败：${esc(e.message)}</div>`;
+    $("#adv-summary").textContent = "";
+  }
+}
+
+function renderAdvice(data) {
+  const grid = $("#adv-grid");
+  const summary = $("#adv-summary");
+  const items = Array.isArray(data.items) ? data.items : [];
+  if (items.length === 0) {
+    grid.innerHTML = `<div class="empty-hint">暂无建议（今日未运行扫描或无持仓）</div>`;
+    summary.textContent = "";
+    return;
+  }
+  const s = data.summary || {};
+  summary.innerHTML =
+    `<span>日期 ${esc(data.date)}</span>` +
+    `<span>强买 <b class="up">${s["强买"] ?? 0}</b></span>` +
+    `<span>持有 <b>${s["持有"] ?? 0}</b></span>` +
+    `<span>减持 <b style="color:var(--warn)">${s["减持"] ?? 0}</b></span>` +
+    `<span>卖出 <b class="down">${s["卖出"] ?? 0}</b></span>`;
+  grid.innerHTML = items
+    .map((it) => {
+      const cls = ADVICE_CLS[it.advice] || "adv-hold";
+      return `<div class="adv-card">
+        <div class="adv-head">
+          <a class="adv-code code-link" data-kline="${esc(it.code)}" href="/?code=${encodeURIComponent(it.code)}">${esc(it.code)}</a>
+          <span class="adv-name">${esc(it.name || "")}</span>
+          <span class="adv-rec adv-badge ${cls}">${esc(it.advice)}</span>
+        </div>
+        <div class="adv-reason">${it.reasons.map((r) => esc(r)).join("；")}</div>
+        <div class="adv-risk">${esc(it.riskNote || "")}</div>
+      </div>`;
+    })
+    .join("");
+}
+
 // ---------- 策略回测 ----------
 function fmtSignedPct(p) {
   if (p == null || Number.isNaN(Number(p))) return "--";
@@ -741,6 +787,7 @@ async function init() {
   // 首屏展示三只示例行情（若自选为空且持仓为空）
   await Promise.all([loadWatchlist(), loadPositions()]);
   loadRules();
+  loadAdvice();
   setupAutoRefresh();
   // 若两者都为空，默认展示 SH510500 的K线便于查看
   if (state.watchlist.length === 0 && state.positions.length === 0) {

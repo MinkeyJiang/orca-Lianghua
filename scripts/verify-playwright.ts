@@ -271,6 +271,129 @@ closeDb();
       }
     }
 
+    // 批2d：建议模块 + 推荐页验收（同批2b收尾模式：fixture 注入 → try/finally 精确清理）
+    {
+      console.log("[verify] advice & recommend page checks");
+      const scanDate = new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10);
+      const ADV_CODES = ["SH600001", "SH600003", "SH600005"];
+      const cleanupAdvFixture = () =>
+        spawnSync(
+          "node_modules/.bin/tsx",
+          [
+            "-e",
+            `
+import { openDb, getDb, closeDb } from './src/server/db.ts';
+openDb();
+const db = getDb();
+const date = process.argv[1];
+const codes = process.argv[2].split(',');
+const del = db.prepare("DELETE FROM scan_results WHERE date = ? AND code = ?");
+const tx = db.transaction(() => {
+  for (const c of codes) del.run(date, c);
+  // 建议验收假持仓一并清理（只删验收注入的 SH600001，且仅当名为建议验收股，防误删真实数据）
+  db.prepare("DELETE FROM positions WHERE code = 'SH600001' AND name = '建议验收股'").run();
+});
+tx();
+const left = db.prepare("SELECT COUNT(*) AS n FROM scan_results WHERE date = ? AND code IN (?, ?, ?)")
+  .get(date, ...codes);
+const posLeft = db.prepare("SELECT COUNT(*) AS n FROM positions WHERE code = 'SH600001'").get();
+console.log('cleanup-adv-fixture', JSON.stringify({ ...left, pos: posLeft.n }));
+closeDb();
+if (left.n !== 0 || posLeft.n !== 0) { console.error('cleanup incomplete:', left.n, posLeft.n); process.exit(1); }
+`,
+            scanDate,
+            ADV_CODES.join(","),
+          ],
+          { cwd: ROOT },
+        );
+      try {
+        // fixture：持仓 SH600001（-9% → 卖出）；扫描 buy SH600003（非持仓 → 强买）；breakout buy SH600005（推荐页）
+        const seedAdv = spawnSync(
+          "node_modules/.bin/tsx",
+          [
+            "-e",
+            `
+import { openDb, getDb, closeDb } from './src/server/db.ts';
+openDb();
+const db = getDb();
+const today = new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10);
+db.prepare("DELETE FROM positions WHERE code = 'SH600001'").run();
+db.prepare("INSERT INTO positions (code, name, quantity, cost_price, buy_date, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
+  .run('SH600001', '建议验收股', 100, 10 / 0.91, '2026-01-01', new Date().toISOString(), new Date().toISOString());
+db.prepare("INSERT INTO scan_results (date, strategy, code, signal_json, created_at) VALUES (?, ?, ?, ?, ?)")
+  .run(today, 'ma_cross', 'SH600003', JSON.stringify({ type: 'buy', reason: '均线金叉（MA5 上穿 MA20）', close: 12.3 }), new Date().toISOString());
+db.prepare("INSERT INTO scan_results (date, strategy, code, signal_json, created_at) VALUES (?, ?, ?, ?, ?)")
+  .run(today, 'breakout', 'SH600005', JSON.stringify({ type: 'buy', reason: '突破20日新高', close: 8.8 }), new Date().toISOString());
+console.log('seeded-advice', today);
+closeDb();
+`,
+          ],
+          { cwd: ROOT },
+        );
+        if (seedAdv.status !== 0) failures.push(`advice fixture 注入失败：${seedAdv.stderr?.toString().slice(-300)}`);
+
+        // ---- 首页建议模块：重新加载首页（loadAdvice 已在 init 中触发） ----
+        await page.goto(BASE, { waitUntil: "domcontentloaded" });
+        await page.waitForFunction(
+          () => {
+            const g = document.querySelector("#adv-grid");
+            return g && g.textContent?.includes("SH600001") && g.textContent?.includes("SH600003");
+          },
+          { timeout: 20000 },
+        );
+        const advText = await page.locator("#adv-grid").innerText();
+        if (!advText.includes("卖出")) failures.push("建议模块缺少 卖出 档（SH600001 -9%）");
+        if (!advText.includes("强买")) failures.push("建议模块缺少 强买 档（SH600003 buy 信号）");
+        if (!advText.includes("市场风险") || !advText.includes("策略风险")) failures.push("建议卡片缺少固定风险提示模板（市场风险+策略风险）");
+        const advSummary = await page.locator("#adv-summary").innerText();
+        if (!/强买/.test(advSummary)) failures.push("建议模块缺少四档统计条");
+        await page.screenshot({ path: path.join(SHOT_DIR, "advice-home.png"), fullPage: false });
+        console.log("[verify] screenshot saved: scratch/shots/advice-home.png");
+
+        // ---- 推荐页（recommend.html） ----
+        const rpage = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+        rpage.on("pageerror", (err) => failures.push(`recommend pageerror: ${err.message}`));
+        await rpage.goto(`${BASE}/recommend.html`, { waitUntil: "domcontentloaded" });
+        await rpage.waitForFunction(
+          () => {
+            const b = document.querySelector("#rec-body");
+            return b && b.textContent?.includes("SH600005");
+          },
+          { timeout: 20000 },
+        );
+        const recText = await rpage.locator("#rec-body").innerText();
+        if (!recText.includes("突破20日新高")) failures.push("推荐页缺少突破策略分组");
+        if (!recText.includes("SH600003")) failures.push("推荐页缺少 ma_cross 买入信号股");
+        const statTotal = await rpage.locator("#stat-total").innerText();
+        if (Number(statTotal) < 2) failures.push(`推荐页统计条总数异常：${statTotal} < 2`);
+        // 推荐页顶栏导航互链
+        const navSig = await rpage.locator("nav.page-nav a[href='/signals.html']").count();
+        if (navSig < 1) failures.push("推荐页缺少信号页导航入口");
+        await rpage.screenshot({ path: path.join(SHOT_DIR, "recommend.png"), fullPage: true });
+        console.log("[verify] screenshot saved: scratch/shots/recommend.png");
+
+        // ---- 推荐页空态（旧日期无 scan_results）----
+        await rpage.fill("#rec-date", "2000-01-01");
+        await rpage.waitForFunction(
+          () => {
+            const b = document.querySelector("#rec-body");
+            return b && /暂无买入信号/.test(b.textContent || "");
+          },
+          { timeout: 10000 },
+        );
+        await rpage.close();
+      } finally {
+        const cleanup = cleanupAdvFixture();
+        if (cleanup.status !== 0) {
+          failures.push(
+            `advice fixture 清理失败（库中残留当日假信号/假持仓）：${cleanup.stderr?.toString().slice(-300) || `exit ${cleanup.status}`}`,
+          );
+        } else {
+          console.log("[verify] advice fixture cleaned:", cleanup.stdout?.toString().trim());
+        }
+      }
+    }
+
     // 批2b：K线切换前先做信号页检查（信号页注入会改 data/dashboard.db，放在首页断言后无影响）
 
     // K线 SVG
