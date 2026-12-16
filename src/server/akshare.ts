@@ -235,3 +235,83 @@ export function createAkshareMetaClient(deps: { fetchStockMeta?: FetchStockMeta 
 /** 进程级单例（scan.ts 预取 stock_meta 用；默认走 HTTP 侧车） */
 export const akshareMeta = createAkshareMetaClient();
 export const fetchStockMeta: FetchStockMeta = akshareMeta.fetchStockMeta;
+
+// ---------------------------------------------------------------------------
+// trade-dates（批2c 收尾）：侧车 GET /trade-dates 客户端（对齐既有客户端风格）
+// ---------------------------------------------------------------------------
+
+/**
+ * 侧车 /trade-dates 返回的交易日历（ak.tool_trade_date_hist_sina）：
+ * 全量交易日（含历史与未来）升序，YYYY-MM-DD。
+ */
+export type TradeDatesResult =
+  | { ok: true; degraded: false; tradeDates: string[] }
+  | { ok: false; degraded: true; reason: string };
+
+export type FetchTradeDates = () => Promise<TradeDatesResult>;
+
+/** 交易日字符串口径：YYYY-MM-DD */
+const TRADE_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+/** 把侧车返回的 trade_dates 容错规整为字符串数组（仅保留 YYYY-MM-DD，去重升序；非法行丢弃） */
+export function normalizeTradeDates(items: unknown): string[] {
+  if (!Array.isArray(items)) return [];
+  const set = new Set<string>();
+  for (const item of items) {
+    if (typeof item === "string" && TRADE_DATE_RE.test(item)) set.add(item);
+  }
+  return [...set].sort();
+}
+
+/** 默认网络实现：GET {base}/trade-dates，超时 4s，失败降级不抛出 */
+export const httpFetchTradeDates: FetchTradeDates = async () => {
+  try {
+    const url = new URL("/trade-dates", akshareBaseUrl());
+    const res = await fetch(url, {
+      method: "GET",
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(DEFAULT_TIMEOUT_MS),
+    });
+    if (!res.ok) {
+      return { ok: false, degraded: true, reason: `侧车响应 ${res.status}` };
+    }
+    const body: unknown = await res.json();
+    if (body && typeof body === "object" && (body as { ok?: unknown }).ok === true) {
+      const data = (body as { data?: { trade_dates?: unknown } }).data;
+      const tradeDates = normalizeTradeDates(data?.trade_dates);
+      return { ok: true, degraded: false, tradeDates };
+    }
+    const reason =
+      body && typeof body === "object" && typeof (body as { reason?: unknown }).reason === "string"
+        ? ((body as { reason: string }).reason)
+        : "侧车响应结构不符（ok!=true）";
+    return { ok: false, degraded: true, reason };
+  } catch (err) {
+    const msg = (err as Error).message ?? String(err);
+    return { ok: false, degraded: true, reason: `侧车不可达：${msg}` };
+  }
+};
+
+/**
+ * 拉取交易日历（默认实现：HTTP 侧车；永不抛出，失败降级返回 ok:false）。
+ * 测试用 createAkshareCalendarClient({ fetchTradeDates }) 注入替身。
+ */
+export function createAkshareCalendarClient(deps: { fetchTradeDates?: FetchTradeDates } = {}) {
+  const fetchTradeDatesFn: FetchTradeDates = deps.fetchTradeDates ?? httpFetchTradeDates;
+  let lastDegraded = false;
+  const fetchTradeDates: FetchTradeDates = async () => {
+    try {
+      const r = await fetchTradeDatesFn();
+      lastDegraded = !r.ok;
+      return r;
+    } catch (err) {
+      lastDegraded = true;
+      return { ok: false, degraded: true, reason: `fetchTradeDates 异常：${(err as Error).message ?? err}` };
+    }
+  };
+  return { fetchTradeDates, lastDegraded: () => lastDegraded };
+}
+
+/** 进程级单例（scan.ts 交易日判定用；默认走 HTTP 侧车） */
+export const akshareCalendar = createAkshareCalendarClient();
+export const fetchTradeDates: FetchTradeDates = akshareCalendar.fetchTradeDates;

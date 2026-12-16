@@ -23,8 +23,8 @@ import { getDb } from "./db.js";
 import { beijingToday } from "./signals.js";
 import { createSignalEvaluator, type RawStrategySignal } from "./backtest.js";
 import type { BacktestStrategy } from "./backtest.js";
-import { fetchStockMeta } from "./akshare.js";
-import type { StockMetaRecord } from "./akshare.js";
+import { fetchStockMeta, fetchTradeDates } from "./akshare.js";
+import type { StockMetaRecord, FetchTradeDates } from "./akshare.js";
 
 export type { BacktestStrategy };
 import type { KlineRow } from "../shared/types.js";
@@ -463,15 +463,102 @@ export function getScanResults(date: string, strategy?: string): ScanResultRow[]
   });
 }
 
-// ---------- 定时触发：交易日 15:30（北京时间）后未跑过当天则跑一次 ----------
+// ---------- 定时触发：交易日历 + 交易日 15:30（北京时间）后未跑过当天则跑一次 ----------
 
 /**
- * 交易日判定（本批简化口径，遵守 beijingToday 的北京时间约定）：
- * - 周一至周五（北京时间）视为交易日；法定节假日调休表本批不引入（批2c 接真实数据时一并完善）；
- * - 返回今天（北京时间）是否可作为扫描日。
+ * 交易日历（批2c 收尾：侧车 trade_dates 接入）：
+ * - 优先用侧车 GET /trade-dates（ak.tool_trade_date_hist_sina）的真实日历：
+ *   当日（北京时间）在 trade_dates 集合中才算交易日，法定节假日/调休不再误触发定时扫描；
+ * - 侧车不可用/未返回有效日历时回退周一~五简化口径（降级不抛，不阻塞扫描调度）；
+ * - 拉取结果按进程缓存（module-level）：成功后 TTL 内、失败后重试间隔内不再发起，
+ *   定时 tick 只读缓存，不会每次 tick 都打侧车。
+ */
+
+/** 交易日历缓存状态 */
+export interface TradeCalendarState {
+  /** 交易日集合（YYYY-MM-DD）；null = 侧车不可用/未返回（走周一~五回退口径） */
+  dates: Set<string> | null;
+  /** 最近一次拉取完成时刻（epoch ms） */
+  fetchedAt: number;
+  /** true = 最近一次拉取失败/无效（降级），此时 dates 必为 null */
+  degraded: boolean;
+  /** 降级原因（degraded 时有值） */
+  reason?: string;
+}
+
+/** 日历成功后缓存有效期：日历每日至多变一次，24h 内不重拉 */
+export const TRADE_CALENDAR_TTL_MS = 24 * 3600_000;
+/** 日历失败重试间隔：降级后 10 分钟内不重复尝试 */
+export const TRADE_CALENDAR_RETRY_MS = 10 * 60_000;
+
+let tradeCalendar: TradeCalendarState | null = null;
+let tradeCalendarInflight: Promise<TradeCalendarState> | null = null;
+
+/** 当前日历缓存（诊断/测试用；null = 进程内尚未拉取过） */
+export function tradeCalendarState(): TradeCalendarState | null {
+  return tradeCalendar;
+}
+
+/** 清空日历缓存与在途请求（测试隔离用） */
+export function resetTradeCalendarForTest(): void {
+  tradeCalendar = null;
+  tradeCalendarInflight = null;
+}
+
+/**
+ * 拉取并更新交易日历缓存（侧车不可用/超时/空日历均降级，永不抛出）：
+ * - 在途去重：并发调用复用同一 Promise（同一时刻只打一次侧车）；
+ * - 缓存节流：成功后 TTL 内、失败后重试间隔内直接返回缓存，不重拉；
+ * - options.fetcher 可注入替身（测试），默认走 akshare 客户端单例；
+ * - options.force 忽略 TTL/重试间隔强制重拉（仍在途去重仍生效）；
+ * - options.now 注入当前时刻（测试缓存节流用）。
+ */
+export async function refreshTradeCalendar(
+  options: { fetcher?: FetchTradeDates; force?: boolean; now?: number } = {},
+): Promise<TradeCalendarState> {
+  const nowMs = options.now ?? Date.now();
+  if (!options.force && tradeCalendar && !tradeCalendarInflight) {
+    const minInterval = tradeCalendar.degraded ? TRADE_CALENDAR_RETRY_MS : TRADE_CALENDAR_TTL_MS;
+    if (nowMs - tradeCalendar.fetchedAt < minInterval) return tradeCalendar;
+  }
+  if (tradeCalendarInflight) return tradeCalendarInflight;
+  const fetcher = options.fetcher ?? fetchTradeDates;
+  tradeCalendarInflight = (async (): Promise<TradeCalendarState> => {
+    try {
+      const result = await fetcher();
+      if (result.ok && result.tradeDates.length > 0) {
+        tradeCalendar = { dates: new Set(result.tradeDates), fetchedAt: nowMs, degraded: false };
+      } else if (result.ok) {
+        // 侧车 200 但空日历：视为未返回有效日历，走回退口径（避免把所有日子判成非交易日）
+        tradeCalendar = { dates: null, fetchedAt: nowMs, degraded: true, reason: "侧车返回空交易日历" };
+      } else {
+        tradeCalendar = { dates: null, fetchedAt: nowMs, degraded: true, reason: result.reason };
+      }
+    } catch (err) {
+      tradeCalendar = {
+        dates: null,
+        fetchedAt: nowMs,
+        degraded: true,
+        reason: `拉取异常：${(err as Error).message ?? err}`,
+      };
+    } finally {
+      tradeCalendarInflight = null;
+    }
+    return tradeCalendar;
+  })();
+  return tradeCalendarInflight;
+}
+
+/**
+ * 交易日判定（遵守 beijingToday 的北京时间约定）：
+ * - 日历缓存就绪（侧车返回有效日历）→ 当日（北京时间）在 trade_dates 集合中才算交易日；
+ * - 侧车不可用/未返回有效日历/进程内尚未拉取 → 回退周一~五简化口径（降级不抛）。
  */
 export function isTradingDay(now: Date = new Date()): boolean {
   const bj = new Date(now.getTime() + 8 * 3600 * 1000);
+  if (tradeCalendar?.dates) {
+    return tradeCalendar.dates.has(bj.toISOString().slice(0, 10));
+  }
   const day = bj.getUTCDay(); // 0=周日 6=周六（UTC 折算后即北京时间星期）
   return day >= 1 && day <= 5;
 }
@@ -519,7 +606,8 @@ export function startScanScheduler(intervalMs = 3600_000): NodeJS.Timeout {
     }
   };
   const handle = setInterval(tick, intervalMs);
-  // 启动时先立即检查一次（服务可能在 15:30 后启动）
-  tick();
+  // 首次检查放在日历刷新落定之后（成功用真实日历判定；失败自动回退周一~五口径），
+  // 避免进程刚启动、日历未就绪时用简化口径在节假日误触发扫描。
+  void refreshTradeCalendar().then(tick, tick);
   return handle;
 }
