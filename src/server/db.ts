@@ -1,6 +1,7 @@
 import Database from "better-sqlite3";
 import fs from "node:fs";
 import path from "node:path";
+import { runMigrations } from "./migrations.js";
 
 let db: Database.Database | null = null;
 let dbFile: string | null = null;
@@ -53,38 +54,6 @@ export function closeDb(): void {
 }
 
 function migrate(d: Database.Database): void {
-  d.exec(`
-    CREATE TABLE IF NOT EXISTS positions (
-      id          INTEGER PRIMARY KEY AUTOINCREMENT,
-      code        TEXT    NOT NULL,
-      name        TEXT    NOT NULL DEFAULT '',
-      quantity    REAL    NOT NULL CHECK (quantity > 0),
-      cost_price  REAL    NOT NULL CHECK (cost_price >= 0),
-      buy_date    TEXT,
-      note        TEXT,
-      created_at  TEXT    NOT NULL,
-      updated_at  TEXT    NOT NULL
-    );
-
-    CREATE TABLE IF NOT EXISTS watchlist (
-      id         INTEGER PRIMARY KEY AUTOINCREMENT,
-      code       TEXT NOT NULL UNIQUE,
-      name       TEXT NOT NULL DEFAULT '',
-      created_at TEXT NOT NULL
-    );
-
-    CREATE TABLE IF NOT EXISTS kline_day (
-      code       TEXT    NOT NULL,
-      date       TEXT    NOT NULL,
-      open       REAL    NOT NULL,
-      high       REAL    NOT NULL,
-      low        REAL    NOT NULL,
-      close      REAL    NOT NULL,
-      volume     REAL,
-      source     TEXT,
-      updated_at TEXT    NOT NULL,
-      PRIMARY KEY (code, date)
-    );
-    CREATE INDEX IF NOT EXISTS idx_kline_day_date ON kline_day (code, date DESC);
-  `);
+  // 版本化迁移已拆至 migrations.ts（PRAGMA user_version），此处只做入口调用。
+  runMigrations(d);
 }

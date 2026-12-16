@@ -101,6 +101,16 @@ function round2(n: number): number {
   return Math.round(n * 100) / 100;
 }
 
+/**
+ * 回测价格序列（批1a）：优先用前复权价 qfqPrice（跨除权日收益率正确），
+ * 无（NULL/非法）则回退原始 close。仅用于指标/收益计算；成交量等不变。
+ */
+function backtestClose(r: KlineRow): number {
+  const q = r.qfqPrice;
+  if (q != null && Number.isFinite(q) && q > 0) return q;
+  return r.close;
+}
+
 /** 沪市 ETF（51/56/58 开头）与深市 ETF（15 开头）。 */
 export function isEtfCode(code: string): boolean {
   const c = code.toUpperCase();
@@ -165,7 +175,9 @@ function limitRange(code: string | undefined, row: KlineRow): { min: number; max
 export function runBacktest(rows: KlineRow[], params: BacktestParams): BacktestResult {
   if (rows.length < 5) throw new Error("K线数据不足（至少 5 根）");
   const data = [...rows].sort((a, b) => a.date.localeCompare(b.date));
-  const closes = data.map((r) => r.close);
+  // 均线/突破等指标与收益计算统一用前复权价（qfqPrice，无则回退 close），
+  // 保证跨除权日不被除权跳空当成亏损；成交价仍用原始 open（因子归一化只影响 close 序列）。
+  const closes = data.map(backtestClose);
   const positionPct = Math.min(Math.max(params.positionPct ?? 0.5, 0.05), 1);
   const fast = params.fast ?? 5;
   const slow = params.slow ?? 20;
@@ -292,7 +304,8 @@ export function runBacktest(rows: KlineRow[], params: BacktestParams): BacktestR
     // 每档每买入回合只触发一次（afb5e43 复验②）：先扣减/清仓执行后，减仓档随持仓缩量而消失，
     // 但价格持续停留在同一带内时，收盘重检不得对同一档反复触发。
     if (st.open) {
-      const pnlPct = (row.close - st.open.avgCost) / st.open.avgCost;
+      const pnlRef = backtestClose(row);
+      const pnlPct = (pnlRef - st.open.avgCost) / st.open.avgCost;
       const fired = st.open.ladderFired;
       let sellAll: string | null = null;
       let reduceReason: string | null = null;
@@ -365,10 +378,10 @@ export function runBacktest(rows: KlineRow[], params: BacktestParams): BacktestR
         // breakout：突破前 lookback 日最高价买入；跌破 MA(slow) 清仓
         if (j >= lookback) {
           let hh = -Infinity;
-          for (let k = j - lookback; k < j; k++) hh = Math.max(hh, data[k]?.high ?? hh);
+          for (let k = j - lookback; k < j; k++) hh = Math.max(hh, backtestClose(data[k]!) ?? hh);
           const maExit = sma(closes, slow, j);
           if (!st.open && row.close > hh) pendingBuy = `突破${lookback}日新高`;
-          if (st.open && maExit != null && row.close < maExit) {
+          if (st.open && maExit != null && backtestClose(row) < maExit) {
             pendingExit = { sellAll: true, reduceShares: 0, reason: `跌破 MA${slow}` };
           }
         }
@@ -398,8 +411,8 @@ export function runBacktest(rows: KlineRow[], params: BacktestParams): BacktestR
   const wins = closedRounds.filter((p) => p > 0).length;
 
   const finalEquity = equity[equity.length - 1]?.equity ?? params.initialCapital;
-  const firstClose = data[0]?.close ?? 0;
-  const lastClose = data[data.length - 1]?.close ?? 0;
+  const firstClose = data[0] ? backtestClose(data[0]) : 0;
+  const lastClose = data[data.length - 1] ? backtestClose(data[data.length - 1]!) : 0;
 
   return {
     strategy: params.strategy,

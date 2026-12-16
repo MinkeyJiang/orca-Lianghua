@@ -1,0 +1,147 @@
+/**
+ * AKShare 侧车客户端骨架（批1a）
+ * ================================
+ * 侧车服务（本地 Python AKShare HTTP 包装）本批不建，仅约定客户端协议：
+ * - 基址默认 http://127.0.0.1:3460，可用环境变量 AKSHARE_BASE_URL 覆盖；
+ * - 请求带明确超时（默认 4s，AbortSignal.timeout）；
+ * - 任何失败（网络错误、超时、非 2xx、响应结构不符）都不抛到主流程，
+ *   统一返回降级结构 { ok: false, degraded: true, reason }；
+ * - 因子数据本批走 fixture 注入路径：设置 AKSHARE_FIXTURE_FILE 指向 JSON 文件时
+ *   直接读文件返回（不发起网络请求），便于离线测试与开发；
+ * - 另提供可注入的 fetchFactor 依赖（createAkshareClient({ fetchFactor })），
+ *   供单测替身使用。
+ *
+ * TODO(批1b): 实现侧车服务（Python AKShare HTTP 包装）与真实因子拉取、
+ *             adj_factor/qfq_price 入库同步逻辑。
+ */
+
+/** 单只股票某日的复权因子记录（侧车 /factors 协议） */
+export interface FactorRecord {
+  /** 规范化代码，如 SH600519 */
+  code: string;
+  /** 交易日 YYYY-MM-DD */
+  date: string;
+  /** 后复权因子（上市首日归一为 1）；qfqPrice 可选 */
+  adjFactor: number;
+  qfqPrice?: number | null;
+}
+
+export type FactorResult =
+  | { ok: true; degraded: false; records: FactorRecord[] }
+  | { ok: false; degraded: true; reason: string };
+
+export type FetchFactor = (
+  code: string,
+  options?: { start?: string; end?: string },
+) => Promise<FactorResult>;
+
+const DEFAULT_BASE_URL = "http://127.0.0.1:3460";
+const DEFAULT_TIMEOUT_MS = 4000;
+
+export function akshareBaseUrl(): string {
+  const raw = process.env.AKSHARE_BASE_URL?.trim();
+  return raw && raw.length > 0 ? raw : DEFAULT_BASE_URL;
+}
+
+/** 读取 fixture 文件（AKSHARE_FIXTURE_FILE），解析为 FactorRecord[]；失败返回降级标记 */
+function loadFixture(): FactorResult {
+  const file = process.env.AKSHARE_FIXTURE_FILE?.trim();
+  if (!file) return { ok: false, degraded: true, reason: "未设置 AKSHARE_FIXTURE_FILE" };
+  try {
+    // 延迟加载 node:fs，保持客户端在纯浏览器/无 fs 场景可摇树
+    const fs = require("node:fs") as typeof import("node:fs");
+    const raw = fs.readFileSync(file, "utf8");
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) {
+      return { ok: false, degraded: true, reason: `fixture 结构不符（应为数组）：${file}` };
+    }
+    const records: FactorRecord[] = [];
+    for (const item of parsed) {
+      const rec = item as Partial<FactorRecord>;
+      if (
+        typeof rec?.code === "string" &&
+        typeof rec?.date === "string" &&
+        typeof rec?.adjFactor === "number" &&
+        Number.isFinite(rec.adjFactor) &&
+        rec.adjFactor > 0
+      ) {
+        records.push({ code: rec.code, date: rec.date, adjFactor: rec.adjFactor, qfqPrice: rec.qfqPrice ?? null });
+      }
+    }
+    return { ok: true, degraded: false, records };
+  } catch (err) {
+    return { ok: false, degraded: true, reason: `fixture 读取失败：${(err as Error).message ?? err}` };
+  }
+}
+
+/** 默认网络实现：GET {base}/api/factors?code=...&start=...&end=...，超时 4s，失败降级不抛出 */
+export const httpFetchFactor: FetchFactor = async (code, options = {}) => {
+  try {
+    const url = new URL("/api/factors", akshareBaseUrl());
+    url.searchParams.set("code", code);
+    if (options.start) url.searchParams.set("start", options.start);
+    if (options.end) url.searchParams.set("end", options.end);
+    const res = await fetch(url, {
+      method: "GET",
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(DEFAULT_TIMEOUT_MS),
+    });
+    if (!res.ok) {
+      return { ok: false, degraded: true, reason: `侧车响应 ${res.status}` };
+    }
+    const body: unknown = await res.json();
+    if (body && typeof body === "object" && Array.isArray((body as { records?: unknown }).records)) {
+      const records = (body as { records: FactorRecord[] }).records;
+      return { ok: true, degraded: false, records };
+    }
+    return { ok: false, degraded: true, reason: "侧车响应结构不符（缺 records 数组）" };
+  } catch (err) {
+    const msg = (err as Error).message ?? String(err);
+    return { ok: false, degraded: true, reason: `侧车不可达：${msg}` };
+  }
+};
+
+export interface AkshareClient {
+  /** 拉取复权因子（优先 fixture 注入，其次 HTTP 侧车）；永不抛出，失败返回降级标记 */
+  fetchFactor: FetchFactor;
+  /** 是否处于降级状态（最近一次 fetchFactor 失败） */
+  lastDegraded: () => boolean;
+}
+
+/**
+ * 构造 AKShare 客户端。依赖注入点：
+ * - deps.fetchFactor：单测注入替身（不发起网络请求）；
+ * - AKSHARE_FIXTURE_FILE：fixture 注入（文件路径），优先级高于 HTTP。
+ */
+export function createAkshareClient(deps: { fetchFactor?: FetchFactor } = {}): AkshareClient {
+  let lastDegraded = false;
+  const fetchFactor: FetchFactor = async (code, options = {}) => {
+    // 1) 测试注入优先
+    if (deps.fetchFactor) {
+      try {
+        const r = await deps.fetchFactor(code, options);
+        lastDegraded = !r.ok;
+        return r;
+      } catch (err) {
+        lastDegraded = true;
+        return { ok: false, degraded: true, reason: `注入的 fetchFactor 异常：${(err as Error).message ?? err}` };
+      }
+    }
+    // 2) fixture 注入（AKSHARE_FIXTURE_FILE）：按 code 过滤
+    if (process.env.AKSHARE_FIXTURE_FILE?.trim()) {
+      const r = loadFixture();
+      lastDegraded = !r.ok;
+      if (!r.ok) return r;
+      const filtered = r.records.filter((x) => x.code === code);
+      return { ok: true, degraded: false, records: filtered };
+    }
+    // 3) HTTP 侧车
+    const r = await httpFetchFactor(code, options);
+    lastDegraded = !r.ok;
+    return r;
+  };
+  return { fetchFactor, lastDegraded: () => lastDegraded };
+}
+
+/** 进程级单例（后续 sync 逻辑直接 import 使用） */
+export const akshare = createAkshareClient();

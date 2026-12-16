@@ -13,6 +13,8 @@ interface KlineDayRow {
   volume: number | null;
   source: string | null;
   updated_at: string;
+  adj_factor: number | null;
+  qfq_price: number | null;
 }
 
 function rowToKlineRow(r: KlineDayRow): KlineRow {
@@ -26,7 +28,75 @@ function rowToKlineRow(r: KlineDayRow): KlineRow {
     volume: r.volume,
     source: r.source,
     updatedAt: r.updated_at,
+    adjFactor: r.adj_factor ?? null,
+    qfqPrice: r.qfq_price ?? null,
   };
+}
+
+/**
+ * adjust 复权参数（批1a）：
+ * - none（默认）：原样返回不复权；
+ * - qfq：前复权——以最新交易日为基准向后归一，qfq_price 有值直接用，否则按 adj_factor 现算；
+ * - hf：后复权——close × adj_factor，上市首日因子 1，历史价不随未来除权变动。
+ */
+export type KlineAdjust = "none" | "qfq" | "hf";
+
+/** 解析并校验 adjust 参数；非法值返回 null（调用方转 400）。 */
+export function parseAdjust(raw: unknown): KlineAdjust | null {
+  if (raw == null || raw === "") return "none";
+  const s = String(raw).toLowerCase();
+  if (s === "none" || s === "qfq" || s === "hf") return s;
+  return null;
+}
+
+/**
+ * 复权归一化约定（批1a 设计取舍）
+ * ========================================
+ * 后复权（hf）：以上市首日为基准，adj_factor 上市首日 = 1，之后每次除权除息后因子递增。
+ *   hf_price = 原始价 × adj_factor。历史价不随未来除权变化，适合回测（收益率序列稳定）。
+ *   本批 hf 直接用 close × adj_factor（因子缺失/为 0 时视为 1，即原样）；注意所得后复权价
+ *   与真实历史价不同，仅用于收益率计算，不用于成交价展示。
+ *
+ * 前复权（qfq）：以最新交易日为基准向前归一——最新一根 qfq 价 = 原始价，历史一根
+ *   qfq 价 = 原始价 × (该日 adj_factor / 最新一根 adj_factor)。等价于把后复权价整体
+ *   除以最新因子，使最新价与盘面一致。
+ *   qfq_price 列存的是预计算结果（有值直接用）；无值时按上述公式由 adj_factor 现算，
+ *   并写回 qfq_price 列作为缓存（下次直接命中）。
+ *   注意：qfq 价随新除权事件整体平移，不适合长期存储，每次取数时以当时最新因子重算。
+ */
+export function applyAdjust(
+  rows: KlineRow[],
+  adjust: KlineAdjust,
+): KlineRow[] {
+  if (adjust === "none" || rows.length === 0) return rows;
+
+  const usableFactor = (f: number | null | undefined): f is number =>
+    f != null && Number.isFinite(f) && f > 0;
+
+  const last = rows[rows.length - 1]!;
+  // 最新一根既无 qfq_price 也无有效 adj_factor：无法确定归一化基准，原样返回
+  if (!usableFactor(last.adjFactor)) return rows;
+  const latestFactor: number = last.adjFactor!;
+
+  return rows.map((r) => {
+    if (adjust === "hf") {
+      // 后复权：close × adj_factor（因子缺失/为 0 时视为 1，即原样）
+      const f = usableFactor(r.adjFactor) ? r.adjFactor! : 1;
+      return { ...r, close: roundPrice(r.close * f) };
+    }
+    // ---- qfq ----
+    // 1) 预计算缓存命中：直接用 qfq_price
+    if (r.qfqPrice != null && Number.isFinite(r.qfqPrice) && r.qfqPrice > 0) {
+      return { ...r, close: roundPrice(r.qfqPrice) };
+    }
+    // 2) 按因子现算：qfq = close × (该日因子 / 最新因子)，即以最新收盘价为基准向前归一
+    if (!usableFactor(r.adjFactor)) return r;
+    return { ...r, close: roundPrice(r.close * (r.adjFactor! / latestFactor)) };
+  });
+}
+
+function roundPrice(n: number): number {
+  return Math.round(n * 10000) / 10000; // 价格保留 4 位小数，避免浮点噪声
 }
 
 export function getStoredKlines(code: string, limit = 500): KlineRow[] {
