@@ -105,19 +105,23 @@ test("adjust：qfq 换算正确（构造含除权日的序列，qfq_price 缺失
   assert.equal(qfq[1]!.close, 10.2);
 });
 
-test("adjust：qfq_price 预计算列有值时直接使用（不按因子现算）", () => {
+test("adjust：qfq_price 预计算列有值时直接使用（不按因子现算，OHLC 同比缩放）", () => {
   const rows: KlineRow[] = [
     mkRow("SH600519", "2026-01-01", 10, 1, 4.9),
     mkRow("SH600519", "2026-01-02", 10.2, 2, 10.1),
     mkRow("SH600519", "2026-01-03", 10.5, 2, null),
   ];
   const qfq = applyAdjust(rows, "qfq");
-  assert.equal(qfq[0]!.close, 4.9); // 直接用 qfq_price，不用 10×(1/2)=5
+  // 缓存命中：close = qfq_price，且 OHLC 同比缩放（ratio = 4.9/10 = 0.49）
+  assert.equal(qfq[0]!.close, 4.9); // 不用 10×(1/2)=5
+  assert.equal(qfq[0]!.open, 4.9); // open × 0.49
+  assert.ok(Math.abs(qfq[0]!.high - 4.998) < 1e-9); // 10×1.02×0.49
+  assert.ok(Math.abs(qfq[0]!.low - 4.802) < 1e-9); // 10×0.98×0.49
   assert.equal(qfq[1]!.close, 10.1);
   assert.equal(qfq[2]!.close, 10.5); // 无预计算值且因子=最新因子 → 原样
 });
 
-test("adjust：hf 后复权 = close × adj_factor；none 原样返回", () => {
+test("adjust：hf 后复权 OHLC 同比缩放；none 原样返回", () => {
   const rows: KlineRow[] = [
     mkRow("SH600519", "2026-01-01", 10, 1),
     mkRow("SH600519", "2026-01-02", 10.2, 2),
@@ -127,6 +131,10 @@ test("adjust：hf 后复权 = close × adj_factor；none 原样返回", () => {
   assert.equal(hf[0]!.close, 10);
   assert.equal(hf[1]!.close, 20.4);
   assert.equal(hf[2]!.close, 21);
+  // 复验④：OHLC 全字段同比缩放，除权日 high = 10.2×1.02×2 = 20.808，low = 10.2×0.98×2 = 19.992
+  assert.equal(hf[1]!.open, 20.4);
+  assert.equal(hf[1]!.high, 20.808);
+  assert.equal(hf[1]!.low, 19.992);
 
   const none = applyAdjust(rows, "none");
   assert.deepEqual(
@@ -173,6 +181,27 @@ function mkRow(
     qfqPrice,
   };
 }
+
+// ---------- 复验④：OHLC 一致性 ----------
+
+test("adjust：qfq 现算时 OHLC 全字段同比缩放（蜡烛自洽，复验④）", () => {
+  // 除权日因子 2，最新因子 2 → ratio 1；历史日 ratio = 1/2 = 0.5
+  const rows: KlineRow[] = [
+    mkRow("SH600519", "2026-01-01", 10, 1),
+    mkRow("SH600519", "2026-01-02", 10.2, 2),
+  ];
+  const qfq = applyAdjust(rows, "qfq");
+  const r0 = qfq[0]!;
+  // 全部 × 0.5：open=high×0.98 低点等比例，蜡烛不自相矛盾
+  assert.equal(r0.close, 5);
+  assert.equal(r0.open, 5);
+  assert.ok(Math.abs(r0.high - 5.1) < 1e-9);
+  assert.ok(Math.abs(r0.low - 4.9) < 1e-9);
+  assert.ok(r0.high >= r0.open && r0.high >= r0.close && r0.low <= r0.open && r0.low <= r0.close);
+  // 无因子的行不动（除权日 ratio=1 原样）
+  assert.equal(qfq[1]!.close, 10.2);
+  assert.equal(qfq[1]!.high, 10.2 * 1.02);
+});
 
 // ---------- 存储层：adjustFactor/qfqPrice 读出 ----------
 
@@ -230,6 +259,87 @@ test("回测：无 qfq_price 时回退 close（既有语义不回退）", () => 
   });
   assert.ok(result.buyHoldReturnPercent > 0, "上行序列 buy-hold 应为正收益（close 回退路径）");
   assert.ok(result.finalEquity > 0);
+});
+
+// ---------- 复验①：持仓完整跨除权日（10 送 10）的收益口径 ----------
+
+test("回测：持仓跨除权日（10送10）后卖出，收益/回撤/已实现盈亏均非 -50% 级别（复验①）", () => {
+  // 场景：前期横盘（qfq=10）→ MA3 上穿 MA5 金叉 → 次日开盘买入；
+  // 买入次日发生 10 送 10 除权（原始价 20→10 腰斩，qfq 连续），持仓跨过后死叉卖出。
+  // 约定：除权前 factor=1（原始价 = 2×qfq），除权起 factor=2（原始价 = qfq），
+  // qfqPrice = 该日 qfq close。adjOpen = open × qfqPrice/close = qfq 口径开盘价。
+  // 旧实现（原始价口径）会在除权日把权益腰斩；新实现全程 qfq 口径，收益接近 0。
+  const qfqCloses = [10, 10, 10, 10, 10, 10, 10, 10.4, 10.2, 10.0, 9.8, 9.9, 9.8];
+  // qfq 口径开盘价（买入日 idx8 open=10.3，卖出日 idx11 open=9.85）
+  const qfqOpens = [10, 10, 10, 10, 10, 10, 10, 10, 10.3, 10.2, 10.0, 9.85, 9.85];
+  const rows: KlineRow[] = qfqCloses.map((cq, i) => {
+    const preDiv = i <= 7; // idx8 起除权（factor 1 → 2）
+    const k = preDiv ? 2 : 1; // 原始价 = qfq × k（除权前 10送10 使原始价翻倍基准）
+    const co = qfqOpens[i]!;
+    return {
+      code: "SH600519",
+      date: new Date(Date.UTC(2026, 0, i + 1)).toISOString().slice(0, 10),
+      open: co * k,
+      high: Math.max(cq, co) * 1.01 * k,
+      low: Math.min(cq, co) * 0.99 * k,
+      close: cq * k,
+      volume: 10000,
+      source: "test",
+      updatedAt: "2026-01-01T00:00:00Z",
+      adjFactor: preDiv ? 1 : 2,
+      qfqPrice: cq,
+    };
+  });
+  const result = runBacktest(rows, {
+    code: "SH600519",
+    strategy: "ma_cross",
+    initialCapital: 1000000,
+    fast: 3,
+    slow: 5,
+  });
+  const buys = result.trades.filter((t) => t.action === "buy");
+  const sells = result.trades.filter((t) => t.action === "sell");
+  assert.ok(buys.length >= 1, `应有买入：${result.trades.map((t) => `${t.date} ${t.action}`).join(",")}`);
+  assert.ok(sells.length >= 1, "应有卖出（完整跨除权回合）");
+  // 成交价应在 qfq 口径（~10），旧实现在买入日用原始价 20.6、卖出日 9.85
+  assert.ok(buys[0]!.price > 8 && buys[0]!.price < 12, `买入价 ${buys[0]!.price} 应为 qfq 口径（~10.3）`);
+  assert.ok(sells[0]!.price > 8 && sells[0]!.price < 12, `卖出价 ${sells[0]!.price} 应为 qfq 口径（~9.85）`);
+  // 已实现盈亏：买入~10.3 卖出~9.85，小幅亏损（含费用），绝非 -50% 级别（旧实现约 -26 万）
+  const pnl = sells[0]!.realizedPnl!;
+  assert.ok(pnl > -50000, `realizedPnl=${pnl} 不应把除权当巨亏`);
+  // 总收益与最大回撤都不应是 -50%/-25% 级别（旧实现回撤约 -25%）
+  assert.ok(result.totalReturnPercent > -10, `totalReturnPercent=${result.totalReturnPercent} 不应把除权当腰斩`);
+  assert.ok(result.maxDrawdownPercent < 10, `maxDrawdownPercent=${result.maxDrawdownPercent} 不应把除权当腰斩`);
+  // 胜率统计不被除权污染：本回合完整平仓应计入
+  assert.ok(result.closedTrades >= 1, "本回合应计入 closedTrades");
+});
+
+test("回测：breakout 高点窗口用复权后 high（复验②，语义不回退）", () => {
+  // 构造：前 20 根 qfq close=10、high=10.5；idx20 close=10.3（> 收盘高点 10，但 < 复权高点 10.5）
+  // → 按原语义（突破 20 日最高价）不买入；若错误地用收盘价窗口则会误买。
+  // idx21 close=10.6 > 10.5 → 信号，idx22 开盘成交。
+  const rows: KlineRow[] = [];
+  for (let i = 0; i < 23; i++) {
+    const qfqClose = i === 20 ? 10.3 : i === 21 ? 10.6 : 10;
+    const qfqHigh = i <= 19 ? 10.5 : qfqClose;
+    rows.push({
+      code: "SH600519",
+      date: new Date(Date.UTC(2026, 0, i + 1)).toISOString().slice(0, 10),
+      open: qfqClose,
+      high: qfqHigh,
+      low: qfqClose * 0.99,
+      close: qfqClose,
+      volume: 10000,
+      source: "test",
+      updatedAt: "2026-01-01T00:00:00Z",
+      adjFactor: 1,
+      qfqPrice: qfqClose,
+    });
+  }
+  const result = runBacktest(rows, { code: "SH600519", strategy: "breakout", initialCapital: 1000000, lookback: 20 });
+  const buys = result.trades.filter((t) => t.action === "buy");
+  assert.equal(buys.length, 1, `复权后 high 窗口：idx20 close=10.3（<10.5）不买、idx21 close=10.6（>10.5）买，实际 buys=${buys.length}`);
+  assert.equal(buys[0]!.date, new Date(Date.UTC(2026, 0, 23)).toISOString().slice(0, 10));
 });
 
 // ---------- HTTP API：adjust 参数 ----------
@@ -302,8 +412,63 @@ test("API：GET /api/klines/:code?adjust=hf 后复权换算正确", async () => 
     assert.equal(body.adjust, "hf");
     assert.equal(body.rows[0].close, 10); // 10 × 1
     assert.equal(body.rows[1].close, 20.4); // 10.2 × 2
+    // 复验④：OHLC 同比
+    assert.equal(body.rows[1].high, 20.808);
   } finally {
     server.close();
     closeDb();
+  }
+});
+
+// ---------- 复验③：AKSHARE_FIXTURE_FILE 真实读文件路径 ----------
+
+test("akshare：AKSHARE_FIXTURE_FILE 真实读取 JSON（复验③，ESM 下不再 require 报错）", async () => {
+  const os = await import("node:os");
+  const fsp = await import("node:fs/promises");
+  const path2 = await import("node:path");
+  const { createAkshareClient } = await import("../src/server/akshare.ts");
+
+  // 写临时 JSON fixture
+  const dir = await fsp.mkdtemp(path2.join(os.tmpdir(), "akshare-fixture-"));
+  const file = path2.join(dir, "factors.json");
+  const fixture = [
+    { code: "SH600519", date: "2026-01-01", adjFactor: 1 },
+    { code: "SH600519", date: "2026-01-02", adjFactor: 2, qfqPrice: 10.1 },
+    { code: "SZ000651", date: "2026-01-02", adjFactor: 1.5 }, // 其他 code，应被过滤
+    { code: "BAD", date: "x", adjFactor: "NaN" }, // 脏行应被丢弃
+  ];
+  await fsp.writeFile(file, JSON.stringify(fixture), "utf8");
+
+  const prev = process.env.AKSHARE_FIXTURE_FILE;
+  process.env.AKSHARE_FIXTURE_FILE = file;
+  try {
+    const client = createAkshareClient(); // 不注入 fetchFactor，走 fixture 路径
+    const r = await client.fetchFactor("SH600519");
+    assert.equal(r.ok, true, `应成功解析 fixture，实际 reason=${r.ok ? "" : r.reason}`);
+    if (r.ok) {
+      assert.equal(r.records.length, 2, `应只含 SH600519 的 2 条，实际 ${r.records.length}`);
+      assert.equal(r.records[0]!.adjFactor, 1);
+      assert.equal(r.records[1]!.adjFactor, 2);
+      assert.equal(r.records[1]!.qfqPrice, 10.1);
+    }
+    assert.equal(client.lastDegraded(), false);
+
+    // 不存在的 code：fixture 正常但过滤后为空，仍是 ok=true + 空数组
+    const r2 = await client.fetchFactor("SZ999999");
+    assert.equal(r2.ok, true);
+    if (r2.ok) assert.equal(r2.records.length, 0);
+
+    // 文件不存在：降级不抛出
+    process.env.AKSHARE_FIXTURE_FILE = path2.join(dir, "missing.json");
+    const r3 = await client.fetchFactor("SH600519");
+    assert.equal(r3.ok, false);
+    assert.equal(r3.degraded, true);
+    assert.ok(r3.reason.includes("fixture 读取失败"));
+    assert.equal(client.lastDegraded(), true);
+  } finally {
+    // 恢复 env
+    if (prev === undefined) delete process.env.AKSHARE_FIXTURE_FILE;
+    else process.env.AKSHARE_FIXTURE_FILE = prev;
+    await fsp.rm(dir, { recursive: true, force: true });
   }
 });

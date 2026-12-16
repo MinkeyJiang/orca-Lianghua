@@ -50,19 +50,22 @@ export function parseAdjust(raw: unknown): KlineAdjust | null {
 }
 
 /**
- * 复权归一化约定（批1a 设计取舍）
+ * 复权归一化约定（批1a，复验后修订）
  * ========================================
  * 后复权（hf）：以上市首日为基准，adj_factor 上市首日 = 1，之后每次除权除息后因子递增。
  *   hf_price = 原始价 × adj_factor。历史价不随未来除权变化，适合回测（收益率序列稳定）。
- *   本批 hf 直接用 close × adj_factor（因子缺失/为 0 时视为 1，即原样）；注意所得后复权价
- *   与真实历史价不同，仅用于收益率计算，不用于成交价展示。
+ *   因子缺失/为 0 的行视为 1（原样）。
  *
  * 前复权（qfq）：以最新交易日为基准向前归一——最新一根 qfq 价 = 原始价，历史一根
  *   qfq 价 = 原始价 × (该日 adj_factor / 最新一根 adj_factor)。等价于把后复权价整体
  *   除以最新因子，使最新价与盘面一致。
- *   qfq_price 列存的是预计算结果（有值直接用）；无值时按上述公式由 adj_factor 现算，
- *   并写回 qfq_price 列作为缓存（下次直接命中）。
+ *   qfq_price 列存的是预计算结果（有值直接用）；无值时按上述公式由 adj_factor 现算。
  *   注意：qfq 价随新除权事件整体平移，不适合长期存储，每次取数时以当时最新因子重算。
+ *
+ * OHLC 一致性：复权必须对一根蜡烛的 open/high/low/close 用同一 ratio 同步换算，
+ *   否则蜡烛自相矛盾（high < open 之类）。hf 用该行因子；qfq 缓存命中时用
+ *   qfqPrice/close 作为整体比例（保四者同尺度），按因子现算时用 factor/最新因子。
+ *   无有效因子的行原样返回（none 分支同）。
  */
 export function applyAdjust(
   rows: KlineRow[],
@@ -80,19 +83,30 @@ export function applyAdjust(
 
   return rows.map((r) => {
     if (adjust === "hf") {
-      // 后复权：close × adj_factor（因子缺失/为 0 时视为 1，即原样）
+      // 后复权：全字段 × 该行 adj_factor（因子缺失/为 0 时视为 1，即原样）
       const f = usableFactor(r.adjFactor) ? r.adjFactor! : 1;
-      return { ...r, close: roundPrice(r.close * f) };
+      return scaleRow(r, f);
     }
     // ---- qfq ----
-    // 1) 预计算缓存命中：直接用 qfq_price
-    if (r.qfqPrice != null && Number.isFinite(r.qfqPrice) && r.qfqPrice > 0) {
-      return { ...r, close: roundPrice(r.qfqPrice) };
+    // 1) 预计算缓存命中：以 qfqPrice/close 为整体比例同步缩放 OHLC（保同一尺度）
+    if (r.qfqPrice != null && Number.isFinite(r.qfqPrice) && r.qfqPrice > 0 && r.close > 0) {
+      return scaleRow(r, r.qfqPrice / r.close);
     }
-    // 2) 按因子现算：qfq = close × (该日因子 / 最新因子)，即以最新收盘价为基准向前归一
+    // 2) 按因子现算：ratio = 该日因子 / 最新因子，全字段同比缩放
     if (!usableFactor(r.adjFactor)) return r;
-    return { ...r, close: roundPrice(r.close * (r.adjFactor! / latestFactor)) };
+    return scaleRow(r, r.adjFactor! / latestFactor);
   });
+}
+
+/** 同一 ratio 同步缩放一根蜡烛的 OHLC，保持蜡烛自洽 */
+function scaleRow(r: KlineRow, ratio: number): KlineRow {
+  return {
+    ...r,
+    open: roundPrice(r.open * ratio),
+    high: roundPrice(r.high * ratio),
+    low: roundPrice(r.low * ratio),
+    close: roundPrice(r.close * ratio),
+  };
 }
 
 function roundPrice(n: number): number {

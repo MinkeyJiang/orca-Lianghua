@@ -15,6 +15,10 @@
  *             adj_factor/qfq_price 入库同步逻辑。
  */
 
+// 服务端模块，顶层 import（复验③：ESM 下不能用 require，会在运行时报
+// "require is not defined" 并被降级吞掉，fixture 永远不可用）
+import fs from "node:fs";
+
 /** 单只股票某日的复权因子记录（侧车 /factors 协议） */
 export interface FactorRecord {
   /** 规范化代码，如 SH600519 */
@@ -48,8 +52,6 @@ function loadFixture(): FactorResult {
   const file = process.env.AKSHARE_FIXTURE_FILE?.trim();
   if (!file) return { ok: false, degraded: true, reason: "未设置 AKSHARE_FIXTURE_FILE" };
   try {
-    // 延迟加载 node:fs，保持客户端在纯浏览器/无 fs 场景可摇树
-    const fs = require("node:fs") as typeof import("node:fs");
     const raw = fs.readFileSync(file, "utf8");
     const parsed: unknown = JSON.parse(raw);
     if (!Array.isArray(parsed)) {

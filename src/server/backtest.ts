@@ -102,9 +102,31 @@ function round2(n: number): number {
 }
 
 /**
- * 回测价格序列（批1a）：优先用前复权价 qfqPrice（跨除权日收益率正确），
- * 无（NULL/非法）则回退原始 close。仅用于指标/收益计算；成交量等不变。
+ * 复权换算比（复验修订）：qfqPrice 有值时用 qfqPrice/close（把该行全部价格统一缩放到
+ * qfq 口径），否则 1（无预计算值时该行保持原始价，避免引入未定义的因子假设）。
  */
+function qfqRatio(r: KlineRow): number {
+  const q = r.qfqPrice;
+  if (q != null && Number.isFinite(q) && q > 0 && r.close > 0) return q / r.close;
+  return 1;
+}
+
+/**
+ * 回测全链路前复权口径（批1a，复验修订）：
+ * - close 序列（均线/止盈止损/buy-hold）用 qfqPrice（无则回退 close）；
+ * - 成交价（open）与高点窗口（high）同口径换算：adjOpen = open × (qfqPrice/close)，
+ *   adjHigh = high × 同一 ratio；无 qfqPrice 的行 ratio=1（原始价），
+ *   保证 avgCost、equity、realizedPnl、buyHold 全部同一口径，跨除权日不被除权跳空扭曲。
+ * - trades 里的 price 为 qfq 口径（与 equity/收益一致；成交额、费用、股数不受影响）。
+ */
+function adjOpen(r: KlineRow): number {
+  return r.open * qfqRatio(r);
+}
+
+function adjHigh(r: KlineRow): number {
+  return r.high * qfqRatio(r);
+}
+
 function backtestClose(r: KlineRow): number {
   const q = r.qfqPrice;
   if (q != null && Number.isFinite(q) && q > 0) return q;
@@ -175,8 +197,8 @@ function limitRange(code: string | undefined, row: KlineRow): { min: number; max
 export function runBacktest(rows: KlineRow[], params: BacktestParams): BacktestResult {
   if (rows.length < 5) throw new Error("K线数据不足（至少 5 根）");
   const data = [...rows].sort((a, b) => a.date.localeCompare(b.date));
-  // 均线/突破等指标与收益计算统一用前复权价（qfqPrice，无则回退 close），
-  // 保证跨除权日不被除权跳空当成亏损；成交价仍用原始 open（因子归一化只影响 close 序列）。
+  // 全链路前复权口径（复验修订①）：均线/突破/止盈止损/成交价/权益/已实现盈亏统一 qfq 口径，
+  // 保证跨除权日不被除权跳空当成亏损；无 qfqPrice 的行按原价（ratio=1），既有语义不回退。
   const closes = data.map(backtestClose);
   const positionPct = Math.min(Math.max(params.positionPct ?? 0.5, 0.05), 1);
   const fast = params.fast ?? 5;
@@ -216,7 +238,7 @@ export function runBacktest(rows: KlineRow[], params: BacktestParams): BacktestR
   const doBuy = (i: number, reason: string) => {
     const r = data[i];
     if (!r) return;
-    const raw = r.open;
+    const raw = adjOpen(r); // qfq 口径成交价（复验①）
     if (!Number.isFinite(raw) || raw <= 0) return;
     // 滑点（⑥）：买入成交价 = 开盘价 × (1 + 滑点)；涨跌停约束开启时夹到限价区间内
     const lim = limitRange(code, r);
@@ -254,7 +276,7 @@ export function runBacktest(rows: KlineRow[], params: BacktestParams): BacktestR
     if (!r) return;
     const cur = st.open;
     if (!cur || sharesToSell <= 0) return;
-    const raw = r.open;
+    const raw = adjOpen(r); // qfq 口径成交价，与 avgCost 同口径（复验①）
     if (!Number.isFinite(raw) || raw <= 0) return;
     // 滑点（⑥）：卖出成交价 = 开盘价 × (1 - 滑点)；涨跌停约束开启时夹到限价区间内
     const lim = limitRange(code, r);
@@ -376,11 +398,12 @@ export function runBacktest(rows: KlineRow[], params: BacktestParams): BacktestR
         }
       } else {
         // breakout：突破前 lookback 日最高价买入；跌破 MA(slow) 清仓
+        // （复验②：高点窗口用复权后 high，保持"突破最高价"而非"最高收盘价"的原语义）
         if (j >= lookback) {
           let hh = -Infinity;
-          for (let k = j - lookback; k < j; k++) hh = Math.max(hh, backtestClose(data[k]!) ?? hh);
+          for (let k = j - lookback; k < j; k++) hh = Math.max(hh, adjHigh(data[k]!));
           const maExit = sma(closes, slow, j);
-          if (!st.open && row.close > hh) pendingBuy = `突破${lookback}日新高`;
+          if (!st.open && backtestClose(row) > hh) pendingBuy = `突破${lookback}日新高`;
           if (st.open && maExit != null && backtestClose(row) < maExit) {
             pendingExit = { sellAll: true, reduceShares: 0, reason: `跌破 MA${slow}` };
           }
@@ -388,7 +411,7 @@ export function runBacktest(rows: KlineRow[], params: BacktestParams): BacktestR
       }
     }
 
-    equity.push({ date: row.date, equity: round2(cash + (st.open ? st.open.shares * row.close : 0)) });
+    equity.push({ date: row.date, equity: round2(cash + (st.open ? st.open.shares * backtestClose(row) : 0)) });
   }
 
   // ---- 回合统计（A）：以"买入→全部平仓"的完整回合为单位，部分减仓不计平仓/胜率 ----
