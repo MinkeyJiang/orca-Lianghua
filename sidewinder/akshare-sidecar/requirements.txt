@@ -1,0 +1,9 @@
+akshare==1.18.88
+fastapi==0.115.6
+uvicorn==0.34.0
+pandas==2.2.3
+requests==2.32.3
+
+# dev / test
+pytest==8.3.4
+httpx==0.28.1
