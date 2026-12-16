@@ -12,6 +12,7 @@ import { normalizeCode } from "../shared/codes.js";
 import { buildRulesView } from "./signals.js";
 import { runBacktest, type BacktestParams } from "./backtest.js";
 import { beijingToday } from "./signals.js";
+import { buildAdvice, buildRecommend } from "./advice.js";
 import { listStrategies, setStrategyEnabled, updateStrategyParams } from "./strategies.js";
 import {
   runScan,
@@ -267,6 +268,33 @@ export function createApp(
       const strategyRaw = String(req.query.strategy ?? "").trim();
       const results = getScanResults(date, strategyRaw || undefined);
       res.json({ date, strategy: strategyRaw || null, count: results.length, results });
+    }),
+  );
+
+  // GET /api/scan/summary?date=：当日买入信号聚合统计（N2推荐页统计条）
+  app.get(
+    "/api/scan/summary",
+    wrap(async (req, res) => {
+      const date = String(req.query.date ?? "").trim();
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+        res.status(400).json({ error: "缺少或非法的 date 参数（应为 YYYY-MM-DD）" });
+        return;
+      }
+      res.json(buildRecommend(date));
+    }),
+  );
+
+  // ---------- N1 持仓建议（v2阶段2批2d） ----------
+  // GET /api/advice?date=：四档建议（默认北京时间今天）
+  app.get(
+    "/api/advice",
+    wrap(async (req, res) => {
+      const dateRaw = String(req.query.date ?? "").trim();
+      if (dateRaw && !/^\d{4}-\d{2}-\d{2}$/.test(dateRaw)) {
+        res.status(400).json({ error: `非法的 date 参数：${dateRaw}（应为 YYYY-MM-DD）` });
+        return;
+      }
+      res.json(await buildAdvice(dateRaw || beijingToday()));
     }),
   );
 
