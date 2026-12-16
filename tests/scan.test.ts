@@ -579,3 +579,41 @@ test("API：POST /api/scan/run 默认今天（北京时间口径）", async () =
     closeDb();
   }
 });
+
+// ---------------------------------------------------------------------------
+// D1 回归修复（批2e）：date 校验追加真实日历日检查（拦 2026-13-99 / 2026-02-31）
+// ---------------------------------------------------------------------------
+
+test("D1：滚动日期（2026-02-31 / 2026-13-99 / 2026-00-10）被真实日历日检查拦截（scan/run + scan/results）", async () => {
+  freshDb();
+  const { createApp } = await import("../src/server/index.ts");
+  const app = createApp();
+  const server = app.listen(0);
+  await new Promise((resolve) => server.once("listening", resolve));
+  const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  try {
+    for (const bad of ["2026-02-31", "2026-13-99", "2026-00-10", "2026-04-31"]) {
+      // POST /api/scan/run：Date.parse 会滚动这些日期，必须 400
+      const runRes = await fetch(`${base}/api/scan/run`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ date: bad }),
+      });
+      assert.equal(runRes.status, 400, `scan/run 应拒绝 ${bad}`);
+      const runBody = (await runRes.json()) as { error?: string };
+      assert.ok((runBody.error ?? "").includes("真实存在"), `scan/run 错误信息应说明真实日期：${bad}`);
+
+      // GET /api/scan/results：同样 400
+      const resRes = await fetch(`${base}/api/scan/results?date=${bad}`);
+      assert.equal(resRes.status, 400, `scan/results 应拒绝 ${bad}`);
+    }
+    // 合法真实日期不受影响（格式合法但库中无数据，应 200 空结果而非 400）
+    const okRes = await fetch(`${base}/api/scan/results?date=2024-02-29`);
+    assert.equal(okRes.status, 200);
+    const okBody = (await okRes.json()) as { count: number };
+    assert.equal(okBody.count, 0);
+  } finally {
+    server.close();
+    closeDb();
+  }
+});

@@ -40,6 +40,13 @@ python3 -m venv .venv
 | GET | `/theme-map?date=YYYYMMDD` | 题材/行业板块 | `stock_board_industry_name_em` |
 | GET | `/stock-meta?date=YYYYMMDD` | 全市场股票元数据（批2c；date 可选） | `stock_info_sh_name_code` + `stock_info_sz_name_code` + `stock_info_bj_name_code`（失败回退 `stock_info_a_code_name`） |
 | GET | `/trade-dates?date=YYYYMMDD` | 交易日历（批2c 可选加分；date 为可选上界） | `tool_trade_date_hist_sina` |
+| GET | `/spot` | 全市场实时现价快照（批2e N3；无 date 参数，15s 结果缓存 + 单飞） | `stock_zh_a_spot_em` |
+
+`/spot` 返回 `{ count, stocks: [{ code, name, price, pct_chg, volume, amount }] }`：
+code 为带交易所前缀的规范码（复用 `_normalize_code`）；这是全市场现价快照（实时盘口，
+非单日接口），因此无 date 参数。上游快照较重（5000+ 行），侧车做 **15s 结果缓存 +
+单飞（single-flight）**：TTL 内直接回缓存；并发请求在途时共享同一次上游调用，防打爆东财。
+其余响应结构/超时/重试/线程锁约定与既有接口一致。
 
 `/stock-meta` 返回 `{ count, stocks: [{ code, name, list_date, is_st }] }`：
 code 为带交易所前缀的规范码（SH/SZ/BJ + 6位，按代码字典序排序）；list_date 统一
@@ -105,8 +112,7 @@ cd sidewinder/akshare-sidecar
 
 - 分支：`feat/akshare-sidecar`（基线 main@d674860）
 - venv：系统 **Python 3.9.6** + akshare==1.18.88（全部依赖有 cp39 wheel，安装成功）
-- pytest：**35 passed**（`pytest -v`，全 mock，无真实网络；批2c新增 /stock-meta 与
-  /trade-dates 用例后 26→35）
+- pytest：**41 passed**（`pytest -v`，全 mock，无真实网络；批2e新增 /spot 用例后 35→41）
 - smoke（`scripts/smoke.py`，真实网络，date=20261216）：**4/6 OK**
   - OK `stock_zt_pool_em`：32 行（涨停池真实数据）
   - OK `stock_zt_pool_zbgc_em`：21 行（炸板池真实数据）

@@ -22,6 +22,21 @@ import {
   DEFAULT_STRATEGIES,
   type BacktestStrategy,
 } from "./scan.js";
+import { getSpotRank } from "./spot.js";
+import { listAnomalies } from "./anomaly.js";
+
+/**
+ * 真实日历日校验（D1 修复，批2e）：YYYY-MM-DD 且经 Date.parse 回写比对一致。
+ * Date.parse 会把 2026-02-31 滚动成 3 月，仅靠正则 + parse 拦不住，必须回写比对。
+ * 返回 true 表示合法。
+ */
+export function isValidCalendarDate(s: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
+  const d = new Date(`${s}T00:00:00Z`);
+  if (Number.isNaN(d.getTime())) return false; // 2026-13-99 等解析即无效
+  const roundTrip = d.toISOString().slice(0, 10);
+  return roundTrip === s; // 2026-02-31 会滚动成 3 月，回写比对不一致
+}
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUB = path.join(__dirname, "..", "public");
@@ -233,8 +248,9 @@ export function createApp(
       let date = beijingToday();
       if (body.date != null && body.date !== "") {
         const s = String(body.date);
-        if (!/^\d{4}-\d{2}-\d{2}$/.test(s) || Number.isNaN(Date.parse(`${s}T00:00:00Z`))) {
-          res.status(400).json({ error: `非法的 date 参数：${String(body.date)}（应为 YYYY-MM-DD）` });
+        // D1（批2e）：追加真实日历日检查（拦 2026-13-99 / 2026-02-31 等滚动日期）
+        if (!isValidCalendarDate(s)) {
+          res.status(400).json({ error: `非法的 date 参数：${String(body.date)}（应为真实存在的日期，YYYY-MM-DD）` });
           return;
         }
         date = s;
@@ -261,8 +277,9 @@ export function createApp(
     "/api/scan/results",
     wrap(async (req, res) => {
       const date = String(req.query.date ?? "").trim();
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
-        res.status(400).json({ error: "缺少或非法的 date 参数（应为 YYYY-MM-DD）" });
+      // D1（批2e）：追加真实日历日检查
+      if (!isValidCalendarDate(date)) {
+        res.status(400).json({ error: "缺少或非法的 date 参数（应为真实存在的日期，YYYY-MM-DD）" });
         return;
       }
       const strategyRaw = String(req.query.strategy ?? "").trim();
@@ -295,6 +312,34 @@ export function createApp(
         return;
       }
       res.json(await buildAdvice(dateRaw || beijingToday()));
+    }),
+  );
+
+  // ---------- N3 实时涨幅排行（批2e） ----------
+  // GET /api/spot/rank?limit=20：全市场涨幅榜 TopN（来自侧车 spot，Node 30s 控频）
+  app.get(
+    "/api/spot/rank",
+    wrap(async (req, res) => {
+      const r = await getSpotRank(req.query.limit);
+      if (!r.ok) {
+        res.status(503).json(r);
+        return;
+      }
+      res.json(r);
+    }),
+  );
+
+  // ---------- N4 异动监测（批2e） ----------
+  // GET /api/anomaly?date=：当日异动事件流（内存保留，最多 500 条）
+  app.get(
+    "/api/anomaly",
+    wrap(async (req, res) => {
+      const dateRaw = String(req.query.date ?? "").trim();
+      if (dateRaw && !isValidCalendarDate(dateRaw)) {
+        res.status(400).json({ error: `非法的 date 参数：${dateRaw}（应为 YYYY-MM-DD）` });
+        return;
+      }
+      res.json(listAnomalies(dateRaw || undefined));
     }),
   );
 

@@ -1,0 +1,92 @@
+/**
+ * N3 实时涨幅排行（批2e）
+ * ================================
+ * 数据来源：侧车 GET /spot（全市场实时快照，侧车侧已有 15s 缓存 + 单飞）。
+ * Node 侧再做 30s 进程缓存控频：多个页面/多次轮询共享同一份快照，
+ * 防止把侧车（进而把东财）打穿。
+ *
+ * 降级语义：侧车不可用/降级时返回 { ok:false, degraded:true, reason }，
+ * 绝不虚构数据；涨幅榜按 pct_chg 降序取 TopN（limit 1~100，默认 20）。
+ */
+
+import { fetchSpot, type SpotQuote } from "./akshare.js";
+
+/** Node 侧快照缓存 TTL（毫秒）：页面 30s 轮询，多个页面共享一次侧车请求 */
+const SPOT_TTL_MS = 30_000;
+
+/** limit 参数边界 */
+export const SPOT_RANK_LIMIT_MIN = 1;
+export const SPOT_RANK_LIMIT_MAX = 100;
+export const SPOT_RANK_LIMIT_DEFAULT = 20;
+
+interface SpotCacheEntry {
+  at: number;
+  result: SpotSnapshot;
+}
+
+/** 对外快照结构（ok:true 时） */
+export interface SpotSnapshot {
+  fetchedAt: string;
+  count: number;
+  stocks: SpotQuote[];
+}
+
+export type SpotRankResult =
+  | { ok: true; degraded: false; fetchedAt: string; stocks: SpotQuote[] }
+  | { ok: false; degraded: true; reason: string };
+
+let cache: SpotCacheEntry | null = null;
+
+/** 测试钩子：清空进程缓存（不导出给路由） */
+export function _resetSpotCache(): void {
+  cache = null;
+}
+
+/** 取快照（带 30s 进程缓存）；降级结果不缓存，下次请求会重试侧车 */
+export async function getSpotSnapshot(): Promise<SpotSnapshot | { ok: false; degraded: true; reason: string }> {
+  const now = Date.now();
+  if (cache && now - cache.at < SPOT_TTL_MS) {
+    return cache.result;
+  }
+  const r = await fetchSpot();
+  if (!r.ok) {
+    // 降级不缓存：侧车恢复后下一次请求立即可用
+    return { ok: false, degraded: true, reason: r.reason };
+  }
+  const snap: SpotSnapshot = {
+    fetchedAt: r.fetchedAt,
+    count: r.stocks.length,
+    stocks: r.stocks,
+  };
+  cache = { at: now, result: snap };
+  return snap;
+}
+
+/** 解析 limit 查询参数：空/非法回退默认，越界裁剪到 1~100 */
+export function parseSpotLimit(raw: unknown): number {
+  if (raw == null || raw === "") return SPOT_RANK_LIMIT_DEFAULT;
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return SPOT_RANK_LIMIT_DEFAULT;
+  return Math.min(Math.max(Math.trunc(n), SPOT_RANK_LIMIT_MIN), SPOT_RANK_LIMIT_MAX);
+}
+
+/**
+ * 涨幅榜 TopN：按 pct_chg 降序（同涨幅按代码升序稳定排序）。
+ * pct_chg 缺失的行不参与排名（不虚构 0 值）。
+ */
+export function rankByPct(stocks: SpotQuote[], limit: number): SpotQuote[] {
+  return stocks
+    .filter((s) => s.pct_chg != null)
+    .sort((a, b) => (b.pct_chg as number) - (a.pct_chg as number) || a.code.localeCompare(b.code))
+    .slice(0, limit);
+}
+
+/** GET /api/spot/rank?limit=20 的 handler 逻辑（独立成函数便于单测） */
+export async function getSpotRank(limitRaw: unknown): Promise<SpotRankResult> {
+  const snap = await getSpotSnapshot();
+  if (!("stocks" in snap)) {
+    return snap;
+  }
+  const limit = parseSpotLimit(limitRaw);
+  return { ok: true, degraded: false, fetchedAt: snap.fetchedAt, stocks: rankByPct(snap.stocks, limit) };
+}

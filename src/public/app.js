@@ -555,6 +555,71 @@ function renderAdvice(data) {
     .join("");
 }
 
+// ---------- 实时涨幅榜 + 异动流（N3/N4，批2e） ----------
+async function loadSpotRank() {
+  const tbody = $("#spot-rank-tbody");
+  if (!tbody) return;
+  try {
+    const res = await fetch("/api/spot/rank?limit=10");
+    const body = await res.json();
+    if (!res.ok || !body.ok) {
+      tbody.innerHTML = `<tr><td colspan="6" class="empty-hint">实时数据不可用${body.reason ? `（${esc(body.reason).slice(0, 80)}）` : ""}</td></tr>`;
+      return;
+    }
+    const stocks = Array.isArray(body.stocks) ? body.stocks : [];
+    if (stocks.length === 0) {
+      tbody.innerHTML = `<tr><td colspan="6" class="empty-hint">暂无快照数据</td></tr>`;
+      return;
+    }
+    const fetchedAt = $("#spot-fetched-at");
+    if (fetchedAt && body.fetchedAt) fetchedAt.textContent = `快照 ${String(body.fetchedAt).slice(11, 19)}`;
+    tbody.innerHTML = stocks
+      .map((s, i) => {
+        const amtWan = s.amount != null ? fmt(s.amount / 10000, 0) : "--";
+        return `<tr>
+          <td class="muted">${i + 1}</td>
+          <td><a class="code-link" data-kline="${esc(s.code)}" href="/?code=${encodeURIComponent(s.code)}">${esc(s.code)}</a></td>
+          <td>${esc(s.name || "")}</td>
+          <td class="num">${fmt(s.price)}</td>
+          <td class="num ${cls(s.pct_chg)}">${fmtPctValue(s.pct_chg)}</td>
+          <td class="num muted">${amtWan}</td>
+        </tr>`;
+      })
+      .join("");
+  } catch (e) {
+    tbody.innerHTML = `<tr><td colspan="6" class="empty-hint">实时数据不可用（${esc(e.message).slice(0, 80)}）</td></tr>`;
+  }
+}
+
+async function loadAnomaly() {
+  const bodyEl = $("#anomaly-body");
+  if (!bodyEl) return;
+  try {
+    const res = await fetch("/api/anomaly");
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    const events = Array.isArray(data.events) ? data.events : [];
+    if (events.length === 0) {
+      bodyEl.innerHTML = `<div class="empty-hint" id="anomaly-empty">暂无异动事件</div>`;
+      return;
+    }
+    bodyEl.innerHTML = events
+      .slice(0, 5)
+      .map((ev) => {
+        const t = String(ev.ts || "").slice(11, 19);
+        return `<div class="anomaly-item">
+          <span class="anomaly-kind ${esc(ev.kind)}">${esc(ev.kind)}</span>
+          <a class="code-link" data-kline="${esc(ev.code)}" href="/?code=${encodeURIComponent(ev.code)}">${esc(ev.code)}</a>
+          <span>${esc(ev.detail || "")}</span>
+          <span class="anomaly-time" style="margin-left:auto">${esc(t)}</span>
+        </div>`;
+      })
+      .join("");
+  } catch (e) {
+    bodyEl.innerHTML = `<div class="empty-hint">异动流加载失败：${esc(e.message).slice(0, 80)}</div>`;
+  }
+}
+
 // ---------- 策略回测 ----------
 function fmtSignedPct(p) {
   if (p == null || Number.isNaN(Number(p))) return "--";
@@ -682,6 +747,9 @@ function renderEquityChart() {
 // ---------- 刷新 ----------
 async function refreshAll() {
   await Promise.all([loadPositions(), loadWatchlist(), loadRules()]);
+  // N3/N4（批2e）：自动刷新时同步轮询涨幅榜与异动流（Node 侧 30s 进程缓存控频）
+  loadSpotRank();
+  loadAnomaly();
   if (state.kline.code) await loadKline(state.kline.code);
 }
 
@@ -788,6 +856,8 @@ async function init() {
   await Promise.all([loadWatchlist(), loadPositions()]);
   loadRules();
   loadAdvice();
+  loadSpotRank();
+  loadAnomaly();
   setupAutoRefresh();
   // 若两者都为空，默认展示 SH510500 的K线便于查看
   if (state.watchlist.length === 0 && state.positions.length === 0) {
