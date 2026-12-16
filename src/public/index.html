@@ -201,6 +201,24 @@
     .sig-row { display:flex; align-items:baseline; gap:10px; padding:7px 4px; border-bottom:1px solid var(--border); flex-wrap:wrap; }
     .sig-row:last-child { border-bottom:none; }
     .sig-row .sig-code { min-width:90px; font-weight:600; }
+
+    /* 风控规则设置（批3a M7）：规则行 + 参数编辑 */
+    #risk-rules-body .risk-rule-row {
+      display:flex; align-items:center; gap:10px; padding:8px 4px;
+      border-bottom:1px solid var(--border); flex-wrap:wrap;
+    }
+    #risk-rules-body .risk-rule-row:last-child { border-bottom:none; }
+    #risk-rules-body .risk-rule-name { min-width:150px; font-weight:600; }
+    #risk-rules-body .risk-rule-name .rule-desc { display:block; font-weight:400; color:var(--text-dim); font-size:11px; }
+    #risk-rules-body .risk-params { display:flex; gap:8px; flex-wrap:wrap; align-items:center; flex:1; }
+    #risk-rules-body .risk-params label { color:var(--text-dim); font-size:12px; display:flex; align-items:center; gap:4px; }
+    #risk-rules-body input[type=number] { width:90px; }
+    #risk-rules-body .risk-hint { color:var(--text-faint); font-size:11px; }
+    #risk-rules-body .risk-switch { cursor:pointer; }
+    .risk-flag-badge { display:inline-block; padding:1px 8px; border-radius:9px; font-size:11px; margin:2px 4px 2px 0; border:1px solid var(--border); }
+    .risk-flag-badge.triggered { color: var(--up); border-color: rgba(248,81,73,.5); background: rgba(248,81,73,.08); }
+    .risk-flag-badge.skipped { color: var(--text-dim); border-color: var(--border); }
+    .risk-flag-badge.passed { color: var(--down); border-color: rgba(63,185,80,.4); }
     .bt-grid { display:grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap:10px 16px; margin:12px 0; }
     .bt-grid .label { color: var(--text-dim); font-size:12px; }
     .bt-grid .value { font-size:18px; font-weight:600; font-variant-numeric: tabular-nums; }
@@ -346,6 +364,14 @@
     <section class="card" id="rules-card">
       <h2>风控信号 <span class="hint" id="rules-meta">阶梯仅对 A 股生效 · 止损：-3% 减30% / -5% 减50% / -8% 清仓 · 止盈：+8% 减半 / +15% 清仓 · 单票 ≤50% · T+1（债券/货币/黄金/跨境 ETF 为 T+0）· 整数手仅 A 股</span></h2>
       <div id="rules-body">
+        <div class="empty-hint">加载中…</div>
+      </div>
+    </section>
+
+    <!-- 风控规则设置（批3a M7）：可编辑阈值与开关 -->
+    <section class="card" id="risk-rules-card">
+      <h2>风控规则设置 <span class="hint">规则变更即时生效（扫描标注/建议降级/异动阈值）· 恰好等于阈值不触发（交易次数上限除外，达到即抑制）</span></h2>
+      <div id="risk-rules-body">
         <div class="empty-hint">加载中…</div>
       </div>
     </section>

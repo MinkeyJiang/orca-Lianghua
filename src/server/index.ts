@@ -24,6 +24,7 @@ import {
 } from "./scan.js";
 import { getSpotRank } from "./spot.js";
 import { listAnomalies } from "./anomaly.js";
+import { listRiskRules, updateRiskRule } from "./risk.js";
 
 /**
  * 真实日历日校验（D1 修复，批2e）：YYYY-MM-DD 且经 Date.parse 回写比对一致。
@@ -293,8 +294,8 @@ export function createApp(
     "/api/scan/summary",
     wrap(async (req, res) => {
       const date = String(req.query.date ?? "").trim();
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
-        res.status(400).json({ error: "缺少或非法的 date 参数（应为 YYYY-MM-DD）" });
+      if (!isValidCalendarDate(date)) {
+        res.status(400).json({ error: "缺少或非法的 date 参数（应为真实存在的日期，YYYY-MM-DD）" });
         return;
       }
       res.json(buildRecommend(date));
@@ -307,8 +308,8 @@ export function createApp(
     "/api/advice",
     wrap(async (req, res) => {
       const dateRaw = String(req.query.date ?? "").trim();
-      if (dateRaw && !/^\d{4}-\d{2}-\d{2}$/.test(dateRaw)) {
-        res.status(400).json({ error: `非法的 date 参数：${dateRaw}（应为 YYYY-MM-DD）` });
+      if (dateRaw && !isValidCalendarDate(dateRaw)) {
+        res.status(400).json({ error: `非法的 date 参数：${dateRaw}（应为真实存在的日期，YYYY-MM-DD）` });
         return;
       }
       res.json(await buildAdvice(dateRaw || beijingToday()));
@@ -340,6 +341,34 @@ export function createApp(
         return;
       }
       res.json(listAnomalies(dateRaw || undefined));
+    }),
+  );
+
+  // ---------- 风控规则引擎（批3a M7） ----------
+  // GET /api/risk/rules：全量风控规则（含 enabled 与 params，默认阈值）
+  app.get(
+    "/api/risk/rules",
+    wrap(async (_req, res) => {
+      res.json({ rules: listRiskRules() });
+    }),
+  );
+
+  // PUT /api/risk/rules/:name：更新单条规则（body {params?, enabled?}）；未知规则 404，非法 400
+  // 规则变更后评估即时生效：anomaly 阈值每次 detectAnomalies 实时读表，
+  // 扫描/建议每次执行时读表构造评估输入，无进程内缓存。
+  app.put(
+    "/api/risk/rules/:name",
+    wrap(async (req, res) => {
+      const body = (req.body ?? {}) as { params?: unknown; enabled?: unknown };
+      const paramsBody =
+        body.params != null && typeof body.params === "object" && !Array.isArray(body.params)
+          ? (body.params as Record<string, unknown>)
+          : undefined;
+      const row = updateRiskRule(String(req.params.name ?? ""), {
+        params: paramsBody,
+        enabled: body.enabled,
+      });
+      res.json(row);
     }),
   );
 

@@ -3,7 +3,7 @@
  * ================================
  * 侧车服务（本地 Python AKShare HTTP 包装）本批不建，仅约定客户端协议：
  * - 基址默认 http://127.0.0.1:3460，可用环境变量 AKSHARE_BASE_URL 覆盖；
- * - 请求带明确超时（默认 4s，AbortSignal.timeout）；
+ * - 请求带明确超时（默认 4s，AbortSignal.timeout；spot 专用 2s，批3a收紧）；
  * - 任何失败（网络错误、超时、非 2xx、响应结构不符）都不抛到主流程，
  *   统一返回降级结构 { ok: false, degraded: true, reason }；
  * - 因子数据本批走 fixture 注入路径：设置 AKSHARE_FIXTURE_FILE 指向 JSON 文件时
@@ -41,6 +41,13 @@ export type FetchFactor = (
 
 const DEFAULT_BASE_URL = "http://127.0.0.1:3460";
 const DEFAULT_TIMEOUT_MS = 4000;
+/**
+ * spot（全市场快照）专用超时（批3a 小修 c）：4s 收紧到 2s 内，
+ * 降级更快显出提示；503 + reason 行为不变。
+ * 上游断连实测约 11.5s 才返回 503，4s 内也打不完 —— 2s 超时后 Node 侧
+ * 立即走降级分支（ok:false + reason），页面提示不再长时间卡「加载中」。
+ */
+export const SPOT_TIMEOUT_MS = 2000;
 
 export function akshareBaseUrl(): string {
   const raw = process.env.AKSHARE_BASE_URL?.trim();
@@ -362,14 +369,14 @@ export function normalizeSpotItems(items: unknown): SpotQuote[] {
   return out;
 }
 
-/** 默认网络实现：GET {base}/spot，超时 4s，失败降级不抛出 */
+/** 默认网络实现：GET {base}/spot，超时 2s（批3a收紧），失败降级不抛出 */
 export const httpFetchSpot: FetchSpot = async () => {
   try {
     const url = new URL("/spot", akshareBaseUrl());
     const res = await fetch(url, {
       method: "GET",
       headers: { Accept: "application/json" },
-      signal: AbortSignal.timeout(DEFAULT_TIMEOUT_MS),
+      signal: AbortSignal.timeout(SPOT_TIMEOUT_MS),
     });
     if (!res.ok) {
       const body: unknown = await res.json().catch(() => null);

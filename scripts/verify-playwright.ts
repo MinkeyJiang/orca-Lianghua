@@ -27,7 +27,9 @@ const ROOT = path.resolve(__dirname, "..");
 const SHOT_DIR = path.join(ROOT, "scratch", "shots");
 fs.mkdirSync(SHOT_DIR, { recursive: true });
 
-const PORT = 3456;
+// 批3a修复：:3456 为 launchd 常驻看板服务（跑 main），verify 不能抢占/误连 ——
+// 默认改用独立端口 3990（可用 VERIFY_PORT 覆盖），种子与断言落在同一进程的同一库上。
+const PORT = Number(process.env.VERIFY_PORT || 3990);
 const BASE = `http://localhost:${PORT}`;
 
 function waitForServer(url, timeoutMs = 30000) {
@@ -47,7 +49,7 @@ function waitForServer(url, timeoutMs = 30000) {
   });
 }
 
-/** 等待 3456 端口释放（批2e：涨幅榜验收要换环境重启服务，必须等旧进程退净） */
+/** 等待验证端口释放（批2e：涨幅榜验收要换环境重启服务，必须等旧进程退净） */
 function waitForServerClosed(port = PORT, timeoutMs = 15000) {
   const start = Date.now();
   return new Promise((resolve, reject) => {
@@ -84,7 +86,19 @@ async function main() {
 
     // Seed via API (real state in SQLite). Clean slate first so the check
     // is deterministic even after manual testing.
-    spawnSync("sqlite3", ["data/dashboard.db", "DELETE FROM positions; DELETE FROM watchlist;"], { cwd: ROOT });
+    // 批3a注：随后预占一条当日扫描记录，防止服务启动时的盘后定时扫描
+    // （scan_results 当日为空即触发，先删后插）与 fixture 注入竞态清表 ——
+    // 侧车日历刷新慢时（~11s）该扫描会晚于 seed 触发，删掉信号行导致信号页断言超时。
+    spawnSync(
+      "sqlite3",
+      [
+        "data/dashboard.db",
+        "DELETE FROM positions; DELETE FROM watchlist;" +
+          "INSERT INTO scan_results (date, strategy, code, signal_json, created_at) VALUES " +
+          "(date('now','+8 hours'), 'breakout', 'SH600519', '{\"type\":\"buy\",\"reason\":\"预占扫描位（防启动定时扫描清表）\",\"close\":1520.5}', datetime('now'));",
+      ],
+      { cwd: ROOT },
+    );
     for (const [code, name, qty, cost] of [
       ["SH510500", "中证500ETF", 10000, 6.2],
       ["HK00700", "腾讯控股", 200, 320],
@@ -532,6 +546,69 @@ closeDb();
       );
       await page.waitForTimeout(2500); // give kline fetch a moment
       console.log("[verify] spot/anomaly checks done, main server restored + homepage reloaded");
+    }
+
+    // 批3a：M7 风控规则引擎验收（首页风控规则设置卡片：渲染6条规则/编辑保存/生效阈值回显/API生效）
+    {
+      console.log("[verify] risk rules card checks");
+      // 前置重置（防上次中断残留）：删 single_position 行 → 回退 seed 默认 maxPct=30
+      const resetRule = () =>
+        spawnSync(
+          "node_modules/.bin/tsx",
+          [
+            "-e",
+            `
+import { openDb, getDb, closeDb } from './src/server/db.ts';
+openDb();
+getDb().prepare("DELETE FROM risk_rules WHERE name = 'single_position'").run();
+closeDb();
+console.log('risk rule single_position reset to default');
+`,
+          ],
+          { cwd: ROOT },
+        );
+      if (resetRule().status !== 0) failures.push("风控规则前置重置失败");
+
+      try {
+        // 1) 卡片渲染：≥6 条规则行，名称齐全
+        await page.waitForFunction(
+          () => {
+            const b = document.querySelector("#risk-rules-body");
+            return b && b.querySelectorAll(".risk-rule-row").length >= 6;
+          },
+          { timeout: 15000 },
+        );
+        const ruleText = await page.locator("#risk-rules-body").innerText();
+        for (const label of ["月交易次数上限", "板块暴露上限", "单票仓位上限", "异动：拉升阈值", "异动：放量量比", "异动：封板/开板阈值"]) {
+          if (!ruleText.includes(label)) failures.push(`风控卡片缺少规则：${label}`);
+        }
+        // 当前生效阈值展示（默认与批2e一致：量比≥2；input value 不进 innerText，用 locator 读值）
+        const volVal = await page.locator('[data-rule-row="anomaly_volume"] input[data-key="volumeRatio"]').inputValue();
+        if (Number(volVal) !== 2) failures.push(`放量规则未显示生效阈值 量比≥2（实际 ${volVal}）`);
+
+        // 2) 编辑并保存：单票仓位上限 30 → 35 → toast + 回显 35
+        const spRow = page.locator('[data-rule-row="single_position"]');
+        await spRow.locator('input[data-key="maxPct"]').fill("35");
+        await spRow.locator("[data-save-rule]").click();
+        await page.waitForFunction(() => /风控规则已保存/.test(document.querySelector("#toast")?.textContent || ""), { timeout: 8000 });
+        await page.waitForFunction(
+          () => (document.querySelector('[data-rule-row="single_position"] input[data-key="maxPct"]') as HTMLInputElement | null)?.value === "35",
+          { timeout: 8000 },
+        );
+
+        // 3) 后端确实生效（API 复读）
+        const rr = await fetch(`${BASE}/api/risk/rules`);
+        const rb = (await rr.json()) as { rules: { name: string; params: Record<string, number> }[] };
+        const spApi = rb.rules.find((r) => r.name === "single_position");
+        if (!spApi || spApi.params.maxPct !== 35) failures.push(`风控规则保存后 API 未生效：${JSON.stringify(spApi)}`);
+
+        await page.screenshot({ path: path.join(SHOT_DIR, "risk-rules.png"), fullPage: false });
+        console.log("[verify] screenshot saved: scratch/shots/risk-rules.png");
+      } finally {
+        const restore = resetRule();
+        if (restore.status !== 0) failures.push("风控规则恢复默认失败（库中残留 maxPct=35）");
+        else console.log("[verify] risk rule single_position restored to default (30)");
+      }
     }
 
     // 批2b：K线切换前先做信号页检查（信号页注入会改 data/dashboard.db，放在首页断言后无影响）

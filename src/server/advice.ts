@@ -17,6 +17,8 @@ import { getDb } from "./db.js";
 import { buildPositionsView } from "./portfolio.js";
 import { beijingToday } from "./signals.js";
 import { getScanResults } from "./scan.js";
+import { loadEnabledRiskParams, rulesFromParams, evaluateRiskRules, triggeredRuleNames } from "./risk.js";
+import type { RiskEvalContext, RiskRuleEvalInput } from "./risk.js";
 
 /** 建议四档 */
 export type AdviceLevel = "强买" | "持有" | "减持" | "卖出";
@@ -43,6 +45,13 @@ export interface AdviceItem {
   advice: AdviceLevel;
   reasons: string[];
   riskNote: string;
+  /** 批3a：风控规则标注（触发/跳过 + 数据缺失显式标注）；无风控上下文时省略 */
+  riskFlags?: {
+    rule: string;
+    status: "triggered" | "passed" | "skipped" | "error";
+    message: string;
+    missingData?: string;
+  }[];
 }
 
 /** GET /api/advice 响应 */
@@ -143,6 +152,17 @@ export function decideAdvice(input: {
  * 3. 非持仓但有 buy 信号的股票输出强买；
  * 4. summary 四档计数。
  */
+/** 股票名称解析：stock_meta 表优先（侧车批2c已入库），缺省回退代码本身 */
+export function lookupName(code: string): string | null {
+  try {
+    const row = getDb().prepare("SELECT name FROM stock_meta WHERE code = ?").get(code) as
+      | { name: string | null }
+      | undefined;
+    return row?.name ?? null;
+  } catch {
+    return null;
+  }
+}
 export async function buildAdvice(date: string): Promise<AdviceResponse> {
   const [view, scanRows] = await Promise.all([buildPositionsView(), Promise.resolve(getScanResults(date))]);
   const today = beijingToday();
@@ -158,13 +178,27 @@ export async function buildAdvice(date: string): Promise<AdviceResponse> {
 
   const byCode = new Map<string, AdviceItem>();
 
-  const pushItem = (code: string, name: string, advice: AdviceLevel, reasons: string[]) => {
+  // 批3a：风控规则评估（读表一次；表缺席/异常降级为空规则集，不崩建议链路）
+  let riskRules: RiskRuleEvalInput[] = [];
+  try {
+    riskRules = rulesFromParams(loadEnabledRiskParams());
+  } catch {
+    riskRules = [];
+  }
+
+  const pushItem = (code: string, name: string, advice: AdviceLevel, reasons: string[], prebuilt?: AdviceItem) => {
     const mergedReasons = [...new Set(reasons.filter(Boolean))];
-    if (mergedReasons.length === 0) return; // 无触发理由不输出（不虚造）
+    if (mergedReasons.length === 0 && !prebuilt?.riskFlags?.length) return; // 无触发理由不输出（不虚造）
     const prev = byCode.get(code);
     if (prev && ADVICE_SEVERITY[prev.advice] >= ADVICE_SEVERITY[advice]) {
       // 已有更严重档位：只合并理由，不改档位
       prev.reasons = [...new Set([...prev.reasons, ...mergedReasons])];
+      if (prebuilt?.riskFlags && !prev.riskFlags) prev.riskFlags = prebuilt.riskFlags;
+      return;
+    }
+    if (prebuilt) {
+      prebuilt.reasons = [...new Set([...(prebuilt.reasons ?? []), ...mergedReasons])];
+      byCode.set(code, prebuilt);
       return;
     }
     byCode.set(code, { code, name, advice, reasons: mergedReasons, riskNote: RISK_NOTE });
@@ -187,14 +221,36 @@ export async function buildAdvice(date: string): Promise<AdviceResponse> {
       hasBuySignal: buyByCode.has(p.code),
       inPosition: true,
     });
-    pushItem(p.code, name, advice, reasons);
+    const item: AdviceItem = { code: p.code, name, advice, reasons: [], riskNote: RISK_NOTE };
+    if (riskRules.length > 0) {
+      try {
+        const rctx: RiskEvalContext = {
+          positions: [{ code: p.code, sector: null, weightPercent: p.weightPercent }],
+          monthlyTrades: null,
+        };
+        const results = evaluateRiskRules(riskRules, rctx);
+        item.riskFlags = results
+          .filter((r) => r.type !== "anomaly")
+          .map((r) => ({
+            rule: r.rule,
+            status: r.status,
+            message: r.message,
+            ...(r.missingData ? { missingData: r.missingData } : {}),
+          }));
+        const hit = triggeredRuleNames(results);
+        if (hit.length > 0) item.reasons.push(...hit.map((r) => `风控触发：${r}`));
+      } catch (err) {
+        console.warn(`[advice] 风控标注异常（建议原样保留）：${p.code} ${(err as Error).message ?? err}`);
+      }
+    }
+    pushItem(p.code, name, advice, reasons, item);
   }
 
-  // 2) 非持仓 + 当日 buy 信号 → 强买
+  // 2) 非持仓 + 当日 buy 信号 → 强买（名称用 stock_meta 回显，与推荐页一致；批3a 修 b）
   const heldCodes = new Set(view.positions.map((p) => p.code));
   for (const [code, reasons] of buyByCode) {
     if (heldCodes.has(code)) continue;
-    pushItem(code, code, "强买", reasons);
+    pushItem(code, lookupName(code) || code, "强买", reasons);
   }
 
   const items = sortAdvice([...byCode.values()]);
@@ -221,18 +277,6 @@ export interface RecommendResponse {
   date: string;
   totalBuySignals: number;
   strategies: RecommendStrategyGroup[];
-}
-
-/** 股票名称解析：stock_meta 表优先（侧车批2c已入库），缺省回退代码本身 */
-function lookupName(code: string): string | null {
-  try {
-    const row = getDb().prepare("SELECT name FROM stock_meta WHERE code = ?").get(code) as
-      | { name: string | null }
-      | undefined;
-    return row?.name ?? null;
-  } catch {
-    return null;
-  }
 }
 
 export function buildRecommend(date: string): RecommendResponse {

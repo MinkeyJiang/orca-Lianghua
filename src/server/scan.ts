@@ -25,6 +25,8 @@ import { createSignalEvaluator, type RawStrategySignal } from "./backtest.js";
 import type { BacktestStrategy } from "./backtest.js";
 import { fetchStockMeta, fetchTradeDates } from "./akshare.js";
 import type { StockMetaRecord, FetchTradeDates } from "./akshare.js";
+import { loadEnabledRiskParams, rulesFromParams, evaluateRiskRules, triggeredRuleNames } from "./risk.js";
+import type { RiskEvalContext, RiskRuleEvalInput } from "./risk.js";
 
 export type { BacktestStrategy };
 import type { KlineRow } from "../shared/types.js";
@@ -310,6 +312,91 @@ function evaluateStockSignals(
   return raw.map((s) => ({ ...s, close: last ? last.close : null }));
 }
 
+/**
+ * 逐股信号判定（批3a：买入信号过风控规则，触发上限的信号降级标注 riskDowngraded）：
+ * - 单票仓位上限触发 → 信号降级（type 不变，附加 riskDowngraded + riskFlags）；
+ * - 月交易次数/板块暴露：依赖数据缺失，评估 skipped（显式标注在 riskFlags，不拦截）；
+ * - 任何风控异常：信号原样保留（降级兑底，不崩扫描主链路）。
+ */
+export interface RiskFlag {
+  rule: string;
+  status: "triggered" | "passed" | "skipped" | "error";
+  message: string;
+  missingData?: string;
+}
+
+function applyRiskToSignals(
+  signals: (RawStrategySignal & { close: number | null })[],
+  code: string,
+  riskRules: RiskRuleEvalInput[],
+  weights: Map<string, number>,
+): (RawStrategySignal & { close: number | null; riskDowngraded?: boolean; riskFlags?: RiskFlag[] })[] {
+  if (riskRules.length === 0 || signals.length === 0) return signals;
+  return signals.map((sig) => {
+    if (sig.type !== "buy") return sig;
+    try {
+      const ctx: RiskEvalContext = {
+        positions: [{ code, sector: null, weightPercent: weights.get(code) ?? null }],
+        monthlyTrades: null,
+      };
+      const results = evaluateRiskRules(riskRules, ctx);
+      const flags: RiskFlag[] = results
+        .filter((r) => r.type !== "anomaly")
+        .map((r) => ({
+          rule: r.rule,
+          status: r.status,
+          message: r.message,
+          ...(r.missingData ? { missingData: r.missingData } : {}),
+        }));
+      const hit = triggeredRuleNames(results);
+      if (hit.length === 0) return { ...sig, riskFlags: flags };
+      // 降级：保留信号但明确标注（不丢弃 —— 拦截理由可追溯，数据不虚造）
+      return {
+        ...sig,
+        riskDowngraded: true,
+        reason: `${sig.reason ?? ""}【风控降级：${hit.join("、")}】`.trim(),
+        riskFlags: flags,
+      };
+    } catch (err) {
+      console.warn(`[scan] 风控标注异常（信号原样保留）：${code} ${(err as Error).message ?? err}`);
+      return sig;
+    }
+  });
+}
+
+/** risk 规则安全读取（表缺席/异常 → 空数组，扫描主链路不受影响） */
+function safeRiskRules(db: Database.Database): RiskRuleEvalInput[] {
+  try {
+    return rulesFromParams(loadEnabledRiskParams(db));
+  } catch (err) {
+    console.warn(`[scan] 风控规则读取失败，本次扫描不带风控标注：${(err as Error).message ?? err}`);
+    return [];
+  }
+}
+
+/**
+ * 当前持仓占组合权重（code → weightPercent 百分数）：
+ * 供单票仓位上限评估。用总成本口径（quantity×costPrice / Σ）近似，不联网拉行情；
+ * 无持仓/成本为 0 → 空表（评估时自然走 missingData 分支）。
+ */
+function currentWeightPercent(db: Database.Database): Map<string, number> {
+  const map = new Map<string, number>();
+  try {
+    const rows = db
+      .prepare("SELECT code, quantity, cost_price FROM positions")
+      .all() as { code: string; quantity: number; cost_price: number }[];
+    const totals = rows.map((r) => ({ code: r.code, mv: Number(r.quantity) * Number(r.cost_price) }));
+    const total = totals.reduce((acc, r) => acc + r.mv, 0);
+    if (total <= 0) return map;
+    for (const r of totals) {
+      if (r.mv > 0) map.set(r.code, Math.round((r.mv / total) * 10000) / 100);
+    }
+  } catch {
+    // positions 表不可用：空表，评估走缺失分支
+  }
+  return map;
+}
+
 export interface RunScanOptions {
   /** 扫描日期（默认北京时间今天，由 beijingToday 口径决定） */
   date?: string;
@@ -319,6 +406,8 @@ export interface RunScanOptions {
   window?: number;
   /** 日志开关（测试静默） */
   log?: boolean;
+  /** 风控规则评估开关（默认 true；批3a。false 仅测试隔离用） */
+  riskEvaluation?: boolean;
 }
 
 export interface RunScanAsyncOptions extends RunScanOptions {
@@ -354,6 +443,11 @@ export function runScan(options: RunScanOptions = {}): RunScanSummary {
     if (log) console.log(`[scan] ${msg}`);
   };
 
+  // 0) 风控规则（批3a）：读表一次，买入信号触发上限时降级标注；表缺席/异常自动降级不阻塞
+  const riskOn = options.riskEvaluation ?? true;
+  const riskRules: RiskRuleEvalInput[] = riskOn ? safeRiskRules(db) : [];
+  const weights = riskRules.length > 0 ? currentWeightPercent(db) : new Map<string, number>();
+
   // 1) 全市场 universe
   const universe = loadStockMeta();
 
@@ -385,7 +479,8 @@ export function runScan(options: RunScanOptions = {}): RunScanSummary {
         // 停牌股无行情：自然无信号（约束说明，不特判不报错）
         if (!rows || rows.length === 0) continue;
         const signals = evaluateStockSignals(rows, strategy, date, paramTable.get(strategy) ?? {});
-        for (const sig of signals) {
+        const guarded = applyRiskToSignals(signals, meta.code, riskRules, weights);
+        for (const sig of guarded) {
           pending.push({
             date,
             strategy,
