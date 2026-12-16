@@ -153,13 +153,54 @@ async function main() {
     // ---- 批2b：信号列表页（signals.html）验收 ----
     // fixture 注入：直接对本地 SQLite 写入 scan_results（真实 scan API 产物结构），
     // 然后打开信号页断言渲染；再查一个无数据日期断言空态。
+    // 批2b收尾：注入与断言包进 try/finally —— finally 里按注入的 date + 两个 code
+    // 精确删除 fixture 行，不污染常驻看板库（否则信号页显示假信号、定时扫描误判"今天已跑"）。
+    // 清理失败必须 push 进 failures 不静默（否则又是假绿）。
     {
       console.log("[verify] signals page checks");
-      const seedScan = spawnSync(
-        "node_modules/.bin/tsx",
-        [
-          "-e",
-          `
+      const scanDate = new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10);
+      const SCAN_FIXTURE_CODES = ["SH510500", "SH600519"];
+      const cleanupScanFixture = () =>
+        spawnSync(
+          "node_modules/.bin/tsx",
+          [
+            "-e",
+            `
+import { openDb, getDb, closeDb } from './src/server/db.ts';
+openDb();
+const db = getDb();
+const date = process.argv[1];
+const codes = process.argv[2].split(',');
+const del = db.prepare(
+  "DELETE FROM scan_results WHERE date = ? AND code = ?",
+);
+const tx = db.transaction(() => {
+  for (const c of codes) del.run(date, c);
+});
+tx();
+const left = db
+  .prepare(
+    "SELECT COUNT(*) AS n FROM scan_results WHERE date = ? AND code IN (?, ?)",
+  )
+  .get(date, ...codes);
+console.log('cleanup-scan-fixture', JSON.stringify(left));
+closeDb();
+if (left.n !== 0) {
+  console.error('cleanup incomplete:', left.n);
+  process.exit(1);
+}
+`,
+            scanDate,
+            SCAN_FIXTURE_CODES.join(","),
+          ],
+          { cwd: ROOT },
+        );
+      try {
+        const seedScan = spawnSync(
+          "node_modules/.bin/tsx",
+          [
+            "-e",
+            `
 import { openDb, getDb, closeDb } from './src/server/db.ts';
 openDb();
 const db = getDb();
@@ -175,48 +216,59 @@ tx();
 console.log('seeded', today);
 closeDb();
 `,
-        ],
-        { cwd: ROOT },
-      );
-      if (seedScan.status !== 0) failures.push(`scan_results fixture 注入失败：${seedScan.stderr?.toString().slice(-300)}`);
+          ],
+          { cwd: ROOT },
+        );
+        if (seedScan.status !== 0) failures.push(`scan_results fixture 注入失败：${seedScan.stderr?.toString().slice(-300)}`);
 
-      const spage = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
-      spage.on("pageerror", (err) => failures.push(`signals pageerror: ${err.message}`));
-      await spage.goto(`${BASE}/signals.html`, { waitUntil: "domcontentloaded" });
-      // 等待表格渲染出注入的信号行
-      await spage.waitForFunction(
-        () => {
-          const t = document.querySelector("#signals-tbody");
-          return t && t.textContent?.includes("SH510500");
-        },
-        { timeout: 15000 },
-      );
-      const sigText = await spage.locator("#signals-table").innerText();
-      if (!sigText.includes("SH510500")) failures.push("信号页缺少 SH510500 行");
-      if (!sigText.includes("SH600519")) failures.push("信号页缺少 SH600519 行");
-      if (!sigText.includes("买入")) failures.push("信号页缺少 买入 徽章");
-      if (!sigText.includes("突破20日新高")) failures.push("信号页缺少突破策略标签");
-      // 白底风格抽查：body 背景应为浅色（v2.2 白色风格）
-      const bg = await spage.evaluate(() => getComputedStyle(document.body).backgroundColor);
-      if (!/^rgb\(2(4[0-9]|5[0-5]),/.test(bg)) failures.push(`信号页背景非白底风格：${bg}`);
-      // 空态断言：切到无数据的旧日期，应显示空态提示而非虚造数据
-      await spage.fill("#scan-date", "2000-01-01");
-      await spage.waitForFunction(
-        () => {
-          const t = document.querySelector("#signals-tbody");
-          return t && /暂无扫描信号/.test(t.textContent || "");
-        },
-        { timeout: 10000 },
-      );
-      await spage.screenshot({ path: path.join(SHOT_DIR, "signals.png"), fullPage: true });
-      console.log("[verify] screenshot saved: scratch/shots/signals.png");
+        const spage = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+        spage.on("pageerror", (err) => failures.push(`signals pageerror: ${err.message}`));
+        await spage.goto(`${BASE}/signals.html`, { waitUntil: "domcontentloaded" });
+        // 等待表格渲染出注入的信号行
+        await spage.waitForFunction(
+          () => {
+            const t = document.querySelector("#signals-tbody");
+            return t && t.textContent?.includes("SH510500");
+          },
+          { timeout: 15000 },
+        );
+        const sigText = await spage.locator("#signals-table").innerText();
+        if (!sigText.includes("SH510500")) failures.push("信号页缺少 SH510500 行");
+        if (!sigText.includes("SH600519")) failures.push("信号页缺少 SH600519 行");
+        if (!sigText.includes("买入")) failures.push("信号页缺少 买入 徽章");
+        if (!sigText.includes("突破20日新高")) failures.push("信号页缺少突破策略标签");
+        // 白底风格抽查：body 背景应为浅色（v2.2 白色风格）
+        const bg = await spage.evaluate(() => getComputedStyle(document.body).backgroundColor);
+        if (!/^rgb\(2(4[0-9]|5[0-5]),/.test(bg)) failures.push(`信号页背景非白底风格：${bg}`);
+        // 空态断言：切到无数据的旧日期，应显示空态提示而非虚造数据
+        await spage.fill("#scan-date", "2000-01-01");
+        await spage.waitForFunction(
+          () => {
+            const t = document.querySelector("#signals-tbody");
+            return t && /暂无扫描信号/.test(t.textContent || "");
+          },
+          { timeout: 10000 },
+        );
+        await spage.screenshot({ path: path.join(SHOT_DIR, "signals.png"), fullPage: true });
+        console.log("[verify] screenshot saved: scratch/shots/signals.png");
 
-      // 导航互链：首页顶栏应有信号入口；信号页应能返回首页
-      const homeNav = await page.locator("nav.page-nav a[href='/signals.html']").count();
-      if (homeNav < 1) failures.push("首页顶栏缺少信号页入口");
-      const backHome = await spage.locator("nav.page-nav a[href='/']").count();
-      if (backHome < 1) failures.push("信号页顶栏缺少返回首页入口");
-      await spage.close();
+        // 导航互链：首页顶栏应有信号入口；信号页应能返回首页
+        const homeNav = await page.locator("nav.page-nav a[href='/signals.html']").count();
+        if (homeNav < 1) failures.push("首页顶栏缺少信号页入口");
+        const backHome = await spage.locator("nav.page-nav a[href='/']").count();
+        if (backHome < 1) failures.push("信号页顶栏缺少返回首页入口");
+        await spage.close();
+      } finally {
+        // 清理注入的 fixture 行（按 date + code 精确删，防误删其他数据）；失败不静默
+        const cleanup = cleanupScanFixture();
+        if (cleanup.status !== 0) {
+          failures.push(
+            `scan_results fixture 清理失败（库中残留当日假信号）：${cleanup.stderr?.toString().slice(-300) || `exit ${cleanup.status}`}`,
+          );
+        } else {
+          console.log("[verify] scan_results fixture cleaned:", cleanup.stdout?.toString().trim());
+        }
+      }
     }
 
     // 批2b：K线切换前先做信号页检查（信号页注入会改 data/dashboard.db，放在首页断言后无影响）
