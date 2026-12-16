@@ -7,7 +7,7 @@ import * as positions from "./positions.js";
 import * as watchlist from "./watchlist.js";
 import { buildPositionsView } from "./portfolio.js";
 import { getQuotes, getKlines, searchStocks } from "./quotes.js";
-import { getStoredKlines, syncKlines } from "./klines.js";
+import { getStoredKlines, syncKlines, parseAdjust, applyAdjust } from "./klines.js";
 import { normalizeCode } from "../shared/codes.js";
 import { buildRulesView } from "./signals.js";
 import { runBacktest, type BacktestParams } from "./backtest.js";
@@ -130,23 +130,32 @@ export function createApp(
         res.status(400).json({ error: `无效的股票代码：${req.params.code}` });
         return;
       }
+      // adjust=qfq|hf|none（默认 none）：非法值 400；none 原样，qfq 前复权，hf 后复权
+      const adjust = parseAdjust(req.query.adjust);
+      if (!adjust) {
+        res.status(400).json({
+          error: `非法的 adjust 参数：${String(req.query.adjust)}（可选 none | qfq | hf，默认 none）`,
+        });
+        return;
+      }
       // Incremental refresh from upstream, then serve the merged store.
       let sync;
       try {
         sync = await syncKlinesFn(norm.code, { count: 120 });
       } catch (err) {
         // Serve whatever we have locally; report sync failure.
-        const rows = getStoredKlines(norm.code);
+        const rows = applyAdjust(getStoredKlines(norm.code), adjust);
         res.json({
           code: norm.code,
           name: null,
+          adjust,
           rows,
           syncError: String((err as Error).message ?? err),
         });
         return;
       }
-      const rows = getStoredKlines(norm.code);
-      res.json({ code: norm.code, name: null, rows, sync });
+      const rows = applyAdjust(getStoredKlines(norm.code), adjust);
+      res.json({ code: norm.code, name: null, adjust, rows, sync });
     }),
   );
 

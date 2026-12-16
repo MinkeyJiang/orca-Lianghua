@@ -101,6 +101,10 @@ export interface KlineRow {
   volume: number | null;
   source: string | null;
   updatedAt: string;
+  /** 后复权因子（上市首日归一为 1）；未入库时为 undefined */
+  adjFactor?: number | null;
+  /** 预计算的前复权价（可选缓存）；为 null/undefined 时由 adj_factor 现算 */
+  qfqPrice?: number | null;
 }
 
 export interface KlineSyncResult {
