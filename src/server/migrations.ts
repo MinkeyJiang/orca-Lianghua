@@ -11,7 +11,7 @@ import type Database from "better-sqlite3";
  */
 
 /** 当前 schema 目标版本（新增迁移时递增，并在 MIGRATIONS 追加对应步骤） */
-export const TARGET_SCHEMA_VERSION = 2;
+export const TARGET_SCHEMA_VERSION = 3;
 
 type MigrationStep = {
   version: number;
@@ -83,8 +83,40 @@ const v2: MigrationStep = {
   },
 };
 
+/**
+ * v3：盘后全市场扫描流水线（v2阶段2批2a）。
+ * - stock_meta：全市场元数据（代码主键 / 名称 / 上市日 / ST 标记）；
+ *   本批由 AKSHARE_META_FILE fixture 注入，批2c 接侧车真实数据。
+ * - scan_results：扫描信号结果（date+strategy+code 幂等重跑：先删后插该 date）。
+ */
+const v3: MigrationStep = {
+  version: 3,
+  name: "scan-pipeline-tables",
+  up: (d) => {
+    d.exec(`
+      CREATE TABLE IF NOT EXISTS stock_meta (
+        code      TEXT PRIMARY KEY,
+        name      TEXT,
+        list_date TEXT,
+        is_st     INTEGER DEFAULT 0
+      );
+
+      CREATE TABLE IF NOT EXISTS scan_results (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        date        TEXT NOT NULL,
+        strategy    TEXT NOT NULL,
+        code        TEXT NOT NULL,
+        signal_json TEXT NOT NULL,
+        created_at  TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_scan_results_date_strategy
+        ON scan_results (date, strategy);
+    `);
+  },
+};
+
 /** 按版本号升序排列的迁移步骤 */
-const MIGRATIONS: MigrationStep[] = [v1, v2];
+const MIGRATIONS: MigrationStep[] = [v1, v2, v3];
 
 /**
  * 执行迁移：从 user_version 逐级推进到 TARGET_SCHEMA_VERSION。

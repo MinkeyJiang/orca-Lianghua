@@ -1,0 +1,423 @@
+/**
+ * 盘后全市场扫描流水线（v2阶段2批2a）
+ * ================================
+ * 流程：stock_meta 全市场 → 过滤链（ST 剔除 / 次新剔除）→ 逐股对启用策略做信号判定
+ * → 写 scan_results（同 date 幂等重跑：先删后插该 date）。
+ *
+ * 数据来源约定：
+ * - stock_meta 本批走 fixture 注入：环境变量 AKSHARE_META_FILE 指向 JSON 文件
+ *   （数组，元素 { code, name, list_date, is_st }），批2c 接侧车真实数据后切换；
+ * - 行情读本地 kline_day（停牌股无行情自然无信号，不做特殊处理）；
+ * - 策略启用清单从 strategies 表读（若表不存在或为空，回退内置默认策略集
+ *   ma_cross / breakout，与 backtest.ts 既有策略一致）。
+ *
+ * 性能约束：全市场单次扫描控制在分钟级 —— 逐股 1 次批量窗口查询（ROW_NUMBER 取
+ * 每股最近 N 根），scan_results 在单个事务内先删后插。
+ *
+ * 容错：单策略对单股执行失败不中断整体扫描，记 error 日志继续。
+ */
+
+import fs from "node:fs";
+import type Database from "better-sqlite3";
+import { getDb } from "./db.js";
+import { beijingToday } from "./signals.js";
+import { createSignalEvaluator, type RawStrategySignal } from "./backtest.js";
+import type { BacktestStrategy } from "./backtest.js";
+
+export type { BacktestStrategy };
+import type { KlineRow } from "../shared/types.js";
+
+/** stock_meta 一行 */
+export interface StockMeta {
+  code: string;
+  name: string | null;
+  list_date: string | null;
+  is_st: number;
+}
+
+/** scan_results 一行（signal_json 已解析） */
+export interface ScanResultRow {
+  id: number;
+  date: string;
+  strategy: string;
+  code: string;
+  signal: RawStrategySignal & { close: number | null };
+  createdAt: string;
+}
+
+/** 次新股判定：上市不足 120 自然日剔除 */
+export const NEW_STOCK_MIN_DAYS = 120;
+
+/** strategies 表不存在/为空时的内置默认策略集（与 backtest.ts 一致） */
+export const DEFAULT_STRATEGIES: BacktestStrategy[] = ["ma_cross", "breakout"];
+
+/** 逐股信号判定窗口：取每股最近 60 根日K（足够覆盖 MA20/突破20 日窗口） */
+const SIGNAL_WINDOW = 60;
+
+// ---------- stock_meta：本批 fixture 注入（AKSHARE_META_FILE），批2c 接侧车 ----------
+
+/**
+ * 读取 stock_meta fixture（AKSHARE_META_FILE 环境变量指向 JSON 文件）。
+ * 文件未设置/读取失败/结构不符时抛错（调用方决定降级行为）。
+ */
+export function loadStockMetaFromFixture(file: string): StockMeta[] {
+  const raw = fs.readFileSync(file, "utf8");
+  const parsed: unknown = JSON.parse(raw);
+  if (!Array.isArray(parsed)) {
+    throw new Error(`stock_meta fixture 结构不符（应为数组）：${file}`);
+  }
+  const metas: StockMeta[] = [];
+  for (const item of parsed) {
+    const rec = item as Partial<StockMeta>;
+    if (typeof rec?.code !== "string" || !rec.code) continue;
+    metas.push({
+      code: rec.code,
+      name: typeof rec.name === "string" ? rec.name : null,
+      list_date: typeof rec.list_date === "string" ? rec.list_date : null,
+      is_st: Number(rec.is_st) === 1 ? 1 : 0,
+    });
+  }
+  return metas;
+}
+
+/**
+ * 拉取全市场 stock_meta：
+ * - 优先 AKSHARE_META_FILE fixture 注入（本批约定路径）；
+ * - fixture 未设置时回退读 stock_meta 表（表空则返回空数组，扫描结果为空但不报错）。
+ */
+export function loadStockMeta(): StockMeta[] {
+  const file = process.env.AKSHARE_META_FILE?.trim();
+  if (file) return loadStockMetaFromFixture(file);
+  const db = getDb();
+  const rows = db.prepare("SELECT code, name, list_date, is_st FROM stock_meta ORDER BY code").all() as StockMeta[];
+  return rows;
+}
+
+/** 把 fixture 注入 stock_meta 表（测试与开发用；按 code upsert） */
+export function seedStockMeta(metas: StockMeta[]): void {
+  const db = getDb();
+  const stmt = db.prepare(
+    `INSERT INTO stock_meta (code, name, list_date, is_st) VALUES (?, ?, ?, ?)
+     ON CONFLICT(code) DO UPDATE SET name = excluded.name, list_date = excluded.list_date, is_st = excluded.is_st`,
+  );
+  const tx = db.transaction(() => {
+    for (const m of metas) stmt.run(m.code, m.name, m.list_date, m.is_st);
+  });
+  tx();
+}
+
+// ---------- 过滤链 ----------
+
+/** 自然日差（a - b，按日期字符串），非法输入返回 null */
+function calendarDays(a: string, b: string): number | null {
+  const da = Date.parse(`${a}T00:00:00Z`);
+  const dbb = Date.parse(`${b}T00:00:00Z`);
+  if (!Number.isFinite(da) || !Number.isFinite(dbb)) return null;
+  return Math.floor((da - dbb) / 86400000);
+}
+
+/**
+ * 过滤链（顺序即文档化顺序）：
+ * 1. is_st = 1 剔除（ST 股不参与扫描）；
+ * 2. list_date 距今 < 120 自然日剔除（次新股）；
+ *    停牌股无行情自然无信号，无需在此特判。
+ * 返回过滤原因；null 表示通过（可参与扫描）。
+ */
+export function filterStock(meta: StockMeta, today: string): string | null {
+  if (meta.is_st === 1) return "ST剔除";
+  if (meta.list_date) {
+    const days = calendarDays(today, meta.list_date);
+    if (days != null && days < NEW_STOCK_MIN_DAYS) return "次新剔除（上市不足120自然日）";
+  }
+  return null;
+}
+
+// ---------- 策略启用清单 ----------
+
+/**
+ * 读取启用策略列表：strategies 表存在且有行时用表内容（enabled=1 行的 name），
+ * 否则回退内置默认策略集。表内未知策略名忽略。
+ */
+export function enabledStrategies(db: Database.Database): BacktestStrategy[] {
+  let names: string[];
+  try {
+    names = (db.prepare("SELECT name FROM strategies WHERE enabled = 1").all() as { name: string }[]).map(
+      (r) => r.name,
+    );
+  } catch {
+    // strategies 表不存在（迁移版本更早的库）：回退默认
+    names = [];
+  }
+  const valid = names.filter((n): n is BacktestStrategy => n === "ma_cross" || n === "breakout");
+  return valid.length > 0 ? valid : [...DEFAULT_STRATEGIES];
+}
+
+// ---------- 扫描核心 ----------
+
+/** 每股最近 N 根日K（批量：一次查询取全市场窗口，避免逐股 N 次查询） */
+function loadRecentKlines(db: Database.Database, limitPerCode: number): Map<string, KlineRow[]> {
+  const rows = db
+    .prepare(
+      `SELECT code, date, open, high, low, close, volume, source, updated_at, adj_factor, qfq_price
+       FROM (
+         SELECT k.*, ROW_NUMBER() OVER (PARTITION BY code ORDER BY date DESC) AS rn
+         FROM kline_day k
+       ) WHERE rn <= ?
+       ORDER BY code, date ASC`,
+    )
+    .all(limitPerCode) as {
+    code: string;
+    date: string;
+    open: number;
+    high: number;
+    low: number;
+    close: number;
+    volume: number | null;
+    source: string | null;
+    updated_at: string;
+    adj_factor: number | null;
+    qfq_price: number | null;
+  }[];
+  const map = new Map<string, KlineRow[]>();
+  for (const r of rows) {
+    const list = map.get(r.code) ?? [];
+    list.push({
+      code: r.code,
+      date: r.date,
+      open: r.open,
+      high: r.high,
+      low: r.low,
+      close: r.close,
+      volume: r.volume,
+      source: r.source,
+      updatedAt: r.updated_at,
+      adjFactor: r.adj_factor,
+      qfqPrice: r.qfq_price,
+    });
+    map.set(r.code, list);
+  }
+  return map;
+}
+
+/** 单股单策略：信号判定（复用 backtest.ts 的 createSignalEvaluator，不重写算法） */
+function evaluateStockSignals(
+  rows: KlineRow[],
+  strategy: BacktestStrategy,
+  scanDate: string,
+): (RawStrategySignal & { close: number | null })[] {
+  // 只判定 ≤ scanDate 的窗口（回看窗口完整，但信号日期不越过扫描日）
+  const idx = rows.findIndex((r) => r.date === scanDate);
+  const upto = idx >= 0 ? idx : rows.length - 1;
+  const window = rows.slice(0, upto + 1);
+  const evaluate = createSignalEvaluator(window, { strategy });
+  const last = window[window.length - 1];
+  const raw = last ? evaluate(window.length - 1) : [];
+  return raw.map((s) => ({ ...s, close: last ? last.close : null }));
+}
+
+export interface RunScanOptions {
+  /** 扫描日期（默认北京时间今天，由 beijingToday 口径决定） */
+  date?: string;
+  /** 启用策略覆盖（默认 strategies 表 / 内置默认集） */
+  strategies?: BacktestStrategy[];
+  /** 逐股K线窗口大小（默认 60，测试可调小） */
+  window?: number;
+  /** 日志开关（测试静默） */
+  log?: boolean;
+}
+
+export interface RunScanSummary {
+  date: string;
+  strategies: string[];
+  universe: number;
+  filtered: Record<string, number>;
+  scanned: number;
+  signals: number;
+  durationMs: number;
+}
+
+/**
+ * 盘后全市场扫描主入口：
+ * 1. stock_meta 拉全市场（fixture 注入或表）；
+ * 2. 过滤链（ST / 次新）；
+ * 3. 对每个启用策略 × 每股做信号判定（复用 backtest.ts 既有逻辑）；
+ * 4. scan_results 幂等写库（同 date：先删后插，单事务）。
+ *
+ * 约束：单策略异常不中断整体（记 error 继续）；全市场单次控制在分钟级。
+ */
+export function runScan(options: RunScanOptions = {}): RunScanSummary {
+  const started = Date.now();
+  const date = options.date ?? beijingToday();
+  const db = getDb();
+  const log = options.log ?? true;
+  const say = (msg: string) => {
+    if (log) console.log(`[scan] ${msg}`);
+  };
+
+  // 1) 全市场 universe
+  const universe = loadStockMeta();
+
+  // 2) 过滤链
+  const filtered: Record<string, number> = {};
+  const tradable: StockMeta[] = [];
+  for (const meta of universe) {
+    const reason = filterStock(meta, date);
+    if (reason) {
+      filtered[reason] = (filtered[reason] ?? 0) + 1;
+    } else {
+      tradable.push(meta);
+    }
+  }
+
+  // 3) 逐策略 × 逐股信号判定
+  const strategies = options.strategies ?? enabledStrategies(db);
+  const klines = loadRecentKlines(db, options.window ?? SIGNAL_WINDOW);
+
+  /** 待写入行：date + strategy + code + signal_json */
+  const pending: { date: string; strategy: string; code: string; signal_json: string }[] = [];
+  const now = new Date().toISOString();
+
+  for (const strategy of strategies) {
+    for (const meta of tradable) {
+      try {
+        const rows = klines.get(meta.code);
+        // 停牌股无行情：自然无信号（约束说明，不特判不报错）
+        if (!rows || rows.length === 0) continue;
+        const signals = evaluateStockSignals(rows, strategy, date);
+        for (const sig of signals) {
+          pending.push({
+            date,
+            strategy,
+            code: meta.code,
+            signal_json: JSON.stringify(sig),
+          });
+        }
+      } catch (err) {
+        // 单策略（×单股）执行失败不中断整体扫描：记 error 继续下一个
+        console.error(`[scan] 策略 ${strategy} 对 ${meta.code} 信号判定失败：`, (err as Error).message ?? err);
+      }
+    }
+  }
+
+  // 4) 幂等写库：同 date 先删后插（单事务；无论是否有新信号都执行，保证重跑清空旧结果）
+  const insert = db.prepare(
+    `INSERT INTO scan_results (date, strategy, code, signal_json, created_at) VALUES (?, ?, ?, ?, ?)`,
+  );
+  const tx = db.transaction(() => {
+    db.prepare("DELETE FROM scan_results WHERE date = ?").run(date);
+    for (const row of pending) insert.run(row.date, row.strategy, row.code, row.signal_json, now);
+  });
+  tx();
+
+  const summary: RunScanSummary = {
+    date,
+    strategies: [...strategies],
+    universe: universe.length,
+    filtered,
+    scanned: tradable.length,
+    signals: pending.length,
+    durationMs: Date.now() - started,
+  };
+  say(
+    `扫描完成 ${date} 策略=[${summary.strategies.join(",")}] universe=${summary.universe} ` +
+      `过滤=${JSON.stringify(summary.filtered)} 扫描=${summary.scanned} 信号=${summary.signals} ` +
+      `${summary.durationMs}ms`,
+  );
+  return summary;
+}
+
+// ---------- 查询 ----------
+
+/** 读 scan_results：按 date（必填）+ strategy（可选过滤），signal_json 解析后返回 */
+export function getScanResults(date: string, strategy?: string): ScanResultRow[] {
+  const db = getDb();
+  const rows = (
+    strategy
+      ? db
+          .prepare(
+            "SELECT id, date, strategy, code, signal_json, created_at FROM scan_results WHERE date = ? AND strategy = ? ORDER BY code, id",
+          )
+          .all(date, strategy)
+      : db
+          .prepare(
+            "SELECT id, date, strategy, code, signal_json, created_at FROM scan_results WHERE date = ? ORDER BY strategy, code, id",
+          )
+          .all(date)
+  ) as { id: number; date: string; strategy: string; code: string; signal_json: string; created_at: string }[];
+  return rows.map((r) => {
+    let signal: ScanResultRow["signal"];
+    try {
+      signal = JSON.parse(r.signal_json) as ScanResultRow["signal"];
+    } catch {
+      signal = { type: "buy", reason: `signal_json 解析失败：${r.signal_json}`, close: null };
+    }
+    return {
+      id: r.id,
+      date: r.date,
+      strategy: r.strategy,
+      code: r.code,
+      signal,
+      createdAt: r.created_at,
+    };
+  });
+}
+
+// ---------- 定时触发：交易日 15:30（北京时间）后未跑过当天则跑一次 ----------
+
+/**
+ * 交易日判定（本批简化口径，遵守 beijingToday 的北京时间约定）：
+ * - 周一至周五（北京时间）视为交易日；法定节假日调休表本批不引入（批2c 接真实数据时一并完善）；
+ * - 返回今天（北京时间）是否可作为扫描日。
+ */
+export function isTradingDay(now: Date = new Date()): boolean {
+  const bj = new Date(now.getTime() + 8 * 3600 * 1000);
+  const day = bj.getUTCDay(); // 0=周日 6=周六（UTC 折算后即北京时间星期）
+  return day >= 1 && day <= 5;
+}
+
+/** 北京时间当日 15:30 对应的 UTC 时刻（ISO 字符串比较用） */
+function beijingCutoffUtcIso(now: Date): string {
+  // 北京 15:30 = UTC 07:30（同日）
+  const bj = new Date(now.getTime() + 8 * 3600 * 1000);
+  const day = bj.toISOString().slice(0, 10);
+  return `${day}T07:30:00.000Z`;
+}
+
+/**
+ * 定时触发判定（mock 时钟可测）：现在（北京时间）已过 15:30、今天是交易日、
+ * 且 scan_results 里还没有当天（任一策略）的结果 → 应触发。
+ */
+export function shouldTriggerScheduledScan(
+  now: Date,
+  db: Database.Database,
+  today: string = beijingToday(now),
+): boolean {
+  if (!isTradingDay(now)) return false;
+  const cutoff = beijingCutoffUtcIso(now);
+  if (now.toISOString() < cutoff) return false;
+  const row = db
+    .prepare("SELECT COUNT(*) AS n FROM scan_results WHERE date = ?")
+    .get(today) as { n: number };
+  return row.n === 0;
+}
+
+/** 启动每小时定时检查（setInterval；返回句柄便于测试清理） */
+export function startScanScheduler(intervalMs = 3600_000): NodeJS.Timeout {
+  const tick = () => {
+    try {
+      const now = new Date();
+      const today = beijingToday(now);
+      if (shouldTriggerScheduledScan(now, getDb(), today)) {
+        console.log(`[scan] 定时触发：${today} 盘后扫描（北京时间 15:30 后首次）`);
+        runScan({ date: today });
+      }
+    } catch (err) {
+      // 定时任务异常不杀死进程
+      console.error("[scan] 定时扫描失败：", (err as Error).message ?? err);
+    }
+  };
+  const handle = setInterval(tick, intervalMs);
+  // 启动时先立即检查一次（服务可能在 15:30 后启动）
+  tick();
+  return handle;
+}

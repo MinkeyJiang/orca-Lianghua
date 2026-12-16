@@ -90,6 +90,64 @@ interface OpenState {
   };
 }
 
+/** 原始策略信号（当日收盘判定；回测于 T+1 开盘执行，扫描直接落库） */
+export interface RawStrategySignal {
+  type: "buy" | "exit";
+  reason: string;
+}
+
+export interface SignalStrategyParams {
+  strategy: BacktestStrategy;
+  fast?: number;
+  slow?: number;
+  lookback?: number;
+}
+
+/**
+ * 构造策略信号判定器（回测主循环与全市场扫描 scan.ts 共用，算法不重写）：
+ * - data 必须按 date 升序；判定器对第 i 根“当日收盘”做信号判定；
+ * - ma_cross：MA(fast) 上穿/下穿 MA(slow) → buy/exit；
+ * - breakout：收盘突破前 lookback 日最高价 → buy；收盘跌破 MA(slow) → exit。
+ * 返回原始信号列表（不带持仓状态过滤，回测主循环自行按持仓取舍）。
+ */
+export function createSignalEvaluator(
+  data: KlineRow[],
+  params: SignalStrategyParams,
+): (i: number) => RawStrategySignal[] {
+  const fast = params.fast ?? 5;
+  const slow = params.slow ?? 20;
+  const lookback = params.lookback ?? 20;
+  const closes = data.map(backtestClose);
+  return (i: number): RawStrategySignal[] => {
+    const sigs: RawStrategySignal[] = [];
+    if (i < 0 || i >= data.length) return sigs;
+    const row = data[i]!;
+    if (params.strategy === "ma_cross") {
+      const f1 = sma(closes, fast, i);
+      const s1 = sma(closes, slow, i);
+      const f0 = i > 0 ? sma(closes, fast, i - 1) : null;
+      const s0 = i > 0 ? sma(closes, slow, i - 1) : null;
+      if (f1 != null && s1 != null && f0 != null && s0 != null) {
+        if (f0 <= s0 && f1 > s1) sigs.push({ type: "buy", reason: `均线金叉（MA${fast} 上穿 MA${slow}）` });
+        if (f0 >= s0 && f1 < s1) sigs.push({ type: "exit", reason: `均线死叉（MA${fast} 下穿 MA${slow}）` });
+      }
+    } else {
+      // breakout：突破前 lookback 日最高价买入；跌破 MA(slow) 清仓
+      // （复验②：高点窗口用复权后 high，保持"突破最高价"而非"最高收盘价"的原语义）
+      if (i >= lookback) {
+        let hh = -Infinity;
+        for (let k = i - lookback; k < i; k++) hh = Math.max(hh, adjHigh(data[k]!));
+        const maExit = sma(closes, slow, i);
+        if (backtestClose(row) > hh) sigs.push({ type: "buy", reason: `突破${lookback}日新高` });
+        if (maExit != null && backtestClose(row) < maExit) {
+          sigs.push({ type: "exit", reason: `跌破 MA${slow}` });
+        }
+      }
+    }
+    return sigs;
+  };
+}
+
 function sma(values: number[], period: number, endIdx: number): number | null {
   if (endIdx < period - 1) return null;
   let sum = 0;
@@ -302,6 +360,9 @@ export function runBacktest(rows: KlineRow[], params: BacktestParams): BacktestR
     if (cur.shares === 0) st.open = null;
   };
 
+  // 信号判定器：与全市场扫描（scan.ts）共用，算法不重写；主循环内按日调用
+  const evaluate = createSignalEvaluator(data, params);
+
   for (let i = 0; i < data.length; i++) {
     const row = data[i];
     if (!row) break;
@@ -382,34 +443,14 @@ export function runBacktest(rows: KlineRow[], params: BacktestParams): BacktestR
       }
     }
 
-    // ---- 收盘：产生策略信号（跳到 T+1 开盘执行） ----
-    if (i < data.length - 1) {
-      const j = i; // 信号基于当日收盘
-      if (params.strategy === "ma_cross") {
-        const f1 = sma(closes, fast, j);
-        const s1 = sma(closes, slow, j);
-        const f0 = j > 0 ? sma(closes, fast, j - 1) : null;
-        const s0 = j > 0 ? sma(closes, slow, j - 1) : null;
-        if (f1 != null && s1 != null && f0 != null && s0 != null) {
-          const crossUp = f0 <= s0 && f1 > s1;
-          const crossDown = f0 >= s0 && f1 < s1;
-          if (crossUp && !st.open) pendingBuy = `均线金叉（MA${fast} 上穿 MA${slow}）`;
-          if (crossDown && st.open) pendingExit = { sellAll: true, reduceShares: 0, reason: `均线死叉（MA${fast} 下穿 MA${slow}）` };
-        }
-      } else {
-        // breakout：突破前 lookback 日最高价买入；跌破 MA(slow) 清仓
-        // （复验②：高点窗口用复权后 high，保持"突破最高价"而非"最高收盘价"的原语义）
-        if (j >= lookback) {
-          let hh = -Infinity;
-          for (let k = j - lookback; k < j; k++) hh = Math.max(hh, adjHigh(data[k]!));
-          const maExit = sma(closes, slow, j);
-          if (!st.open && backtestClose(row) > hh) pendingBuy = `突破${lookback}日新高`;
-          if (st.open && maExit != null && backtestClose(row) < maExit) {
-            pendingExit = { sellAll: true, reduceShares: 0, reason: `跌破 MA${slow}` };
-          }
-        }
-      }
+  // ---- 收盘：产生策略信号（跳到 T+1 开盘执行）----
+  // 信号判定器与全市场扫描（scan.ts）共用（createSignalEvaluator），算法不重写
+  if (i < data.length - 1) {
+    for (const sig of evaluate(i)) {
+      if (sig.type === "buy" && !st.open) pendingBuy = sig.reason;
+      if (sig.type === "exit" && st.open) pendingExit = { sellAll: true, reduceShares: 0, reason: sig.reason };
     }
+  }
 
     equity.push({ date: row.date, equity: round2(cash + (st.open ? st.open.shares * backtestClose(row) : 0)) });
   }
