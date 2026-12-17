@@ -813,3 +813,155 @@ class TestSpot:
         assert body.get("data") is None
         # And nothing was cached by the failed follower.
         assert sidecar_app._SPOT_CACHE["data"] is None
+
+
+# ---------------------------------------------------------------------------
+# /api/factors (batch 1a wiring, M1)
+# ---------------------------------------------------------------------------
+
+def fake_tx_df(days: List[str], closes: List[float]) -> pd.DataFrame:
+    """Frame shaped like stock_zh_a_hist_tx output (date/open/close/...)."""
+    rows = []
+    for day, close in zip(days, closes):
+        rows.append(
+            {
+                "date": day,
+                "open": close * 1.01,
+                "close": close,
+                "high": close * 1.02,
+                "low": close * 0.98,
+                "volume": 1000.0,
+                "turnover": 0.01,
+                "amount": close * 1000.0,
+            }
+        )
+    return pd.DataFrame(rows)
+
+
+@pytest.fixture()
+def reset_factors_cache():
+    sidecar_app._FACTORS_CACHE.clear()
+    sidecar_app._FACTORS_INFLIGHT.clear()
+    yield
+    sidecar_app._FACTORS_CACHE.clear()
+    sidecar_app._FACTORS_INFLIGHT.clear()
+
+
+class TestFactors:
+    def _patch_tx(self, monkeypatch, raw_df, qfq_df, fail=False):
+        calls = {"n": 0}
+
+        def fake_tx(*args, **kwargs):
+            calls["n"] += 1
+            if fail:
+                raise ConnectionError("upstream down")
+            return raw_df if kwargs.get("adjust", "") == "" else qfq_df
+
+        monkeypatch.setattr(sidecar_app.ak, "stock_zh_a_hist_tx", fake_tx)
+        return calls
+
+    def test_success_derives_list_day_anchored_factors(self, client, monkeypatch, reset_factors_cache):
+        """10送10 scenario: raw [10, 5], qfq [5, 5] -> factors [1.0, 2.0]."""
+        raw = fake_tx_df(["2026-01-05", "2026-01-06"], [10.0, 5.0])
+        qfq = fake_tx_df(["2026-01-05", "2026-01-06"], [5.0, 5.0])
+        calls = self._patch_tx(monkeypatch, raw, qfq)
+        resp = client.get("/api/factors", params={"code": "SH600001"})
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["ok"] is True
+        assert body["schema_version"] == 1
+        assert "fetched_at" in body
+        assert body["data"]["code"] == "SH600001"
+        assert body["data"]["count"] == 2
+        factors = body["data"]["factors"]
+        assert factors[0] == {"date": "2026-01-05", "adj_factor": 1.0}
+        assert factors[1]["date"] == "2026-01-06"
+        assert abs(factors[1]["adj_factor"] - 2.0) < 1e-9
+        assert calls["n"] == 2  # one raw + one qfq upstream call
+
+    def test_accepts_bare_and_prefixed_code(self, client, monkeypatch, reset_factors_cache):
+        raw = fake_tx_df(["2026-01-05"], [10.0])
+        qfq = fake_tx_df(["2026-01-05"], [10.0])
+        self._patch_tx(monkeypatch, raw, qfq)
+        for code, expected in (("000002", "SZ000002"), ("600001", "SH600001"), ("sh600519", "SH600519"), ("600519.SS", "SH600519")):
+            resp = client.get("/api/factors", params={"code": code})
+            assert resp.status_code == 200, code
+            assert resp.json()["data"]["code"] == expected, code
+
+    def test_upstream_failure_degrades_503(self, client, monkeypatch, reset_factors_cache):
+        self._patch_tx(monkeypatch, None, None, fail=True)
+        resp = client.get("/api/factors", params={"code": "SH600001"})
+        assert resp.status_code == 503
+        body = resp.json()
+        assert body["ok"] is False
+        assert body["degraded"] is True
+        assert "upstream akshare failed" in body["reason"]
+
+    def test_invalid_code_400(self, client, reset_factors_cache):
+        for code in ("", "ABCD", "12345678901"):
+            resp = client.get("/api/factors", params={"code": code})
+            assert resp.status_code == 400, code
+            body = resp.json()
+            assert body["ok"] is False
+            assert "invalid code" in body["reason"]
+
+    def test_missing_code_422(self, client, reset_factors_cache):
+        resp = client.get("/api/factors")
+        assert resp.status_code == 422  # FastAPI required-param validation
+
+    def test_invalid_dates_400(self, client, reset_factors_cache):
+        resp = client.get("/api/factors", params={"code": "SH600001", "start": "2026/01/01"})
+        assert resp.status_code == 400
+        assert "invalid start/end" in resp.json()["reason"]
+        resp = client.get("/api/factors", params={"code": "SH600001", "end": "20260101"})
+        assert resp.status_code == 400
+        assert "invalid start/end" in resp.json()["reason"]
+
+    def test_window_filter_inclusive(self, client, monkeypatch, reset_factors_cache):
+        raw = fake_tx_df(["2026-01-04", "2026-01-05", "2026-01-06"], [10.0, 10.0, 10.0])
+        qfq = fake_tx_df(["2026-01-04", "2026-01-05", "2026-01-06"], [10.0, 10.0, 10.0])
+        self._patch_tx(monkeypatch, raw, qfq)
+        resp = client.get("/api/factors", params={"code": "SH600001", "start": "2026-01-05", "end": "2026-01-05"})
+        assert resp.status_code == 200
+        factors = resp.json()["data"]["factors"]
+        assert [f["date"] for f in factors] == ["2026-01-05"]
+
+    def test_cache_hit_calls_upstream_once(self, client, monkeypatch, reset_factors_cache):
+        raw = fake_tx_df(["2026-01-05", "2026-01-06"], [10.0, 10.0])
+        qfq = fake_tx_df(["2026-01-05", "2026-01-06"], [10.0, 10.0])
+        calls = self._patch_tx(monkeypatch, raw, qfq)
+        r1 = client.get("/api/factors", params={"code": "SH600001"})
+        r2 = client.get("/api/factors", params={"code": "600001"})  # same code, different spelling
+        assert r1.status_code == 200 and r2.status_code == 200
+        assert calls["n"] == 2  # cached after first request (2 upstream calls total)
+
+    def test_failed_fetch_not_cached(self, client, monkeypatch, reset_factors_cache):
+        state = {"fail": True}
+
+        def flaky(*args, **kwargs):
+            if state["fail"]:
+                raise ConnectionError("flaky")
+            return fake_tx_df(["2026-01-05"], [10.0]) if kwargs.get("adjust", "") == "" else fake_tx_df(["2026-01-05"], [10.0])
+
+        monkeypatch.setattr(sidecar_app.ak, "stock_zh_a_hist_tx", flaky)
+        r1 = client.get("/api/factors", params={"code": "SH600001"})
+        assert r1.status_code == 503
+        state["fail"] = False
+        r2 = client.get("/api/factors", params={"code": "SH600001"})
+        assert r2.status_code == 200  # failure must not poison the cache
+
+    def test_follower_wait_timeout_degrades(self, client, monkeypatch, reset_factors_cache):
+        """Follower waits for the leader; if the leader fails and caches
+        nothing, the follower degrades with ok:false (never ok:true empty)."""
+        import threading
+
+        unsignaled = threading.Event()  # never set: leader never finishes
+        monkeypatch.setattr(sidecar_app, "_FACTORS_INFLIGHT", {"SH600001": unsignaled})
+        monkeypatch.setattr(sidecar_app, "AK_TIMEOUT", 0.2)
+        monkeypatch.setattr(sidecar_app, "AK_RETRIES", 0)
+        resp = client.get("/api/factors", params={"code": "SH600001"})
+        assert resp.status_code == 503
+        body = resp.json()
+        assert body["ok"] is False
+        assert "single-flight" in body["reason"]
+        assert body.get("data") is None

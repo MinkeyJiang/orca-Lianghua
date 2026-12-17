@@ -115,6 +115,8 @@ export interface KlineSyncResult {
   latestDate: string | null;
   rangeStart: string | null;
   rangeEnd: string | null;
+  /** 批1a收尾（M1）：复权因子回填结果摘要（updated:N / skipped:reason / error:msg），仅诊断用 */
+  factorNote?: string | null;
 }
 
 export interface KlineResponse {

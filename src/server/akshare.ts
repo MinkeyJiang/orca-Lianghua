@@ -83,7 +83,31 @@ function loadFixture(): FactorResult {
   }
 }
 
-/** 默认网络实现：GET {base}/api/factors?code=...&start=...&end=...，超时 4s，失败降级不抛出 */
+/** 把侧车返回的 {date, adj_factor} 行容错规整为 FactorRecord（不合法行丢弃）
+ * 侧车行无 code（code 在信封顶层 data.code），由调用方补齐 */
+export function normalizeFactorItems(items: unknown, code: string): FactorRecord[] {
+  if (!Array.isArray(items)) return [];
+  const out: FactorRecord[] = [];
+  for (const item of items) {
+    const rec = item as Partial<{ date: unknown; adj_factor: unknown; qfq_price: unknown }>;
+    if (typeof rec?.date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(rec.date)) continue;
+    const adj = Number(rec?.adj_factor);
+    if (!Number.isFinite(adj) || adj <= 0) continue;
+    const qfqRaw = (rec as { qfq_price?: unknown }).qfq_price;
+    const qfq = qfqRaw == null ? null : Number(qfqRaw);
+    out.push({
+      code,
+      date: rec.date,
+      adjFactor: adj,
+      qfqPrice: qfq != null && Number.isFinite(qfq) && qfq > 0 ? qfq : null,
+    });
+  }
+  return out;
+}
+
+/** 默认网络实现：GET {base}/api/factors?code=...&start=...&end=...，超时 4s，失败降级不抛出
+ * 解析侧车信封 {ok:true,data:{count,factors:[{date,adj_factor}]},schema_version,fetched_at}；
+ * 兼容旧顶层 records 数组结构（fixture 同构直排）。 */
 export const httpFetchFactor: FetchFactor = async (code, options = {}) => {
   try {
     const url = new URL("/api/factors", akshareBaseUrl());
@@ -99,11 +123,23 @@ export const httpFetchFactor: FetchFactor = async (code, options = {}) => {
       return { ok: false, degraded: true, reason: `侧车响应 ${res.status}` };
     }
     const body: unknown = await res.json();
+    if (body && typeof body === "object" && (body as { ok?: unknown }).ok === true) {
+      const data = (body as { data?: { factors?: unknown; code?: unknown } }).data;
+      // factors 必须是数组（空数组=合法无因子）；缺失/非数组 → 结构不符降级，不虚构空成功
+      if (!Array.isArray(data?.factors)) {
+        return { ok: false, degraded: true, reason: "侧车响应结构不符（缺 factors 数组）" };
+      }
+      const envelopeCode = typeof (data as { code?: unknown }).code === "string"
+        ? (data as { code: string }).code
+        : code;
+      const records = normalizeFactorItems(data?.factors, envelopeCode);
+      return { ok: true, degraded: false, records };
+    }
     if (body && typeof body === "object" && Array.isArray((body as { records?: unknown }).records)) {
       const records = (body as { records: FactorRecord[] }).records;
       return { ok: true, degraded: false, records };
     }
-    return { ok: false, degraded: true, reason: "侧车响应结构不符（缺 records 数组）" };
+    return { ok: false, degraded: true, reason: "侧车响应结构不符（缺 factors/records 数组）" };
   } catch (err) {
     const msg = (err as Error).message ?? String(err);
     return { ok: false, degraded: true, reason: `侧车不可达：${msg}` };
