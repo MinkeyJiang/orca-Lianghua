@@ -1,0 +1,260 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>量化策略 · 股票看板</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>📈</text></svg>" />
+  <style>
+    /* ============================================================
+       量化策略板块页（批3d N5/M14）· 白底 v2.2 风格（自包含，无外部资源）
+       ============================================================ */
+    :root {
+      --bg: #f2f4f8;
+      --panel: #ffffff;
+      --panel-2: #f7f9fc;
+      --panel-3: #eef1f6;
+      --border: #e2e7ef;
+      --border-soft: #edf0f5;
+      --text: #1a2230;
+      --text-dim: #5c6a82;
+      --text-faint: #909cb2;
+      --up: #e0202c;
+      --up-dim: rgba(224,32,44,.08);
+      --down: #0a9e4b;
+      --down-strong: #07793a;
+      --down-dim: rgba(10,158,75,.08);
+      --accent: #2563eb;
+      --accent-2: #7c3aed;
+      --warn: #b45309;
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; }
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif;
+      font-size: 13px;
+      line-height: 1.45;
+      -webkit-font-smoothing: antialiased;
+    }
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+
+    header.topbar {
+      position: sticky; top: 0; z-index: 100;
+      background: rgba(255,255,255,.92); backdrop-filter: blur(10px);
+      border-bottom: 1px solid var(--border);
+      padding: 10px 18px;
+      display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
+    }
+    .topbar .brand { font-size: 16px; font-weight: 700; letter-spacing: .5px; display: flex; align-items: center; gap: 8px; color: var(--text); }
+    .topbar .brand .logo { font-size: 20px; }
+    .topbar .clock { color: var(--text-dim); font-size: 12px; font-variant-numeric: tabular-nums; }
+    .spacer { flex: 1; }
+    nav.page-nav { display: flex; gap: 2px; flex-wrap: wrap; }
+    nav.page-nav a {
+      padding: 6px 13px; border-radius: 7px; font-size: 13px; font-weight: 500;
+      color: var(--text-dim);
+    }
+    nav.page-nav a:hover { background: var(--panel-3); color: var(--text); text-decoration: none; }
+    nav.page-nav a.active { background: var(--accent); color: #fff; }
+
+    .container { max-width: 1440px; margin: 0 auto; padding: 0 16px 40px; }
+
+    .meta-line { color: var(--text-dim); font-size: 12px; margin: 14px 2px 0; }
+
+    /* 策略卡片网格 */
+    .strategy-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(430px, 1fr)); gap: 16px; margin-top: 14px; }
+    .strategy-card {
+      background: var(--panel); border: 1px solid var(--border);
+      border-radius: 12px; padding: 16px 18px;
+      box-shadow: 0 1px 2px rgba(16,24,40,.04);
+      display: flex; flex-direction: column; gap: 10px;
+    }
+    .card-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .card-head h2 { font-size: 15px; margin: 0; font-weight: 700; }
+    .card-head .desc { color: var(--text-dim); font-size: 12px; width: 100%; }
+    .badge { display: inline-block; padding: 1px 9px; border-radius: 9px; font-size: 11px; font-weight: 600; border: 1px solid var(--border); color: var(--text-dim); background: var(--panel-2); }
+    .badge.on { color: var(--down-strong); border-color: rgba(10,158,75,.4); background: var(--down-dim); }
+    .badge.off { color: var(--text-faint); }
+
+    .section-h { font-size: 12px; font-weight: 700; color: var(--text-dim); letter-spacing: .4px; margin: 4px 0 0; }
+    .section-h .hint { font-weight: 400; color: var(--text-faint); font-size: 11px; margin-left: 6px; }
+
+    table { width: 100%; border-collapse: collapse; }
+    th, td { padding: 6px 8px; text-align: right; border-bottom: 1px solid var(--border-soft); white-space: nowrap; }
+    th { color: var(--text-faint); font-weight: 600; font-size: 11px; }
+    th:first-child, td:first-child, th:nth-child(2), td:nth-child(2) { text-align: left; }
+    tbody tr:hover { background: var(--panel-2); }
+    tbody tr:last-child td { border-bottom: none; }
+    td.num { font-variant-numeric: tabular-nums; }
+    .code-link { font-weight: 600; }
+    .muted { color: var(--text-dim); }
+
+    /* 收益跟踪小节：统计格 */
+    .track-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px 14px; }
+    .track-cell .k { color: var(--text-faint); font-size: 11px; }
+    .track-cell .v { font-size: 16px; font-weight: 700; font-variant-numeric: tabular-nums; }
+    .track-cell .v.pos { color: var(--up); }
+    .track-cell .v.neg { color: var(--down); }
+    .track-cell .v.na { color: var(--text-faint); font-weight: 400; font-size: 13px; }
+    .track-note { color: var(--text-faint); font-size: 11px; }
+
+    .empty-hint { color: var(--text-faint); padding: 16px 6px; text-align: center; }
+    .card-error {
+      color: var(--warn); background: rgba(180,83,9,.07);
+      border: 1px dashed rgba(180,83,9,.45); border-radius: 8px;
+      padding: 10px 12px; font-size: 12px;
+    }
+    .risk-note { color: var(--warn); font-size: 11px; margin: 14px 2px 0; }
+    .spin { display: inline-block; animation: spin 1s linear infinite; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    @media (max-width: 980px) {
+      .strategy-grid { grid-template-columns: 1fr; }
+      .track-grid { grid-template-columns: repeat(2, 1fr); }
+    }
+    @media (max-width: 760px) {
+      .container { padding: 0 10px 30px; }
+      .topbar { padding: 8px 10px; }
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><span class="logo">📊</span>量化策略</div>
+    <span class="clock" id="clock"></span>
+    <span class="spacer"></span>
+    <nav class="page-nav">
+      <a href="/">首页</a>
+      <a href="/market.html" title="建设中">热力盯盘</a>
+      <a href="/signals.html">信号</a>
+      <a href="/recommend.html">推荐</a>
+      <a href="/positions.html" title="建设中">持仓</a>
+      <a class="active" href="/strategy.html">策略</a>
+    </nav>
+  </header>
+
+  <div class="container">
+    <p class="meta-line" id="board-meta">加载中…</p>
+    <div class="strategy-grid" id="strategy-grid">
+      <div class="empty-hint"><span class="spin">⟳</span> 加载中…</div>
+    </div>
+    <p class="risk-note">⚠ 依据与风险提示：市场风险：股价受宏观、政策、流动性与情绪影响波动剧烈，历史表现不代表未来。策略风险：量化信号基于历史规律统计，存在失效可能，信号非买卖依据，请结合自身风险承受能力独立决策。</p>
+  </div>
+
+  <script type="module">
+    const $ = (sel) => document.querySelector(sel);
+
+    function esc(s) {
+      return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+    }
+    function fmtRate(v) {
+      if (v == null) return null;
+      const n = Number(v);
+      const sign = n > 0 ? "+" : "";
+      return `${sign}${n.toFixed(2)}%`;
+    }
+    function rateCell(v) {
+      const f = fmtRate(v);
+      if (f == null) return '<span class="v na">样本不足</span>';
+      const cls = Number(v) > 0 ? "pos" : Number(v) < 0 ? "neg" : "";
+      return `<span class="v ${cls}">${esc(f)}</span>`;
+    }
+
+    function renderBoard(data) {
+      $("#board-meta").textContent = data.note || "";
+      const grid = $("#strategy-grid");
+      const rows = data.strategies || [];
+      if (rows.length === 0) {
+        grid.innerHTML = `<div class="empty-hint">暂无策略数据（strategies 表为空或读取失败）</div>`;
+        return;
+      }
+      grid.innerHTML = rows
+        .map((s) => {
+          const badge = s.enabled ? '<span class="badge on">已启用</span>' : '<span class="badge off">已停用</span>';
+          // 推荐列表（空态「暂无推荐」，不虚造）
+          let recHtml;
+          if (s.error) {
+            recHtml = `<div class="card-error">${esc(s.error)}</div>`;
+          } else if (!s.recommendations || s.recommendations.length === 0) {
+            recHtml = `<div class="empty-hint">暂无推荐（${esc(s.recommendationDate ?? "—")} 无该策略买入信号）</div>`;
+          } else {
+            recHtml = `<table>
+              <thead><tr><th>代码</th><th>名称</th><th>类型</th><th>信号理由</th><th>信号价</th></tr></thead>
+              <tbody>
+                ${s.recommendations
+                  .map(
+                    (r) => `<tr>
+                      <td><a class="code-link" href="/?code=${encodeURIComponent(r.code)}">${esc(r.code)}</a></td>
+                      <td>${esc(r.name)}</td>
+                      <td>${esc(r.type)}</td>
+                      <td class="muted">${esc(r.reason ?? "—")}</td>
+                      <td class="num">${r.close != null ? Number(r.close).toFixed(2) : "—"}</td>
+                    </tr>`,
+                  )
+                  .join("")}
+              </tbody>
+            </table>`;
+          }
+          // 收益跟踪小节（无已回填样本 → 显式「样本不足」）
+          let trackHtml;
+          if (s.error && !s.tracking) {
+            trackHtml = `<div class="empty-hint">跟踪数据不可用</div>`;
+          } else if (!s.tracking) {
+            trackHtml = `<div class="empty-hint">跟踪数据不可用</div>`;
+          } else {
+            const t = s.tracking;
+            trackHtml = `<div class="track-grid">
+              <div class="track-cell"><div class="k">T+1 胜率</div>${rateCell(t.t1WinRate)}</div>
+              <div class="track-cell"><div class="k">T+1 均值收益</div>${rateCell(t.t1AvgReturn)}</div>
+              <div class="track-cell"><div class="k">T+5 胜率</div>${rateCell(t.t5WinRate)}</div>
+              <div class="track-cell"><div class="k">T+5 均值收益</div>${rateCell(t.t5AvgReturn)}</div>
+            </div>
+            <div class="track-note">跟踪 ${t.total} 条 · 已回填 T+1 ${t.t1Filled} / T+5 ${t.t5Filled} · ${esc(t.note)}</div>`;
+          }
+          return `<section class="strategy-card" data-strategy="${esc(s.name)}">
+            <div class="card-head">
+              <h2>${esc(s.label)}</h2>
+              ${badge}
+              <span class="muted" style="font-size:11px">${esc(s.name)}</span>
+              <span class="desc">${esc(s.description)}</span>
+            </div>
+            <p class="section-h">当前推荐 <span class="hint">最新交易日买入信号 · 不构成投资建议</span></p>
+            ${recHtml}
+            <p class="section-h">收益跟踪 <span class="hint">信号触发后表现 · T+1/T+5 收盘相对触发价</span></p>
+            ${trackHtml}
+          </section>`;
+        })
+        .join("");
+    }
+
+    async function loadBoard() {
+      const grid = $("#strategy-grid");
+      grid.innerHTML = `<div class="empty-hint"><span class="spin">⟳</span> 加载中…</div>`;
+      try {
+        const res = await fetch("/api/strategy-board");
+        if (!res.ok) {
+          const errBody = await res.json().catch(() => ({}));
+          throw new Error(errBody.error || `HTTP ${res.status}`);
+        }
+        const data = await res.json();
+        $("#board-meta").textContent = data.note || "";
+        renderBoard(data);
+      } catch (e) {
+        grid.innerHTML = `<div class="card-error">策略板块加载失败：${esc(e.message)}（聚合任一部分异常不影响其余卡片）</div>`;
+        $("#board-meta").textContent = "";
+      }
+    }
+
+    function tickClock() {
+      $("#clock").textContent = new Date().toLocaleString("zh-CN", { hour12: false, timeZone: "Asia/Shanghai" });
+    }
+
+    tickClock();
+    setInterval(tickClock, 30000);
+    loadBoard();
+  </script>
+</body>
+</html>
