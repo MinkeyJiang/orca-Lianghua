@@ -27,6 +27,7 @@ import { listAnomalies } from "./anomaly.js";
 import { listRiskRules, updateRiskRule } from "./risk.js";
 import { listTrackerRows, trackerSummary } from "./signal-tracker.js";
 import { latestPushMessage, listPushMessages, markPushRead, generateAndStorePush } from "./postclose.js";
+import { buildStrategyBoard } from "./strategy-board.js";
 
 /**
  * 真实日历日校验（D1 修复，批2e）：YYYY-MM-DD 且经 Date.parse 回写比对一致。
@@ -461,6 +462,16 @@ export function createApp(
       const date = dateRaw || beijingToday();
       const result = await generateAndStorePush(date, { force: body.force === true });
       res.json({ date, ...result });
+    }),
+  );
+
+  // ---------- N5 量化策略板块页（批3d M14） ----------
+  // GET /api/strategy-board：每策略一行（名称/描述/启停 + 最新交易日推荐列表 +
+  // trackerSeriesByStrategy 收益跟踪：T+1/T+5 胜率与均值，分母=已回填数，样本不足显式说明）
+  app.get(
+    "/api/strategy-board",
+    wrap(async (_req, res) => {
+      res.json(await buildStrategyBoard());
     }),
   );
 

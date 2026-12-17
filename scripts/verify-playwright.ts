@@ -865,6 +865,126 @@ closeDb();
       }
     }
 
+    // ---- 批3d：N5/M14 量化策略板块页验收（策略卡片/推荐列表/收益小节/空态） ----
+    {
+      console.log("[verify] strategy board checks");
+      const boardDate = new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10);
+      // 夹具：当日 scan_results（预占扫描位行即 breakout buy，直接利用）+ 补一条 ma_cross 买入 +
+      // signal_tracker（ma_cross 已回填 T+1/T+5；breakout 零样本）+ 停用 breakout 验证徽章。
+      // 全部走具名参数；清理恢复 strategies.enabled=1。
+      const seedBoard = spawnSync(
+        "node_modules/.bin/tsx",
+        [
+          "-e",
+          `
+import { openDb, getDb, closeDb } from './src/server/db.ts';
+openDb();
+const db = getDb();
+const today = new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10);
+const now = new Date().toISOString();
+db.prepare("INSERT OR REPLACE INTO stock_meta (code, name, list_date, is_st) VALUES ('SH600519', '贵州茅台', NULL, 0)").run();
+const insScan = db.prepare("INSERT INTO scan_results (date, strategy, code, signal_json, created_at) VALUES (@date, @strategy, @code, @json, @now)");
+const insTrack = db.prepare(
+  "INSERT OR IGNORE INTO signal_tracker (code, strategy, signal_date, signal_type, trigger_price, trigger_price_missing, risk_downgraded, status, t1_return, t1_date, t5_return, t5_date, created_at, updated_at) VALUES (@code, @strategy, @date, 'buy', @tp, 0, 0, @status, @t1, @t1d, @t5, @t5d, @now, @now)",
+);
+const tx = db.transaction(() => {
+  insScan.run({ date: today, strategy: 'ma_cross', code: 'SH600519', json: JSON.stringify({ type: 'buy', reason: '均线金叉（MA5 上穿 MA20）', close: 1520.5 }), now });
+  insTrack.run({ code: 'SH600519', strategy: 'ma_cross', date: today, tp: 1520.5, status: 'done', t1: 2.31, t1d: today, t5: 5.12, t5d: null, now });
+  // breakout：预占扫描位行已存在（breakout buy），补零样本跟踪行（tracking 无回填）
+  insTrack.run({ code: 'SH600519', strategy: 'breakout', date: today, tp: 1520.5, status: 'tracking', t1: null, t1d: null, t5: null, t5d: null, now });
+});
+tx();
+console.log('seeded-strategy-board', today);
+closeDb();
+`,
+        ],
+        { cwd: ROOT },
+      );
+      const disableBreakout = spawnSync(
+        "node_modules/.bin/tsx",
+        [
+          "-e",
+          `
+import { openDb, getDb, closeDb } from './src/server/db.ts';
+openDb();
+getDb().prepare("UPDATE strategies SET enabled = 0 WHERE name = 'breakout'").run();
+console.log('breakout disabled');
+closeDb();
+`,
+        ],
+        { cwd: ROOT },
+      );
+      const cleanupBoardFixture = () =>
+        spawnSync(
+          "node_modules/.bin/tsx",
+          [
+            "-e",
+            `
+import { openDb, getDb, closeDb } from './src/server/db.ts';
+openDb();
+const db = getDb();
+const today = new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10);
+const tx = db.transaction(() => {
+  // 恢复策略启用状态（验收块停用了 breakout）
+  db.prepare("UPDATE strategies SET enabled = 1 WHERE name = 'breakout'").run();
+  // 删本块注入的跟踪行；scan_results 只删 ma_cross 注入行（预占扫描位行留给信号页块自己清理）
+  db.prepare("DELETE FROM signal_tracker WHERE signal_date = ? AND strategy IN ('ma_cross', 'breakout')").run(today);
+  db.prepare("DELETE FROM scan_results WHERE date = ? AND strategy = 'ma_cross'").run(today);
+  db.prepare("DELETE FROM stock_meta WHERE code = 'SH600519' AND name = '贵州茅台'").run();
+});
+tx();
+const leftT = db.prepare("SELECT COUNT(*) AS n FROM signal_tracker WHERE signal_date = ?").get(today) as { n: number };
+console.log('cleanup-board-fixture', JSON.stringify({ tracker: leftT.n }));
+closeDb();
+if (leftT.n !== 0) { console.error('cleanup incomplete:', leftT.n); process.exit(1); }
+`,
+        ],
+        { cwd: ROOT },
+      );
+      try {
+        if (seedBoard.status !== 0) failures.push(`strategy-board fixture 注入失败：${seedBoard.stderr?.toString().slice(-300)}`);
+        if (disableBreakout.status !== 0) failures.push(`strategies 停用注入失败：${disableBreakout.stderr?.toString().slice(-300)}`);
+
+        const bpage = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+        bpage.on("pageerror", (err) => failures.push(`board pageerror: ${err.message}`));
+        bpage.on("console", (m) => {
+          const txt = m.text();
+          if (m.type() === "error" && !txt.includes("503")) failures.push(`board console.error: ${txt.slice(0, 200)}`);
+        });
+        await bpage.goto(`${BASE}/strategy.html`, { waitUntil: "domcontentloaded" });
+        // 等策略卡片渲染（两策略卡片都出现）
+        await bpage.waitForFunction(
+          () => document.querySelectorAll(".strategy-card[data-strategy]").length >= 2,
+          { timeout: 30000 },
+        );
+        // ma_cross 卡片：启用徽章 + 推荐列表（贵州茅台）+ 收益小节（胜率/均值已回填）
+        const maText = await bpage.locator('[data-strategy="ma_cross"]').innerText();
+        if (!maText.includes("已启用")) failures.push("ma_cross 卡片缺少 已启用 徽章");
+        if (!maText.includes("贵州茅台")) failures.push("ma_cross 推荐列表缺 stock_meta 名称回显");
+        if (!maText.includes("均线金叉")) failures.push("ma_cross 推荐列表缺信号理由");
+        if (!maText.includes("T+1 胜率")) failures.push("ma_cross 收益跟踪小节缺失（无 T+1 胜率）");
+        // breakout 卡片：停用徽章 + 零样本跟踪（样本不足显式）
+        const boText = await bpage.locator('[data-strategy="breakout"]').innerText();
+        if (!boText.includes("已停用")) failures.push("breakout 卡片缺少 已停用 徽章");
+        if (!boText.includes("样本不足")) failures.push("breakout 零样本未显式标注「样本不足」");
+        // 风险提示（advice RISK_NOTE 口径）
+        const boardText = await bpage.locator("body").innerText();
+        if (!boardText.includes("依据与风险提示")) failures.push("strategy 页缺「依据与风险提示」标注");
+        await bpage.screenshot({ path: path.join(SHOT_DIR, "strategy-board.png"), fullPage: true });
+        console.log("[verify] screenshot saved: scratch/shots/strategy-board.png");
+        await bpage.close();
+      } finally {
+        const cleanup = cleanupBoardFixture();
+        if (cleanup.status !== 0) {
+          failures.push(
+            `strategy-board fixture 清理失败（库中残留）：${cleanup.stderr?.toString().slice(-300) || `exit ${cleanup.status}`}`,
+          );
+        } else {
+          console.log("[verify] strategy-board fixture cleaned:", cleanup.stdout?.toString().trim());
+        }
+      }
+    }
+
     // K线 SVG
     const svgCount = await page.locator("#kline-chart svg").count();
     if (svgCount < 1) failures.push("日K线图未渲染（无 SVG）");
