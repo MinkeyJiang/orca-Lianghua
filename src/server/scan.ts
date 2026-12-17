@@ -27,6 +27,7 @@ import { fetchStockMeta, fetchTradeDates } from "./akshare.js";
 import type { StockMetaRecord, FetchTradeDates } from "./akshare.js";
 import { loadEnabledRiskParams, rulesFromParams, evaluateRiskRules, triggeredRuleNames } from "./risk.js";
 import type { RiskEvalContext, RiskRuleEvalInput } from "./risk.js";
+import { registerSignalsFromScan, maybeBackfillTracker } from "./signal-tracker.js";
 
 export type { BacktestStrategy };
 import type { KlineRow } from "../shared/types.js";
@@ -505,6 +506,16 @@ export function runScan(options: RunScanOptions = {}): RunScanSummary {
   });
   tx();
 
+  // 4b) 信号跟踪登记（批3b M9）：scan_results 当日买入信号 → signal_tracker（含风控降级信号，
+  // risk_downgraded 区分标注）。INSERT OR IGNORE 幂等（同 code+date+strategy 不重复登记）；
+  // 同 date 重扫先删后插后登记亦幂等；try/catch 保证跟踪登记故障不崩扫描主链路。
+  try {
+    const registered = registerSignalsFromScan(date, pending);
+    if (registered > 0) say(`信号跟踪登记 ${registered} 条（date=${date}）`);
+  } catch (err) {
+    console.error("[scan] 信号跟踪登记失败（不影响扫描）：", (err as Error).message ?? err);
+  }
+
   const summary: RunScanSummary = {
     date,
     strategies: [...strategies],
@@ -693,6 +704,11 @@ export function startScanScheduler(intervalMs = 3600_000): NodeJS.Timeout {
       if (shouldTriggerScheduledScan(now, getDb(), today)) {
         console.log(`[scan] 定时触发：${today} 盘后扫描（北京时间 15:30 后首次）`);
         runScanAsync({ date: today })
+          .then(() => {
+            // 批3b M9：扫描完成后的盘后信号跟踪回填（T+1/T+5），失败不影响扫描主链路；
+            // maybeBackfillTracker 内部按北京时间日期去重（每交易日最多一次）且吞异常。
+            maybeBackfillTracker(today);
+          })
           .catch((err) => console.error("[scan] 定时扫描失败：", (err as Error).message ?? err));
       }
     } catch (err) {

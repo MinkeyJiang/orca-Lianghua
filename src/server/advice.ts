@@ -169,11 +169,21 @@ export async function buildAdvice(date: string): Promise<AdviceResponse> {
 
   const exitCodes = new Set(scanRows.filter((r) => r.signal?.type === "exit").map((r) => r.code));
   const buyByCode = new Map<string, string[]>();
+  /** 批3b N1 顺带小修：强买条目风控标注口径 — 扫描日 signal_json 已带 riskFlags/riskDowngraded，透传即可 */
+  const riskByCode = new Map<
+    string,
+    { riskDowngraded?: boolean; riskFlags?: AdviceItem["riskFlags"] }
+  >();
   for (const r of scanRows) {
-    if (r.signal?.type !== "buy") continue;
+    const sig = r.signal as (typeof r.signal & { riskDowngraded?: boolean; riskFlags?: AdviceItem["riskFlags"] }) | null;
+    if (!sig || sig.type !== "buy") continue;
     const list = buyByCode.get(r.code) ?? [];
-    if (r.signal.reason) list.push(r.signal.reason);
+    if (sig.reason) list.push(sig.reason);
     buyByCode.set(r.code, list);
+    // 同股多信号：保留优先（首个非降级结果的 flags；否则任取一份最新评估）
+    if (!riskByCode.has(r.code) || sig.riskDowngraded) {
+      riskByCode.set(r.code, { riskDowngraded: sig.riskDowngraded, riskFlags: sig.riskFlags });
+    }
   }
 
   const byCode = new Map<string, AdviceItem>();
@@ -247,10 +257,24 @@ export async function buildAdvice(date: string): Promise<AdviceResponse> {
   }
 
   // 2) 非持仓 + 当日 buy 信号 → 强买（名称用 stock_meta 回显，与推荐页一致；批3a 修 b）
+  // 批3b N1：强买条目同样带风控标注 —— 直接透传当日扫描对该股的风控评估结果
+  //（riskFlags / riskDowngraded 来自 signal_json；无评估数据时不标注，不虚造）。
   const heldCodes = new Set(view.positions.map((p) => p.code));
   for (const [code, reasons] of buyByCode) {
     if (heldCodes.has(code)) continue;
-    pushItem(code, lookupName(code) || code, "强买", reasons);
+    const risk = riskByCode.get(code);
+    if (risk?.riskFlags?.length || risk?.riskDowngraded) {
+      pushItem(code, lookupName(code) || code, "强买", reasons, {
+        code,
+        name: lookupName(code) || code,
+        advice: "强买",
+        reasons: [],
+        riskNote: RISK_NOTE,
+        ...(risk.riskFlags?.length ? { riskFlags: risk.riskFlags } : {}),
+      });
+    } else {
+      pushItem(code, lookupName(code) || code, "强买", reasons);
+    }
   }
 
   const items = sortAdvice([...byCode.values()]);

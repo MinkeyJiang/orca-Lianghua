@@ -793,3 +793,23 @@ class TestSpot:
         state["fail"] = False
         r2 = client.get("/spot")
         assert r2.status_code == 200  # failure must not poison the cache
+
+    def test_follower_wait_timeout_degrades(self, client, monkeypatch, reset_spot_cache):
+        """N2（批3b）: single-flight follower 等不到 leader 结果时必须降级 ok:false，
+        不再返回 ok:true 空快照（count:0 会被下游误当有效数据）。"""
+        import threading
+        unsignaled = threading.Event()  # never set: leader never finishes
+        monkeypatch.setattr(sidecar_app, "_SPOT_INFLIGHT", unsignaled)
+        # Shorten the follower wait so the test stays fast (default ~50s).
+        monkeypatch.setattr(sidecar_app, "AK_TIMEOUT", 0.2)
+        monkeypatch.setattr(sidecar_app, "AK_RETRIES", 0)
+        resp = client.get("/spot")
+        assert resp.status_code == 503
+        body = resp.json()
+        assert body["ok"] is False
+        assert body["degraded"] is True
+        assert "single-flight" in body["reason"]
+        # Degraded answer must not be an ok:true empty snapshot.
+        assert body.get("data") is None
+        # And nothing was cached by the failed follower.
+        assert sidecar_app._SPOT_CACHE["data"] is None
