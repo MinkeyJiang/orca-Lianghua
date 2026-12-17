@@ -48,14 +48,30 @@ export interface LimitPricePair {
   limitDownPrice: number;
 }
 
-/** klines 出参（ok:true） */
+/** klines 出参（ok:true：返回行；degraded:true 表示同步失败、本地行可能过期/不完整） */
 export interface KlinesResult {
   ok: true;
-  degraded: false;
+  /**
+   * false = 同步成功（或本地行数已满足请求，未触发同步）；
+   * true = 本地有行但同步失败（部分数据可能过期/不完整，reason 说明原因）。
+   */
+  degraded: boolean;
   code: string;
   adjust: KlineAdjust;
   /** date 升序 */
   rows: KlineRow[];
+  /** degraded=true 时的人读原因（同步失败原因）；degraded=false 时恒为 undefined */
+  reason?: string;
+}
+
+/** klines 出参（ok:false：本地无可用行且同步失败，无法满足请求） */
+export interface KlinesDegradedResult {
+  ok: false;
+  degraded: true;
+  code: string;
+  adjust: KlineAdjust;
+  rows: [];
+  reason: string;
 }
 
 /** factors 出参（ok:true） */
@@ -100,15 +116,24 @@ export type SidecarResult =
   | { ok: true; degraded: false; data: unknown }
   | { ok: false; degraded: true; reason: string };
 
-/** riskContext 出参（契约 §9；不含持仓明细） */
+/** riskContext 出参（契约 §9 对象映射口径；不含持仓明细） */
 export interface RiskContextResult {
   ok: true;
-  rules: { name: string; enabled: boolean; params: Record<string, number> }[];
+  degraded: false;
+  /** 规则名 → { enabled, params }（契约定稿：按名 key 的对象映射，与契约示例同构） */
+  rules: Record<string, { enabled: boolean; params: Record<string, number> }>;
   blacklist: {
     st: boolean;
     newStockMinDays: number;
     bse: boolean;
   };
+}
+
+/** riskContext 降级出参（规则不可得 = 读不到 ≠ 没有规则，绝不空规则当无规则） */
+export interface RiskContextDegradedResult {
+  ok: false;
+  degraded: true;
+  reason: string;
 }
 
 // ---------------------------------------------------------------------------
@@ -166,11 +191,17 @@ function normalizeQuantCode(raw: string): string | null {
  * 3) 否则 syncKlines(count) 增量拉取（单次上限 1600）；
  * 4) getStoredKlines(limit) 先取最近 N 根再反转的契约保持（升序返回）；
  * 5) applyAdjust 现算复权（none 原样 / hf ×该行因子 / qfq ×因子/最新因子）。
+ *
+ * 同步失败降级口径（契约 §2，PM 复检定稿）：
+ * - 部分行返回（本地有行、同步失败）→ ok:true + degraded:true + reason（数据可能过期/不完整，
+ *   消费方必须检查 degraded 再决定是否可用于信号）；
+ * - 无可用行（本地 0 行且同步失败）→ ok:false + degraded:true + reason（不返回空成功）；
+ * - 同步成功（或本地已够数无需同步）→ ok:true + degraded:false。
  */
 async function klines(
   code: string,
   options: KlinesOptions = {},
-): Promise<KlinesResult> {
+): Promise<KlinesResult | KlinesDegradedResult> {
   const norm = normalizeQuantCode(code);
   if (!norm) throw new HttpError(400, `无效的股票代码：${code}`);
   // adjust 类型为 KlineAdjust | undefined（编译期即窄化，非法字符串进不来）
@@ -196,12 +227,29 @@ async function klines(
     try {
       await syncKlines(norm, { count, fetchKlines: options.fetchKlines });
     } catch (err) {
-      // 同步失败不炸读取：本地有多少给多少（数据不虚造），syncError 显式带回
+      // 同步失败不炸读取：本地有多少给多少（数据不虚造），但必须显式 degraded
       syncError = String((err as Error).message ?? err);
     }
   }
 
   const rows = applyAdjust(getStoredKlines(norm, count), adjust);
+  if (rows.length === 0) {
+    // 本地 0 行且（同步失败或上游无数据）：无可用行 → ok:false，绝不空成功
+    return {
+      ok: false,
+      degraded: true,
+      code: norm,
+      adjust,
+      rows: [],
+      reason: syncError
+        ? `K线数据不可得：${norm}（本地无数据且同步失败：${syncError}）`
+        : `K线数据不可得：${norm}（本地无数据）`,
+    };
+  }
+  if (syncError != null) {
+    // 部分行返回（同步失败）：数据可能过期/不完整，显式标注，消费方自行取舍
+    return { ok: true, degraded: true, code: norm, adjust, rows, reason: `同步失败，返回本地存量（可能过期/不完整）：${syncError}` };
+  }
   return { ok: true, degraded: false, code: norm, adjust, rows };
 }
 
@@ -334,11 +382,12 @@ function parseSidecarDate(date: string | undefined, fnName: string): string {
 
 /** 侧车 GET 信封转发（限池四接口；降级不抛、显式 ok:false） */
 async function sidecarGet(path: string, params: Record<string, string>): Promise<SidecarResult> {
-  const { akshareBaseUrl } = await import("../akshare.js");
-  const base = akshareBaseUrl();
-  const url = new URL(path, base);
-  for (const [k, v] of Object.entries(params)) url.searchParams.set(k, v);
+  // URL 构造在 try 内（QA N4）：非法 env（如 AKSHARE_BASE_URL 非 URL）会让 new URL 抛
+  // TypeError，绕过降级信封直抛给消费方——必须与网络错误同路降级。
   try {
+    const { akshareBaseUrl } = await import("../akshare.js");
+    const base = akshareBaseUrl();
+    const url = new URL(path, base);
     const res = await fetch(url, {
       method: "GET",
       headers: { Accept: "application/json" },
@@ -390,24 +439,29 @@ async function themeMap(date: string): Promise<SidecarResult> {
 // ---------------------------------------------------------------------------
 
 /**
- * 六规则当前生效值 + 黑名单口径（ST/次新/北交所）。
+ * 六规则当前生效值 + 黑名单口径（ST/次新/北交所）。契约 §9 定稿：rules 为按规则名 key 的
+ * 对象映射（与契约示例同构；消费方按名取值，键序不承诺）。
  * 只读 risk_rules（listRiskRules 为纯读路径，缺行回退默认），不落库不写库。
+ * 规则不可得（表缺失/读取异常）→ 显式降级 ok:false/degraded:true/reason——
+ * 绝不把「读不到规则」表达成「没有规则」（首席官定稿：禁止空规则当无规则）。
  */
-async function riskContext(): Promise<{
-  ok: true;
-  rules: { name: string; enabled: boolean; params: Record<string, number> }[];
-  blacklist: { st: boolean; newStockMinDays: number; bse: boolean };
-}> {
-  const rules: { name: string; enabled: boolean; params: Record<string, number> }[] = [];
+async function riskContext(): Promise<RiskContextResult | RiskContextDegradedResult> {
+  let rules: Record<string, { enabled: boolean; params: Record<string, number> }>;
   try {
+    rules = {};
     for (const rule of listRiskRules()) {
-      rules.push({ name: rule.name, enabled: rule.enabled, params: rule.params });
+      rules[rule.name] = { enabled: rule.enabled, params: rule.params };
     }
-  } catch {
-    // risk_rules 表缺失等：显式标注规则不可得，不虚造（此处返回空集由消费方降级）
+  } catch (err) {
+    return {
+      ok: false,
+      degraded: true,
+      reason: `risk_rules 规则不可得（表缺失/读取异常，非「无规则」）：${String((err as Error).message ?? err)}`,
+    };
   }
   return {
     ok: true,
+    degraded: false,
     rules,
     blacklist: {
       st: true,

@@ -379,12 +379,13 @@ test("SDK：limitPool 降级——侧车 503 → ok:false + degraded + reason（
   }
 });
 
-test("SDK：riskContext 出参契约——六规则 + 黑名单口径，绝无持仓明细", async () => {
+test("SDK：riskContext 出参契约——六规则对象映射（PM 定稿）+ 黑名单口径，绝无持仓明细", async () => {
   const r = await data.riskContext();
   assert.equal(r.ok, true);
   if (r.ok) {
-    // 六规则当前值（缺行回退默认）
-    const names = r.rules.map((x) => x.name).sort();
+    // 对象映射形态（PM 15:44 定稿：按规则名 key，每项 {enabled, params}，非数组）
+    assert.equal(Array.isArray(r.rules), false, "rules 必须是对象映射，不是数组");
+    const names = Object.keys(r.rules).sort();
     assert.deepEqual(names, [
       "anomaly_limit",
       "anomaly_surge",
@@ -393,9 +394,10 @@ test("SDK：riskContext 出参契约——六规则 + 黑名单口径，绝无�
       "sector_exposure",
       "single_position",
     ]);
-    for (const rule of r.rules) {
-      assert.equal(typeof rule.enabled, "boolean");
-      assert.equal(typeof rule.params, "object");
+    for (const name of names) {
+      const item = r.rules[name]!;
+      assert.equal(typeof item.enabled, "boolean");
+      assert.equal(typeof item.params, "object");
     }
     // 黑名单口径（契约 §9）
     assert.equal(r.blacklist.st, true);
@@ -403,7 +405,19 @@ test("SDK：riskContext 出参契约——六规则 + 黑名单口径，绝无�
     assert.equal(r.blacklist.bse, true);
     // 绝无持仓明细（PM 定稿）：出参键集合必须精确
     const topKeys = Object.keys(r).sort();
-    assert.deepEqual(topKeys, ["blacklist", "ok", "rules"], "riskContext 出参不得出现持仓明细字段");
+    assert.deepEqual(topKeys, ["blacklist", "degraded", "ok", "rules"], "riskContext 出参不得出现持仓明细字段");
+    assert.equal(r.degraded, false, "读取成功应 degraded:false");
+  }
+});
+
+test("SDK：riskContext 规则不可得 → 显式降级（表缺失/库未开 ≠ 无规则，首席官定稿）", async () => {
+  // listRiskRules(db = getDb()) 调用时求值：closeDb 后 getDb 抛错 → 进 data.riskContext 降级分支
+  closeDb();
+  const r = await data.riskContext();
+  assert.equal(r.ok, false, "读不到规则必须显式降级，绝不空规则当无规则");
+  if (!r.ok) {
+    assert.equal(r.degraded, true);
+    assert.match(r.reason, /risk_rules 规则不可得/);
   }
 });
 
@@ -521,15 +535,69 @@ test("SDK：klines 本地不足时按需 sync（替身注入）+ 同步失败不
   const r = await data.klines("SH600519", { count: 3, fetchKlines: async () => rows });
   assert.equal(r.ok, true);
   if (r.ok) {
+    assert.equal(r.degraded, false, "同步成功应 degraded:false");
     assert.equal(r.rows.length, 3);
     assert.equal(r.rows[0]!.date, "2026-01-05");
   }
 
   // sync 失败（非法代码不会到这；这里用空数据源触发 502）→ 本地已有数据时降级返回 + 不虚造
+  // 部分行降级分支（PM 复检定稿）：本地有行 + 同步失败 → ok:true + degraded:true + reason
   const r2 = await data.klines("SH600519", { count: 1600, fetchKlines: async () => [] });
-  assert.equal(r.ok, true);
+  assert.equal(r2.ok, true, "本地有行同步失败：部分行返回（不虚造也不空手）");
   if (r2.ok) {
+    assert.equal(r2.degraded, true, "同步失败必须显式 degraded:true（数据可能过期/不完整）");
+    assert.match(r2.reason ?? "", /同步失败/);
     assert.equal(r2.rows.length, 3, "本地已有 3 根：同步空数据不覆盖不虚造");
+  }
+});
+
+// ---------------------------------------------------------------------------
+// klines 同步失败降级三分支（PM 复检定稿：部分行 degraded / 无行 ok:false / 成功 degraded:false）
+// ---------------------------------------------------------------------------
+
+test("SDK：klines 同步失败降级——本地 0 行 + 同步失败 → ok:false + degraded:true（绝不空成功）", async () => {
+  // 空库：本地无行，替身空数据触发 502 → 无可用行
+  const r = await data.klines("SH600519", { count: 5, fetchKlines: async () => [] });
+  assert.equal(r.ok, false, "本地 0 行且同步失败：必须 ok:false，不返回空成功");
+  if (!r.ok) {
+    assert.equal(r.degraded, true);
+    assert.equal(r.rows.length, 0);
+    assert.match(r.reason, /K线数据不可得/);
+    assert.match(r.reason, /同步失败/);
+  }
+});
+
+test("SDK：klines 同步失败降级——本地有部分行 + 同步失败 → ok:true + degraded:true + reason", async () => {
+  // 本地 2 根，请求 count=10（>本地）：触发同步，替身空数据失败 → 部分行降级返回
+  insertKline("SH600519", "2026-01-05", 10, { adjFactor: 1 });
+  insertKline("SH600519", "2026-01-06", 5, { adjFactor: 2 });
+  const r = await data.klines("SH600519", { count: 10, fetchKlines: async () => [] });
+  assert.equal(r.ok, true, "本地有行同步失败：部分行返回不虚造不空手");
+  if (r.ok) {
+    assert.equal(r.degraded, true, "同步失败必须显式 degraded:true（消费方据此决定数据可用性）");
+    assert.match(r.reason ?? "", /同步失败.*返回本地存量/);
+    assert.equal(r.rows.length, 2);
+    assert.equal(r.rows[0]!.date, "2026-01-05");
+  }
+});
+
+// ---------------------------------------------------------------------------
+// sidecarGet 非法 env 降级（QA N4：URL 构造在 try 内）
+// ---------------------------------------------------------------------------
+
+test("SDK：sidecarGet 非法 AKSHARE_BASE_URL → 降级信封不抛 TypeError（QA N4）", async () => {
+  const saved = saveBase();
+  process.env.AKSHARE_BASE_URL = "not-a-valid-url";
+  try {
+    // 修复前：new URL 在 try 外抛 TypeError 绕过降级信封；修复后：URL 构造入 try 与网络错误同路降级
+    const r = await data.limitPool("20261215");
+    assert.equal(r.ok, false, "非法 env 应降级而非抛异常");
+    if (!r.ok) {
+      assert.equal(r.degraded, true);
+      assert.ok(r.reason.length > 0);
+    }
+  } finally {
+    restoreBase(saved);
   }
 });
 
