@@ -2,6 +2,7 @@ import type { KlineRow, KlineSyncResult, Kline } from "../shared/types.js";
 import { HttpError, normalizeCode } from "../shared/codes.js";
 import { getDb } from "./db.js";
 import { getKlines as fetchKlines } from "./quotes.js";
+import { akshare } from "./akshare.js";
 
 interface KlineDayRow {
   code: string;
@@ -127,15 +128,61 @@ export function getStoredKlines(code: string, limit = 500): KlineRow[] {
  * Pull day-K from stock-api and upsert into SQLite (incremental by (code, date)).
  * Rows with the same date are overwritten only when any OHLCV value changed.
  */
+/**
+ * 批1a收尾（M1）：K线同步成功后拉取同期复权因子并 upsert 到 adj_factor 列。
+ * - 因子获取/写入失败不炸K线同步：调用方 try/catch + 日志，因子列保持 NULL（原行为，数据不虚造）；
+ * - 因子序列与K线按日期对齐：只有库内已有该 (code, date) 行才写因子（不凭因子造K线行）；
+ * - qfq_price 预计算列本批不回填（保持 NULL，取数时按因子现算，理由见 applyAdjust 注释：
+ *   qfq 价随新除权事件整体平移，预计算值会随未来除权整体失效，存储无增量价值）；
+ * - 拉取窗口：以库内该股最早日期为 start（不带 end，让侧车锚定到最新因子）；
+ *   无本地行时跳过（不拉）。
+ */
+export async function syncAdjustFactors(
+  code: string,
+): Promise<{ updated: number } | { skipped: string }> {
+  const db = getDb();
+  const range = db
+    .prepare("SELECT MIN(date) AS start, MAX(date) AS end FROM kline_day WHERE code = ?")
+    .get(code) as { start: string | null; end: string | null };
+  if (!range.start) return { skipped: "no-local-klines" };
+
+  const r = await akshare.fetchFactor(code, { start: range.start });
+  if (!r.ok) return { skipped: r.reason };
+  if (r.records.length === 0) return { skipped: "no-factor-rows" };
+
+  const byDate = new Map<string, number>();
+  for (const rec of r.records) {
+    if (rec && typeof rec.date === "string" && Number.isFinite(rec.adjFactor) && rec.adjFactor > 0) {
+      byDate.set(rec.date, rec.adjFactor);
+    }
+  }
+  if (byDate.size === 0) return { skipped: "no-valid-factor-rows" };
+
+  const now = new Date().toISOString();
+  const updateStmt = db.prepare(
+    "UPDATE kline_day SET adj_factor = ?, updated_at = ? WHERE code = ? AND date = ?",
+  );
+  let updated = 0;
+  const tx = db.transaction(() => {
+    for (const [date, factor] of byDate) {
+      const res = updateStmt.run(factor, now, code, date);
+      updated += res.changes;
+    }
+  });
+  tx();
+  return { updated };
+}
+
 export async function syncKlines(
   code: string,
-  options: { count?: number } = {},
+  options: { count?: number; /** 测试注入：日K数据源替身（默认真实 stock-api） */ fetchKlines?: typeof fetchKlines } = {},
 ): Promise<KlineSyncResult> {
   const norm = normalizeCode(code);
   if (!norm) throw new HttpError(400, `无效的股票代码：${code}`);
   const count = Math.min(Math.max(options.count ?? 120, 1), 800);
 
-  const fetchedRows: Kline[] = await fetchKlines(norm.code, { period: "day", count });
+  const fetchKlinesFn = options.fetchKlines ?? fetchKlines;
+  const fetchedRows: Kline[] = await fetchKlinesFn(norm.code, { period: "day", count });
   if (!Array.isArray(fetchedRows) || fetchedRows.length === 0) {
     throw new HttpError(502, `日K获取失败：${norm.code}（数据源未返回数据）`);
   }
@@ -191,6 +238,17 @@ export async function syncKlines(
   });
   tx();
 
+  // 批1a收尾（M1）：同步成功后拉取同期复权因子回填 adj_factor（缓存写入语义与K线解耦）。
+  // 因子获取/写入失败只记日志，绝不炸K线同步主链路（因子列保持 NULL 原行为）。
+  let factorNote: string | null = null;
+  try {
+    const fr = await syncAdjustFactors(norm.code);
+    factorNote = "updated" in fr ? `updated:${fr.updated}` : `skipped:${fr.skipped.slice(0, 120)}`;
+  } catch (err) {
+    factorNote = `error:${String((err as Error).message ?? err).slice(0, 120)}`;
+    console.error(`[klines] 复权因子回填失败（不影响K线同步）：${norm.code} ${factorNote}`);
+  }
+
   const range = db
     .prepare("SELECT MIN(date) AS start, MAX(date) AS end FROM kline_day WHERE code = ?")
     .get(norm.code) as { start: string | null; end: string | null };
@@ -203,5 +261,6 @@ export async function syncKlines(
     latestDate: range.end ?? null,
     rangeStart: range.start ?? null,
     rangeEnd: range.end ?? null,
+    factorNote,
   };
 }

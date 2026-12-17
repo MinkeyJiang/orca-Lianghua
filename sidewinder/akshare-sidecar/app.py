@@ -14,9 +14,9 @@ from __future__ import annotations
 import logging
 import threading
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from functools import lru_cache
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import pandas as pd
 from fastapi import FastAPI, Query
@@ -627,6 +627,252 @@ def _get_spot_cached() -> Dict[str, Any]:
         event.set()
         with _SPOT_INFLIGHT_LOCK:
             _SPOT_INFLIGHT = None
+
+
+# ---------------------------------------------------------------------------
+# Adjust factors (batch 1a wiring, M1): per-code factor series derived from
+# the Tencent daily-kline source. akshare 1.18.88 probe (see
+# probe_akshare_factors.py): stock_zh_a_hist_tx supports adjust=qfq over the
+# same window as adjust="" (raw), so the per-day ratio raw/qfq closes recovers
+# the cumulative forward factor. The eastmoney stock_zh_a_hist endpoint is
+# unreachable from this deployment (connection reset, probed 2026-12-17) and
+# has no direct factor API either, so the tx source is the working choice.
+# Factor series are derived, then anchored to list day = 1 (hf convention of
+# applyAdjust on the Node side); the first row of the window only yields a
+# ratio, not an anchor, so we fetch a fixed lookback window that predates any
+# realistic sync start and rescale.
+# ---------------------------------------------------------------------------
+
+FACTORS_TTL = 3600.0  # seconds; factor series change only on ex-dividend days
+_FACTORS_CACHE: Dict[str, Dict[str, Any]] = {}
+_FACTORS_CACHE_LOCK = threading.Lock()
+_FACTORS_INFLIGHT: Dict[str, threading.Event] = {}
+_FACTORS_INFLIGHT_LOCK = threading.Lock()
+
+# Fetch window for factor derivation: 40 years back from today covers any
+# A-share listing date, making the first row the list-day anchor (factor 1).
+_FACTORS_LOOKBACK_DAYS = 14600
+
+
+def _factors_today_yyyymmdd() -> str:
+    return datetime.now().strftime("%Y%m%d")
+
+
+def _factors_window() -> Tuple[str, str]:
+    end = _factors_today_yyyymmdd()
+    start = (datetime.now() - timedelta(days=_FACTORS_LOOKBACK_DAYS)).strftime("%Y%m%d")
+    return start, end
+
+
+def _raw_to_prefixed(code: str) -> Optional[str]:
+    """Accept SH600519 / 600519 / sh600519, return the 6-digit raw code used
+    by the tx source, plus the normalized prefixed code. None if unparsable."""
+    digits = "".join(ch for ch in str(code or "") if ch.isdigit())
+    if not digits or len(digits) > 6:
+        return None
+    return digits.zfill(6)
+
+
+def _prefixed_from_digits(digits: str) -> str:
+    """Mirror _normalize_code prefixing for a pure 6-digit string."""
+    if digits.startswith(("6", "5", "9")):
+        return f"SH{digits}"
+    if digits.startswith(("4", "8")):
+        return f"BJ{digits}"
+    return f"SZ{digits}"
+
+
+def _clean_day_str(raw: Any) -> Optional[str]:
+    """Upstream date cell -> YYYY-MM-DD string, or None if unparsable."""
+    if isinstance(raw, str) and len(raw) >= 10 and raw[4] == "-":
+        return raw[:10]
+    try:
+        ts = pd.to_datetime(raw)
+        if pd.isna(ts):
+            return None
+        return ts.strftime("%Y-%m-%d")
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _to_float_or_none(raw: Any) -> Optional[float]:
+    value = _clean_value(raw)
+    if value is None:
+        return None
+    try:
+        out = float(value)
+    except (TypeError, ValueError):
+        return None
+    return out if out == out and out not in (float("inf"), float("-inf")) else None  # noqa: PLR0124
+
+
+def _derive_factors_frame(raw: pd.DataFrame, qfq: pd.DataFrame) -> List[Dict[str, Any]]:
+    """Derive {date, adj_factor} rows from the raw and qfq daily frames.
+
+    The tx qfq series is anchored at the provider's latest day, so per day
+    raw/qfq = F(now)/F(day) (decreasing in time). The hf convention on the
+    Node side needs list-day-anchored factors (first = 1, rising on each
+    ex-div event), which is ratio(first)/ratio(day): with a lookback window
+    that reaches the listing day, F(first) = 1 and this recovers F exactly.
+    Numeric check (10-send-10 event): raw [10, 5], true F [1, 2], qfq [5, 5]
+    -> ratios [2, 1] -> factors [2/2, 2/1] = [1, 2]. Rows missing from
+    either frame or with unusable closes are skipped (no fabrication).
+    """
+    if raw is None or qfq is None or len(raw) == 0 or len(qfq) == 0:
+        return []
+    qfq_by_date: Dict[str, float] = {}
+    for record in qfq.to_dict(orient="records"):
+        day = _clean_day_str(record.get("date"))
+        close = _to_float_or_none(record.get("close"))
+        if day and close is not None and close > 0:
+            qfq_by_date[day] = close
+    ratios: List[Tuple[str, float]] = []
+    for record in raw.to_dict(orient="records"):
+        day = _clean_day_str(record.get("date"))
+        close = _to_float_or_none(record.get("close"))
+        if not day or close is None or close <= 0:
+            continue
+        qfq_close = qfq_by_date.get(day)
+        if qfq_close is None or qfq_close <= 0:
+            continue
+        ratios.append((day, close / qfq_close))
+    if not ratios:
+        return []
+    anchor = ratios[0][1]
+    if not anchor or anchor <= 0:
+        return []
+    out: List[Dict[str, Any]] = []
+    for day, ratio in ratios:
+        out.append({"date": day, "adj_factor": round(anchor / ratio, 6)})
+    return out
+
+
+def _fetch_factors(code: str) -> Dict[str, Any]:
+    """Call the upstream tx source twice (raw + qfq) and derive the factor
+    series. Raises on failure; the endpoint translates that into degrade."""
+    digits = _raw_to_prefixed(code)
+    if digits is None:
+        raise ValueError(f"invalid code param: {code!r}")
+    start, end = _factors_window()
+    symbol = f"sh{digits}" if digits.startswith(("6", "5", "9")) else f"sz{digits}"
+
+    def fetch(adjust: str) -> pd.DataFrame:
+        return _call_akshare(
+            lambda: ak.stock_zh_a_hist_tx(
+                symbol=symbol, start_date=start, end_date=end, adjust=adjust
+            )
+        )
+
+    raw_df = fetch("")
+    qfq_df = fetch("qfq")
+    factors = _derive_factors_frame(raw_df, qfq_df)
+    if not factors:
+        raise RuntimeError("upstream akshare failed: empty factor series")
+    return {
+        "count": len(factors),
+        "factors": factors,
+        "code": _prefixed_from_digits(digits),
+    }
+
+
+def _get_factors_cached(code: str) -> Dict[str, Any]:
+    """Factors with per-code TTL cache + single-flight, /spot style."""
+    norm = _prefixed_from_digits(_raw_to_prefixed(code) or "")
+    now = time.time()
+    with _FACTORS_CACHE_LOCK:
+        entry = _FACTORS_CACHE.get(norm)
+        if entry is not None and (now - entry["ts"]) < FACTORS_TTL:
+            return entry["data"]
+
+    global _FACTORS_INFLIGHT
+    with _FACTORS_INFLIGHT_LOCK:
+        event = _FACTORS_INFLIGHT.get(norm)
+        if event is not None:
+            follower = True
+        else:
+            event = threading.Event()
+            _FACTORS_INFLIGHT[norm] = event
+            follower = False
+
+    if follower:
+        # Wait for the leader, then serve cache; if the leader failed and
+        # cached nothing, degrade explicitly (never fabricate ok:true).
+        event.wait(timeout=(AK_TIMEOUT + 5.0) * (AK_RETRIES + 1) * 4)
+        with _FACTORS_CACHE_LOCK:
+            entry = _FACTORS_CACHE.get(norm)
+        if entry is not None:
+            return entry["data"]
+        raise RuntimeError(
+            "single-flight wait timeout: leader fetch failed or is still running, no factor series available"
+        )
+
+    try:
+        result = _fetch_factors(code)
+        with _FACTORS_CACHE_LOCK:
+            _FACTORS_CACHE[norm] = {"ts": time.time(), "data": result}
+        return result
+    finally:
+        event.set()
+        with _FACTORS_INFLIGHT_LOCK:
+            _FACTORS_INFLIGHT.pop(norm, None)
+
+
+def _factors_start_ok(start: Optional[str]) -> bool:
+    """start param must be YYYY-MM-DD or absent."""
+    if start is None or start == "":
+        return True
+    try:
+        datetime.strptime(start, "%Y-%m-%d")
+        return True
+    except ValueError:
+        return False
+
+
+def _factors_end_ok(end: Optional[str]) -> bool:
+    if end is None or end == "":
+        return True
+    try:
+        datetime.strptime(end, "%Y-%m-%d")
+        return True
+    except ValueError:
+        return False
+
+
+def _filter_factors_window(
+    factors: List[Dict[str, Any]], start: Optional[str], end: Optional[str]
+) -> List[Dict[str, Any]]:
+    """Optional inclusive [start, end] filter on the derived series."""
+    if not start and not end:
+        return factors
+    return [
+        row
+        for row in factors
+        if (not start or row["date"] >= start) and (not end or row["date"] <= end)
+    ]
+
+
+@app.get("/api/factors")
+def factors(
+    code: str = Query(..., description="Stock code, e.g. SH600519 or 600519"),
+    start: Optional[str] = Query(None, description="Optional start date, YYYY-MM-DD (inclusive)"),
+    end: Optional[str] = Query(None, description="Optional end date, YYYY-MM-DD (inclusive)"),
+):
+    """Per-code adjust-factor series {date, adj_factor} (list day anchored to 1).
+
+    Degrades like every other endpoint: upstream failure -> 503 {ok:false}.
+    """
+    if _raw_to_prefixed(code) is None:
+        return degraded_response(f"invalid code param, expected 6-digit A-share code: {code!r}", 400)
+    if not _factors_start_ok(start) or not _factors_end_ok(end):
+        return degraded_response(
+            f"invalid start/end param, expected YYYY-MM-DD: start={start!r} end={end!r}", 400
+        )
+    try:
+        data = _get_factors_cached(code)
+    except Exception as exc:  # noqa: BLE001 - degrade, never 500 on upstream
+        return degraded_response(f"upstream akshare failed: {exc}")
+    rows = _filter_factors_window(data["factors"], start or None, end or None)
+    return ok_response({"count": len(rows), "factors": rows, "code": data["code"]})
 
 
 @app.get("/spot")
