@@ -11,7 +11,7 @@ import type Database from "better-sqlite3";
  */
 
 /** 当前 schema 目标版本（新增迁移时递增，并在 MIGRATIONS 追加对应步骤） */
-export const TARGET_SCHEMA_VERSION = 6;
+export const TARGET_SCHEMA_VERSION = 7;
 
 type MigrationStep = {
   version: number;
@@ -228,8 +228,35 @@ const v6: MigrationStep = {
   },
 };
 
+/**
+ * v7：盘后推送表（v2阶段3批3c，M8 盘后推送）。
+ * - push_messages：盘后速递内容物化快照（发送时生成并存库，随后续数据变化不再更新）；
+ * - UNIQUE(date)：每个交易日最多一条快照（定时路径当日去重；手动 force 重建覆盖）；
+ * - read：0 未读 / 1 已读，未读时看板首页顶部通知条展示；
+ * - 幂等：CREATE TABLE IF NOT EXISTS + IF NOT EXISTS 索引，重复执行不报错不重复变更。
+ */
+const v7: MigrationStep = {
+  version: 7,
+  name: "postclose-push-table",
+  up: (d) => {
+    d.exec(`
+      CREATE TABLE IF NOT EXISTS push_messages (
+        id       INTEGER PRIMARY KEY AUTOINCREMENT,
+        date     TEXT    NOT NULL,
+        title    TEXT    NOT NULL,
+        body     TEXT    NOT NULL,
+        sent_at  TEXT    NOT NULL,
+        read     INTEGER NOT NULL DEFAULT 0,
+        UNIQUE (date)
+      );
+      CREATE INDEX IF NOT EXISTS idx_push_messages_read ON push_messages (read);
+      CREATE INDEX IF NOT EXISTS idx_push_messages_date ON push_messages (date DESC);
+    `);
+  },
+};
+
 /** 按版本号升序排列的迁移步骤 */
-const MIGRATIONS: MigrationStep[] = [v1, v2, v3, v4, v5, v6];
+const MIGRATIONS: MigrationStep[] = [v1, v2, v3, v4, v5, v6, v7];
 
 /**
  * 执行迁移：从 user_version 逐级推进到 TARGET_SCHEMA_VERSION。
