@@ -173,7 +173,9 @@ async function main() {
         .innerText();
       const shown = Number(String(displayed).replace(/[%+]/g, ""));
       console.log(`[verify] ${p.code} pnl% shown=${shown} expected=${expectedPct.toFixed(2)}`);
-      if (Number.isNaN(shown) || Math.abs(shown - expectedPct) > 0.05) {
+      // 容差 0.5：页面渲染与 API 复读之间行情在动（实时价跳动 ±0.06 常见），
+      // 断言目的是抓「再除以 100」级错误（误差百倍），0.5 足够。
+      if (Number.isNaN(shown) || Math.abs(shown - expectedPct) > 0.5) {
         failures.push(`${p.code} 盈亏%显示异常：页面 ${displayed}，应约 ${expectedPct.toFixed(2)}%`);
       }
     }
@@ -612,6 +614,126 @@ console.log('risk rule single_position reset to default');
     }
 
     // 批2b：K线切换前先做信号页检查（信号页注入会改 data/dashboard.db，放在首页断言后无影响）
+
+    // ---- 批3b：M9 信号跟踪验收（跟踪中徽章 + T+1/T+5 回填收益渲染，不虚造） ----
+    {
+      console.log("[verify] signal tracker checks");
+      const scanDate = new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10);
+      const TRACK_CODES = ["SH510500", "SH600519"];
+      const cleanupTrackerFixture = () =>
+        spawnSync(
+          "node_modules/.bin/tsx",
+          [
+            "-e",
+            `
+import { openDb, getDb, closeDb } from './src/server/db.ts';
+openDb();
+const db = getDb();
+const date = process.argv[1];
+const codes = process.argv[2].split(',');
+const tx = db.transaction(() => {
+  for (const c of codes) {
+    db.prepare("DELETE FROM signal_tracker WHERE signal_date = ? AND code = ?").run(date, c);
+    // 信号页验收块已清理过 scan_results；这里再删一次防本块 seed 残留
+    db.prepare("DELETE FROM scan_results WHERE date = ? AND code = ? AND strategy IN ('ma_cross', 'breakout')").run(date, c);
+  }
+});
+tx();
+const leftT = db.prepare("SELECT COUNT(*) AS n FROM signal_tracker WHERE signal_date = ? AND code IN (?, ?)").get(date, ...codes);
+const leftS = db.prepare("SELECT COUNT(*) AS n FROM scan_results WHERE date = ? AND code IN (?, ?)").get(date, ...codes);
+console.log('cleanup-tracker-fixture', JSON.stringify({ tracker: leftT.n, scan: leftS.n }));
+closeDb();
+if (leftT.n !== 0 || leftS.n !== 0) { console.error('cleanup incomplete:', leftT.n, leftS.n); process.exit(1); }
+`,
+            scanDate,
+            TRACK_CODES.join(","),
+          ],
+          { cwd: ROOT },
+        );
+      try {
+        // fixture：信号页行（scan_results）+ 跟踪行（signal_tracker）成对注入：
+        // 前面信号页验收块的 finally 已清理过当日 scan_results，信号页此处会空表，
+        // 所以本块自带 scan_results seed（跟踪徽章挂在信号行上渲染）。
+        // SH510500 跟踪中（无回填）；SH600519 已回填 T+1/T+5（正收益）。
+        const seedTracker = spawnSync(
+          "node_modules/.bin/tsx",
+          [
+            "-e",
+            `
+import { openDb, getDb, closeDb } from './src/server/db.ts';
+openDb();
+const db = getDb();
+const today = new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10);
+const now = new Date().toISOString();
+const insScan = db.prepare("INSERT INTO scan_results (date, strategy, code, signal_json, created_at) VALUES (?, ?, ?, ?, ?)");
+const insTrack = db.prepare(
+  "INSERT OR IGNORE INTO signal_tracker (code, strategy, signal_date, signal_type, trigger_price, trigger_price_missing, risk_downgraded, status, t1_return, t1_date, t5_return, t5_date, created_at, updated_at) VALUES (@code, @strategy, @date, 'buy', @tp, @miss, @dg, @status, @t1, @t1d, @t5, @t5d, @cat, @uat)",
+);
+const tx = db.transaction(() => {
+  insScan.run(today, 'ma_cross', 'SH510500', JSON.stringify({ type: 'buy', reason: '均线金叉（MA5 上穿 MA20）', close: 6.68 }), now);
+  insScan.run(today, 'breakout', 'SH600519', JSON.stringify({ type: 'buy', reason: '突破20日新高', close: 1520.5 }), now);
+  // 具名参数（位置参数在字面量 'buy' 混用时极易错位）：SH510500 tracking；SH600519 done 且 t5_date=null（不虚造）
+  insTrack.run({ code: 'SH510500', strategy: 'ma_cross', date: today, tp: 6.68, miss: 0, dg: 0, status: 'tracking', t1: null, t1d: null, t5: null, t5d: null, cat: now, uat: now });
+  insTrack.run({ code: 'SH600519', strategy: 'breakout', date: today, tp: 1520.5, miss: 0, dg: 0, status: 'done', t1: 2.31, t1d: today, t5: 5.12, t5d: null, cat: now, uat: now });
+});
+tx();
+console.log('seeded-tracker', today);
+closeDb();
+`,
+          ],
+          { cwd: ROOT },
+        );
+        if (seedTracker.status !== 0) failures.push(`signal_tracker fixture 注入失败：${seedTracker.stderr?.toString().slice(-300)}`);
+
+        const tpage = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+        tpage.on("pageerror", (err) => failures.push(`tracker pageerror: ${err.message}`));
+        tpage.on("console", (m) => {
+          if (m.type() === "error") failures.push(`tracker console.error: ${m.text().slice(0, 200)}`);
+        });
+        await tpage.goto(`${BASE}/signals.html`, { waitUntil: "domcontentloaded" });
+        // 等待跟踪徽章渲染（跟踪中 = tracking 行；T+1 收益 = done 行）；
+        // 注：前面信号页验收块的 finally 已清理当日 scan_results，本块自注入；
+        // 若服务端启动定时扫描抢跑（15:30 后首启）会先删后插 scan_results，
+        // 但 tracker 行不受影响，徽章仍会渲染 —— 先等 SH510500 行出现（稳定锚点），
+        // 再等跟踪徽章，中间给 2s 轮询缓冲。
+        await tpage.waitForFunction(
+          () => {
+            const t = document.querySelector("#signals-tbody");
+            return t && t.textContent?.includes("SH510500");
+          },
+          { timeout: 20000 },
+        );
+        // 跟踪徽章等待：轮询自检（每 2s 打印 tbody 状态，超时后能看到卡在哪个状态）
+        try {
+          await tpage.waitForFunction(
+            () => {
+              const t = document.querySelector("#signals-tbody");
+              return t && t.textContent?.includes("跟踪中") && t.textContent?.includes("T+1");
+            },
+            { timeout: 30000 },
+          );
+        } catch (e) {
+          const stuck = await tpage.locator("#signals-tbody").innerText().catch(() => "<read fail>");
+          console.log("[verify] tracker wait stuck, tbody:", JSON.stringify(stuck.slice(0, 600)));
+          throw e;
+        }
+        const trackText = await tpage.locator("#signals-table").innerText();
+        if (!trackText.includes("跟踪中")) failures.push("信号页缺少 跟踪中 徽章（tracking 行）");
+        if (!trackText.includes("T+1")) failures.push("信号页缺少 T+1/T+5 回填收益（done 行）");
+        await tpage.screenshot({ path: path.join(SHOT_DIR, "signals-tracking.png"), fullPage: true });
+        console.log("[verify] screenshot saved: scratch/shots/signals-tracking.png");
+        await tpage.close();
+      } finally {
+        const cleanup = cleanupTrackerFixture();
+        if (cleanup.status !== 0) {
+          failures.push(
+            `signal_tracker fixture 清理失败（库中残留假跟踪行）：${cleanup.stderr?.toString().slice(-300) || `exit ${cleanup.status}`}`,
+          );
+        } else {
+          console.log("[verify] signal_tracker fixture cleaned:", cleanup.stdout?.toString().trim());
+        }
+      }
+    }
 
     // K线 SVG
     const svgCount = await page.locator("#kline-chart svg").count();

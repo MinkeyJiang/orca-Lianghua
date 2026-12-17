@@ -58,6 +58,11 @@ export async function getSpotSnapshot(): Promise<SpotSnapshot | { ok: false; deg
     count: r.stocks.length,
     stocks: r.stocks,
   };
+  if (snap.stocks.length === 0) {
+    // 批3b N2：全市场快照不可能合理地为空 —— ok:true 空快照视为无效数据，
+    // 不写入缓存（避免后续 TTL 内把「空」当有效数据），降级提示正常显出。
+    return { ok: false, degraded: true, reason: "侧车返回空快照（疑似数据异常），未缓存" };
+  }
   cache = { at: now, result: snap };
   return snap;
 }

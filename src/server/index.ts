@@ -25,6 +25,7 @@ import {
 import { getSpotRank } from "./spot.js";
 import { listAnomalies } from "./anomaly.js";
 import { listRiskRules, updateRiskRule } from "./risk.js";
+import { listTrackerRows, trackerSummary } from "./signal-tracker.js";
 
 /**
  * 真实日历日校验（D1 修复，批2e）：YYYY-MM-DD 且经 Date.parse 回写比对一致。
@@ -341,6 +342,39 @@ export function createApp(
         return;
       }
       res.json(listAnomalies(dateRaw || undefined));
+    }),
+  );
+
+  // ---------- M9 信号跟踪（批3b） ----------
+  // GET /api/signals/track?date=&limit=：跟踪清单（T+1/T+5 回填态 + 状态标注，数据不虚造）
+  app.get(
+    "/api/signals/track",
+    wrap(async (req, res) => {
+      const dateRaw = String(req.query.date ?? "").trim();
+      if (dateRaw && !isValidCalendarDate(dateRaw)) {
+        res.status(400).json({ error: `非法的 date 参数：${dateRaw}（应为真实存在的日期，YYYY-MM-DD）` });
+        return;
+      }
+      const limitRaw = Number(req.query.limit);
+      const limit = Number.isFinite(limitRaw) && req.query.limit != null && String(req.query.limit).trim() !== ""
+        ? limitRaw
+        : undefined;
+      const results = listTrackerRows(dateRaw || undefined, limit);
+      res.json({ date: dateRaw || null, count: results.length, results });
+    }),
+  );
+
+  // GET /api/signals/track/summary?date=：跟踪汇总（总数/tracking/done/T+1、T+5 胜率，
+  // 胜率分母=已回填数，样本不足显式 note 说明，不虚造）
+  app.get(
+    "/api/signals/track/summary",
+    wrap(async (req, res) => {
+      const dateRaw = String(req.query.date ?? "").trim();
+      if (dateRaw && !isValidCalendarDate(dateRaw)) {
+        res.status(400).json({ error: `非法的 date 参数：${dateRaw}（应为真实存在的日期，YYYY-MM-DD）` });
+        return;
+      }
+      res.json(trackerSummary(dateRaw || undefined));
     }),
   );
 

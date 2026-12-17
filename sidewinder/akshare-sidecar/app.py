@@ -605,12 +605,18 @@ def _get_spot_cached() -> Dict[str, Any]:
 
     if follower:
         # Another request is fetching; wait (bounded by AK_TIMEOUT*retries
-        # plus slack) and serve whatever lands in the cache.
+        # plus slack) and serve whatever lands in the cache. If the leader
+        # failed without caching anything (N2 fix, batch 3b), we must NOT
+        # answer ok:true with an empty snapshot — that would look like valid
+        # "no stocks" data downstream. Degrade with an explicit reason instead:
+        # raise, so /spot converts it to a degraded_response (ok:false).
         event.wait(timeout=(AK_TIMEOUT + 5.0) * (AK_RETRIES + 1))
         data = _SPOT_CACHE["data"]
         if data is not None:
             return data
-        return {"count": 0, "stocks": []}
+        raise RuntimeError(
+            "single-flight wait timeout: leader fetch failed or is still running, no fresh spot snapshot available"
+        )
 
     try:
         result = _fetch_spot()

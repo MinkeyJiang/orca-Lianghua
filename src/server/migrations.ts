@@ -11,7 +11,7 @@ import type Database from "better-sqlite3";
  */
 
 /** 当前 schema 目标版本（新增迁移时递增，并在 MIGRATIONS 追加对应步骤） */
-export const TARGET_SCHEMA_VERSION = 5;
+export const TARGET_SCHEMA_VERSION = 6;
 
 type MigrationStep = {
   version: number;
@@ -190,8 +190,46 @@ const v5: MigrationStep = {
   },
 };
 
+/**
+ * v6：信号跟踪表（v2阶段3批3b，M9 信号跟踪 + 触发后表现）。
+ * - signal_tracker：登记 scan_results 当日产生的买入信号（含被风控降级 riskDowngraded），
+ *   回填 T+1/T+5 收盘相对 trigger_price 涨跌幅（交易日序取 kline_day 实际K线，停牌顺延）；
+ * - status：tracking（等待回填/数据不足）/ done（T+5 已回填或已可结算）；
+ *   trigger_price 缺失时显式 trigger_price_missing=1，绝不虚造；
+ * - 幂等：CREATE TABLE IF NOT EXISTS；同 code+date+strategy 唯一（UNIQUE 索引），
+ *   登记用 INSERT OR IGNORE（重跑扫描不重复登记）。
+ */
+const v6: MigrationStep = {
+  version: 6,
+  name: "signal-tracker-table",
+  up: (d) => {
+    d.exec(`
+      CREATE TABLE IF NOT EXISTS signal_tracker (
+        id                    INTEGER PRIMARY KEY AUTOINCREMENT,
+        code                  TEXT    NOT NULL,
+        strategy              TEXT    NOT NULL,
+        signal_date           TEXT    NOT NULL,
+        signal_type           TEXT    NOT NULL DEFAULT 'buy',
+        trigger_price         REAL,
+        trigger_price_missing INTEGER NOT NULL DEFAULT 0,
+        risk_downgraded       INTEGER NOT NULL DEFAULT 0,
+        status                TEXT    NOT NULL DEFAULT 'tracking',
+        t1_return             REAL,
+        t1_date               TEXT,
+        t5_return             REAL,
+        t5_date               TEXT,
+        created_at            TEXT    NOT NULL,
+        updated_at            TEXT    NOT NULL,
+        UNIQUE (code, signal_date, strategy)
+      );
+      CREATE INDEX IF NOT EXISTS idx_signal_tracker_date ON signal_tracker (signal_date DESC);
+      CREATE INDEX IF NOT EXISTS idx_signal_tracker_status ON signal_tracker (status);
+    `);
+  },
+};
+
 /** 按版本号升序排列的迁移步骤 */
-const MIGRATIONS: MigrationStep[] = [v1, v2, v3, v4, v5];
+const MIGRATIONS: MigrationStep[] = [v1, v2, v3, v4, v5, v6];
 
 /**
  * 执行迁移：从 user_version 逐级推进到 TARGET_SCHEMA_VERSION。

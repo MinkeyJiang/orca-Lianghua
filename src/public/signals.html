@@ -211,6 +211,25 @@
       const [label, cls] = map[type] ?? [String(type ?? "—"), "info"];
       return `<span class="badge ${cls}">${esc(label)}</span><div class="pos-name">${esc(reason ?? "")}</div>`;
     }
+    /** T+1/T+5 收益展示（null = 未回填 → 不虚造，显示「进行中」） */
+    function trackBadge(tr) {
+      if (!tr) return "";
+      const parts = [];
+      if (tr.riskDowngraded) parts.push(`<span class="badge danger">风控降级</span>`);
+      if (tr.status === "tracking") {
+        parts.push(`<span class="badge purple">跟踪中</span>`);
+      } else {
+        const fmt = (v) => {
+          if (v == null) return "—";
+          const n = Number(v);
+          const cls = n > 0 ? "up" : n < 0 ? "down" : "muted";
+          return `<span class="${cls}">${n > 0 ? "+" : ""}${n.toFixed(2)}%</span>`;
+        };
+        parts.push(`<span class="badge purple" title="T+1/T+5 实际交易日收盘收益（未回填显示 —）">T+1 ${fmt(tr.t1Return)} / T+5 ${fmt(tr.t5Return)}</span>`);
+      }
+      if (tr.triggerPriceMissing) parts.push(`<span class="badge">信号价缺失</span>`);
+      return parts.length ? `<div>${parts.join("")}</div>` : "";
+    }
     function strategyLabel(s) {
       const map = { ma_cross: "均线金叉/死叉", breakout: "突破20日新高" };
       return map[s] ?? esc(s ?? "—");
@@ -237,15 +256,33 @@
           tbody.innerHTML = `<tr><td colspan="5" class="empty-hint">该日期暂无扫描信号（未运行扫描或无信号触发）</td></tr>`;
           return;
         }
+        // M9（批3b）：并行拉跟踪态（signal_tracker），按 code+strategy 关联渲染；
+        // 跟踪接口故障降级为空标注（不影响信号列表本体，不虚造）。
+        let trackMap = new Map();
+        try {
+          const tRes = await fetch(`/api/signals/track?date=${encodeURIComponent(data.date)}&limit=500`);
+          if (tRes.ok) {
+            const tData = await tRes.json();
+            for (const t of Array.isArray(tData.results) ? tData.results : []) {
+              trackMap.set(`${t.code}|${t.strategy}`, t);
+            }
+          }
+        } catch {
+          // 降级：无跟踪标注
+        }
         tbody.innerHTML = rows
           .map(
-            (r) => `<tr data-code="${esc(r.code)}">
+            (r) => {
+              const tr = trackMap.get(`${r.code}|${r.strategy}`) ?? null;
+              const trackHtml = r.signal?.type === "buy" ? trackBadge(tr) : "";
+              return `<tr data-code="${esc(r.code)}">
               <td><a class="code-link" href="/?code=${encodeURIComponent(r.code)}">${esc(r.code)}</a></td>
-              <td>${signalBadge(r.signal?.type, r.signal?.reason)}</td>
+              <td>${signalBadge(r.signal?.type, r.signal?.reason)}${trackHtml}</td>
               <td>${strategyLabel(r.strategy)}</td>
               <td class="num">${r.signal?.close != null ? Number(r.signal.close).toFixed(2) : "—"}</td>
               <td class="num muted">${esc(fmtTime(r.createdAt))}</td>
-            </tr>`,
+            </tr>`;
+            },
           )
           .join("");
       } catch (e) {
