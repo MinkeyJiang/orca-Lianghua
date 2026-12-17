@@ -173,13 +173,21 @@ export async function syncAdjustFactors(
   return { updated };
 }
 
+/**
+ * K 线 count 上限（Q1 批调整）：
+ * - 契约上限 KLINE_MAX_COUNT=1600（src/server/quant/assetType.ts）：腾讯源单次实测硬上限 2001
+ *   （count=2000 返 2001 行，2001 起 param error），契约留余量定 1600；
+ * - 原值 800（v2 收官口径），同批提升以支撑策略团队 ≥1600 根回测窗口需求。
+ */
+export const SYNC_KLINES_MAX_COUNT = 1600;
+
 export async function syncKlines(
   code: string,
   options: { count?: number; /** 测试注入：日K数据源替身（默认真实 stock-api） */ fetchKlines?: typeof fetchKlines } = {},
 ): Promise<KlineSyncResult> {
   const norm = normalizeCode(code);
   if (!norm) throw new HttpError(400, `无效的股票代码：${code}`);
-  const count = Math.min(Math.max(options.count ?? 120, 1), 800);
+  const count = Math.min(Math.max(options.count ?? 120, 1), SYNC_KLINES_MAX_COUNT);
 
   const fetchKlinesFn = options.fetchKlines ?? fetchKlines;
   const fetchedRows: Kline[] = await fetchKlinesFn(norm.code, { period: "day", count });

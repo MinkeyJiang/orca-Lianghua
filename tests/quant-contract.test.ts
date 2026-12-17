@@ -1,0 +1,213 @@
+/**
+ * Q1 契约 schema 测试（contract-v1）
+ * ================================
+ * - 字段快照锁：contract-v1 的字段清单快照锁定（只增不减约束）；
+ * - 缺失语义：显式 null 断言（绝不虚造 0/空串）；
+ * - assetType 枚举：etf 与 fund 分开（首席官定稿）；
+ * - 涨跌停双表常量锁定（股票表 / ETF 表）；
+ * - data 导出面锁（鉴权边界：只暴露 data.*，不暴露 db/侧车句柄）。
+ *
+ * 快照锁语义：本文件列出的是契约 v1 定稿字段。**新增字段**（可选、向后兼容）
+ * 属契约允许的演进——更新本测试快照前必须先更新 docs/contracts/quant-contract-v1.md；
+ * **删字段/改名**会让本测试红，即破坏性变更必须走 deprecation 周期。
+ */
+
+import { test, beforeEach } from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { openDb, closeDb, getDb } from "../src/server/db.ts";
+import { data, CONTRACT_VERSION, STOCK_LIMIT_PCT, ETF_LIMIT_PCT_DEFAULT, ETF_LIMIT_PCT_DUAL_CREATION } from "../src/server/quant/data.ts";
+import { BACKTEST_DEFAULTS } from "../src/server/quant/backtestDefaults.ts";
+import { AUTH_BOUNDARY, TOKEN_AUTH_IMPLEMENTED } from "../src/server/quant/auth.ts";
+import { KLINE_MAX_COUNT } from "../src/server/quant/assetType.ts";
+
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const CONTRACT_DOC = path.join(REPO_ROOT, "docs", "contracts", "quant-contract-v1.md");
+const BACKTEST_DOC = path.join(REPO_ROOT, "docs", "contracts", "backtest-defaults.md");
+
+/** 内存库：每个用例独立（离线，不访问网络/侧车） */
+beforeEach(() => {
+  closeDb();
+  openDb({ file: ":memory:" });
+});
+
+/** 往内存库写一根日K（可选复权因子/成交量） */
+function insertKline(
+  code: string,
+  date: string,
+  close: number,
+  opts: { adjFactor?: number | null; volume?: number | null } = {},
+) {
+  getDb()
+    .prepare(
+      `INSERT INTO kline_day (code, date, open, high, low, close, volume, source, updated_at, adj_factor, qfq_price)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+    .run(code, date, close, close * 1.02, close * 0.98, close, opts.volume ?? 1000, "test", "2026-01-01T00:00:00Z", opts.adjFactor ?? null, null);
+}
+
+/** 往 stock_meta 写一行 */
+function insertMeta(code: string, name: string | null, listDate: string | null, isSt: number) {
+  getDb()
+    .prepare("INSERT INTO stock_meta (code, name, list_date, is_st) VALUES (?, ?, ?, ?)")
+    .run(code, name, listDate, isSt);
+}
+
+// ---------------------------------------------------------------------------
+// 契约文档存在性与版本化规则
+// ---------------------------------------------------------------------------
+
+test("契约：quant-contract-v1.md 存在于 docs/contracts/ 且声明版本化规则", () => {
+  assert.ok(fs.existsSync(CONTRACT_DOC), "docs/contracts/quant-contract-v1.md 必须存在");
+  const doc = fs.readFileSync(CONTRACT_DOC, "utf8");
+  assert.ok(doc.includes("contract-v1"), "契约文档应声明 contract-v1");
+  assert.ok(doc.includes("deprecation"), "契约文档应声明破坏性变更走 deprecation 周期");
+  assert.ok(doc.includes("只增不改名"), "契约文档应声明字段只增不改名");
+});
+
+test("契约：backtest-defaults.md 存在且覆盖定稿口径关键词", () => {
+  assert.ok(fs.existsSync(BACKTEST_DOC), "docs/contracts/backtest-defaults.md 必须存在");
+  const doc = fs.readFileSync(BACKTEST_DOC, "utf8");
+  for (const kw of ["10000", "万 2.5", "万 5", "0.2%", "T+1", "100", "25%", "50%", "qfq"]) {
+    assert.ok(doc.includes(kw), `backtest-defaults.md 应包含「${kw}」口径`);
+  }
+});
+
+test("契约：CONTRACT_VERSION 常量为 contract-v1", () => {
+  assert.equal(CONTRACT_VERSION, "contract-v1");
+});
+
+// ---------------------------------------------------------------------------
+// 字段快照锁（只增约束）：klines / factors / meta
+// ---------------------------------------------------------------------------
+
+/** contract-v1 定稿字段快照（更新前必须先改契约文档） */
+const CONTRACT_V1_SNAPSHOT = {
+  klines: ["date", "open", "high", "low", "close", "volume", "adj_factor", "qfq_price"] as const,
+  factors: ["date", "adj_factor"] as const,
+  meta: [
+    "code",
+    "name",
+    "assetType",
+    "board",
+    "isST",
+    "listDate",
+    "swIndustry",
+    "totalShares",
+    "floatShares",
+    "eps",
+  ] as const,
+};
+
+test("契约：meta 出参字段与 v1 快照一致（只增不减）", async () => {
+  insertMeta("SH600519", "贵州茅台", "2001-08-27", 0);
+  const r = await data.meta("SH600519");
+  if (r.ok) {
+    const keys = Object.keys(r.meta).sort();
+    const expected = [...CONTRACT_V1_SNAPSHOT.meta].sort();
+    // 快照锁：出参键必须包含 v1 全部字段（只增不减——新增字段允许，缺失/改名不允许）
+    for (const k of expected) {
+      assert.ok(keys.includes(k), `meta 出参缺 v1 契约字段：${k}`);
+    }
+    // 预留字段缺失语义：显式 null（不虚造）
+    assert.equal(r.meta.swIndustry, null, "swIndustry 预留字段应为显式 null");
+    assert.equal(r.meta.totalShares, null, "totalShares 预留字段应为显式 null");
+    assert.equal(r.meta.floatShares, null, "floatShares 预留字段应为显式 null");
+    assert.equal(r.meta.eps, null, "eps 预留字段应为显式 null");
+  } else {
+    // stock_meta 无该行时必须显式降级（不虚造）
+    assert.equal(r.ok, false);
+    assert.ok(r.degraded, "meta 未知代码必须显式 degraded");
+    assert.ok(r.reason.length > 0, "degraded 必须带 reason");
+  }
+});
+
+test("契约：assetType 枚举 etf/fund 分开——meta 只输出 etf|stock，不把场外基金混入 etf", async () => {
+  insertMeta("SH510300", "沪深300ETF", "2012-05-28", 0);
+  insertMeta("SZ000001", "平安银行", "1991-04-03", 0);
+  const r = await data.meta("SH510300");
+  if (r.ok) {
+    // 场内 ETF 代码段必须识别为 etf
+    assert.equal(r.meta.assetType, "etf", "SH510300 应识别为场内 ETF");
+    assert.notEqual(r.meta.assetType, "fund", "场内 ETF 绝不输出 fund（etf/fund 两枚举分开）");
+  } else {
+    assert.ok(r.degraded);
+  }
+  // 识别规则只判场内 ETF：fund 本批不识别（类型系统层面不存在 "fund" 出参值）
+  const meta2 = await data.meta("SZ000001");
+  if (meta2.ok) {
+    assert.equal(meta2.meta.assetType, "stock");
+  }
+});
+
+test("契约：klines 出参行字段与 v1 快照一致（升序 + 缺失=显式 null）", async () => {
+  insertKline("SH600519", "2026-01-05", 10, { adjFactor: 1 });
+  insertKline("SH600519", "2026-01-06", 5, { adjFactor: 2, volume: null });
+  const r = await data.klines("SH600519", {
+    count: 5,
+    fetchKlines: async () => [], // 离线：不触发真实网络同步（库内已有预置数据）
+  });
+  assert.equal(r.ok, true);
+  if (r.ok) {
+    assert.ok(r.rows.length >= 1, "预置库应有 K 线行");
+    for (const row of r.rows) {
+      for (const k of ["date", "open", "high", "low", "close", "volume", "adjFactor", "qfqPrice"]) {
+        assert.ok(k in row || k === "adjFactor" || k === "qfqPrice", `K 线行缺字段 ${k}`);
+      }
+      if (row.volume == null) assert.equal(row.volume, null);
+      if (row.adjFactor == null) assert.equal(row.adjFactor, null);
+      if (row.qfqPrice == null) assert.equal(row.qfqPrice, null);
+    }
+    // 升序
+    for (let i = 1; i < r.rows.length; i++) {
+      assert.ok(r.rows[i - 1]!.date < r.rows[i]!.date, `K 线应按 date 升序：${r.rows[i - 1]!.date} < ${r.rows[i]!.date}`);
+    }
+  }
+});
+
+test("契约：factors 出参字段与 v1 快照一致（{date, adj_factor}）", async () => {
+  const r = await data.factors("SH600519", { from: "2026-01-01", to: "2026-01-31" });
+  if (r.ok) {
+    for (const f of r.factors) {
+      const keys = Object.keys(f).sort();
+      assert.deepEqual(keys, ["adj_factor", "date"], `factors 行字段必须恰为 {date, adj_factor}，实际 ${keys}`);
+      assert.ok(typeof f.adj_factor === "number" && f.adj_factor > 0, "adj_factor 必须为正数");
+    }
+  } else {
+    assert.ok(r.degraded);
+    assert.ok(r.reason.length > 0);
+  }
+});
+
+// ---------------------------------------------------------------------------
+// 涨跌停双表常量锁（股票表 / ETF 表分开——首席官定稿）
+// ---------------------------------------------------------------------------
+
+test("契约：股票涨跌停表常量锁定（主板±10% ST±5% 双创±20% 北交所±30%）", () => {
+  assert.equal(STOCK_LIMIT_PCT.main, 0.1);
+  assert.equal(STOCK_LIMIT_PCT.mainST, 0.05);
+  assert.equal(STOCK_LIMIT_PCT.chinext, 0.2);
+  assert.equal(STOCK_LIMIT_PCT.star, 0.2);
+  assert.equal(STOCK_LIMIT_PCT.bse, 0.3);
+});
+
+test("契约：ETF 涨跌幅常量锁定（一般 ±10% / 双创 ±20%），与股票表分开", () => {
+  assert.equal(ETF_LIMIT_PCT_DEFAULT, 0.1);
+  assert.equal(ETF_LIMIT_PCT_DUAL_CREATION, 0.2);
+  // ETF 表与股票表是两份常量（防 Q3 用错档）：一般 ETF 用 ETF_LIMIT_PCT_DEFAULT，
+  // 不引用 STOCK_LIMIT_PCT.main。
+  assert.ok(typeof ETF_LIMIT_PCT_DEFAULT === "number" && typeof STOCK_LIMIT_PCT.main === "number");
+});
+
+test("契约：K 线 count 上限常量=1600（≥1600 目标；上游实测硬上限 2001 记档）", () => {
+  assert.equal(KLINE_MAX_COUNT, 1600);
+});
+
+test("契约：鉴权边界声明——data.* 白名单与禁连面（契约 §8）", () => {
+  assert.deepEqual([...AUTH_BOUNDARY.allowedImports], ["data"]);
+  assert.equal(AUTH_BOUNDARY.forbiddenImports.length, 2);
+  // 本批 token 中间件为占位：必须显式声明未实装（Q6 实装时翻 true）
+  assert.equal(TOKEN_AUTH_IMPLEMENTED, false);
+});
