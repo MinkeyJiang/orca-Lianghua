@@ -23,15 +23,25 @@
 
 ## 2. 数据域：klines（日K）
 
-字段表（升序返回，按 `date` 升序）：
+**字段名以 SDK 实际出参为准（camelCase，与 `KlineRow` 实现同构；PM 复检定稿）**。字段表（升序返回，按 `date` 升序；**全字段精确锁**，消费方不得假设表外字段）：
 
 | 字段 | 类型 | 单位 | 缺失语义 | 说明 |
 |------|------|------|----------|------|
+| `code` | string | - | 必有 | 规范化代码（`SH600519` / `SZ000001` / `BJ830001`），全行一致 |
 | `date` | string | - | 必有 | 交易日 `YYYY-MM-DD` |
 | `open` / `high` / `low` / `close` | number | 元 | 必有 | 复权后同尺度换算（见下） |
 | `volume` | number \| null | 手/股（上游口径） | 显式 null | 上游缺成交量时为 null，不虚造 0 |
-| `adj_factor` | number \| null | 倍 | 显式 null | 后复权因子，上市首日=1；未入库/因子源降级为 null |
-| `qfq_price?` | number \| null | 元 | 显式 null | 预计算前复权价缓存；本链路恒为 null（qfq 取数时按因子现算） |
+| `source` | string \| null | - | 显式 null | 该行落库时的数据源标识（如 `tencent`）；历史行缺失/来源不明为 null（仅诊断用，消费方不得做分支依据） |
+| `updatedAt` | string | - | 必有 | 该行最近一次落库时间（ISO 8601 UTC，如 `2026-01-01T00:00:00Z`；仅诊断用） |
+| `adjFactor` | number \| null | 倍 | 显式 null | 后复权因子，上市首日=1；未入库/因子源降级为 null |
+| `qfqPrice?` | number \| null | 元 | 显式 null | 预计算前复权价缓存；本链路恒为 null（qfq 取数时按因子现算） |
+
+> 注：数据库列名为 snake_case（`adj_factor`/`qfq_price`），SDK 出参统一 camelCase（`adjFactor`/`qfqPrice`）——本文档字段表以 SDK 出参（camelCase）为准，快照锁按本表全字段集合锁定。
+
+- 响应级降级语义（PM 复检定稿）：
+  - 部分行返回（本地有行、上游同步失败）→ `ok:true + degraded:true + reason`（本地存量可能**过期/不完整**，消费方必须检查 `degraded` 再决定是否可用于信号）；
+  - 无可用行（本地 0 行且同步失败）→ `ok:false + degraded:true + reason`（不返回空成功）；
+  - 同步成功（或本地行数已满足请求、未触发同步）→ `ok:true + degraded:false`。
 
 - 复权参数 `adjust: none | qfq | hf`，复权口径=**按 adj_factor 读取时现算**（与现有 `applyAdjust` 语义完全一致）：
   - `none`：原样；
@@ -84,15 +94,17 @@
 
 ### 5.2 limitPool（沿用侧车四接口语义，日期 `YYYYMMDD` 必填）
 
-| 侧车接口 | SDK 形态 | 出参（ok:true 时） | 上游 |
+**SDK 出参为信封结构（与实现一致，QA N1c 对齐）**：成功 `{ ok:true, degraded:false, data:{…内层字段} }`；降级 `{ ok:false, degraded:true, reason }`。`data` 内层字段表：
+
+| 侧车接口 | SDK 形态 | `data` 内层（ok:true 时） | 上游 |
 |----------|----------|--------------------|------|
 | `/limit-pool?date=` | `data.limitPool(date)` | `{ date, count, stocks:[…涨停池原始行] }` | `stock_zt_pool_em` |
 | `/limit-height?date=` | `data.limitHeight(date)` | `{ date, max_height, distribution, stocks:[{code,name,height}] }` | 涨停池派生 |
 | `/break-rate?date=` | `data.breakRate(date)` | `{ date, break_count, limit_count, break_rate, reason }`（池不可用时 `break_rate=null`+reason） | `stock_zt_pool_zbgc_em` |
 | `/theme-map?date=` | `data.themeMap(date)` | `{ count, themes:[{name,change_pct,lead_stock,…}] }` | `stock_board_industry_name_em` |
 
-- 涨停/连板/炸板/题材四接口字段结构以侧车响应为准（本契约不复制原始行全字段，消费方按 `schema_version` 兼容）。
-- 降级：上游失败 → `{ ok:false, degraded:true, reason }`（503 语义）。
+- 涨停/连板/炸板/题材四接口 `data` 内层字段结构以侧车响应为准（本契约不复制原始行全字段，消费方按 `schema_version` 兼容）。
+- 降级：上游失败/侧车不可达 → `{ ok:false, degraded:true, reason }`（503 语义）；缺 date → `HttpError(422)`、非法 date → `HttpError(400)`（由 SDK 抛出）。
 
 ## 6. 涨跌停价规则（limitUpPrice / limitDownPrice）
 
@@ -127,7 +139,7 @@
 | 码 | 语义 | 触发例 |
 |----|------|--------|
 | 400 | 参数非法 | 非法代码 / 非法 adjust / count 越界 / 非法日期格式 |
-| 404 | 未知代码 | 库内无该代码的 meta 行（对 meta 域） |
+| 404 | 未知代码 | 库内无该代码的 meta 行（对 meta 域；**SDK 形态（QA N1e 对齐）**：不抛异常，返回 `{ ok:false, degraded:true, notFound:true, reason }` 信封；HTTP 化时映射 404） |
 | 422 | 缺参 | 必填参数缺失（如 limitPool 无 date） |
 | 503 | 显式降级 | 上游/侧车不可达：`{ ok:false, degraded:true, reason }` |
 
@@ -149,7 +161,8 @@
 ```jsonc
 {
   "ok": true,
-  "rules": {                       // 六规则当前生效值（risk_rules 表，缺行回退默认）
+  "degraded": false,
+  "rules": {                       // 定稿（PM 15:44）：按规则名 key 的对象映射（与实现同构）
     "max_monthly_trades": { "enabled": true, "params": { "limit": 20 } },
     "sector_exposure":     { "enabled": true, "params": { "maxPct": 40 } },
     "single_position":     { "enabled": true, "params": { "maxPct": 30 } },
@@ -165,6 +178,8 @@
 }
 ```
 
+- **rules 形态定稿（PM 15:44）**：按规则名作 key 的**对象映射**，每项 `{ enabled, params }`——SDK 实现与契约同构（键序不承诺，消费方按名取值）；契约测试锁对象映射形态。
+- **规则不可得 ≠ 没有规则（首席官定稿）**：`risk_rules` 表缺失/读取异常 → `ok:false + degraded:true + reason`，绝不返回空 rules 当「无规则」。
 - **不含持仓明细**（持仓不对策略开放——PM 定稿）。六规则当前值来自 `risk_rules` 表读取路径（不落库、不写库）；黑名单口径为常量。
 - 持仓明细、成交记录不在本契约任何数据域内，策略侧永远拿不到。
 
@@ -173,3 +188,4 @@
 | 版本 | 日期 | 变更 |
 |------|------|------|
 | contract-v1 | 2026-12-17 | 初版：klines/factors/meta/tradeDates/limitPool + 涨跌停双表 + 错误码 + 鉴权边界（Q1 定稿执行） |
+| contract-v1（修正） | 2026-12-17 | PM 复检修正：§2 klines 字段表向 SDK 实际出参对齐（camelCase，含 code/source/updatedAt 全字段精确锁）+ 同步失败降级语义（部分行 degraded:true / 无行 ok:false）；§9 riskContext rules 形态定稿为对象映射 + 规则不可得显式降级；backtest-defaults 补月交易计数口径（R2.4 买入回合，与 risk_rules 笔数口径取严） |

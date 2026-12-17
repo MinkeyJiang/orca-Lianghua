@@ -46,7 +46,16 @@ export const STOCK_BUY_MIN = 200;
 export const SINGLE_POSITION_PCT = 0.25;
 /** 对比档单票仓位（50%）——参数化供对照回测 */
 export const SINGLE_POSITION_PCT_COMPARE = 0.5;
-/** 月交易次数上限（可配置：Q3 接线映射 risk_rules max_monthly_trades.params.limit） */
+/**
+ * 整手成仓权益校验开关（QA N1d 补落，Q3 引擎接线用）：
+ * true = 买入前校验「可用资金 ≥ 最小成仓（1 手 ETF / 200 股起股票）所需权益」，
+ * 校验不过 = 信号丢弃并记录（契约 docs/contracts/backtest-defaults.md §2）；
+ * 本批仅落常量与单测，引擎接线排 Q3（Q3 接线时消费此开关）。
+ */
+export const MIN_LOT_EQUITY_CHECK = true;
+/** 月交易次数上限（可配置：Q3 接线映射 risk_rules max_monthly_trades.params.limit）。
+ *  计数口径（首席官复核补充，风控表 R2.4）：按「买入回合」计，非买卖总笔数——
+ *  risk_rules 的 max_monthly_trades（limit=20）是买卖总笔数口径，两口径并行时取更严。 */
 export const MAX_MONTHLY_TRADES = 8;
 
 // ---------------------------------------------------------------------------
@@ -74,4 +83,5 @@ export const BACKTEST_DEFAULTS = {
   maxMonthlyTrades: MAX_MONTHLY_TRADES,
   defaultAdjust: DEFAULT_ADJUST,
   lookaheadTolerance: LOOKAHEAD_TOLERANCE,
+  minLotEquityCheck: MIN_LOT_EQUITY_CHECK,
 } as const;

@@ -29,7 +29,7 @@
 |------|----|------|
 | `SINGLE_POSITION_PCT` | 0.25（25%） | 默认单票仓位上限（新买入使用权益比例） |
 | `SINGLE_POSITION_PCT_COMPARE` | 0.50（50%） | 对比档，参数化供对照回测（`positionPct` 传入即生效） |
-| `MAX_MONTHLY_TRADES` | 8 次/月 | 月交易次数上限（**可配置**：引擎接线时映射 risk_rules `max_monthly_trades.params.limit`） |
+| `MAX_MONTHLY_TRADES` | 8 次/月 | 月交易次数上限（**可配置**：引擎接线时映射 risk_rules `max_monthly_trades.params.limit`）。**计数口径（首席官复核补充，风控表 R2.4）：按「买入回合」计，非买卖总笔数**——一笔买入→全部平仓为一个回合，部分减仓不新计；risk_rules 表的 `max_monthly_trades`（默认 limit=20）是买卖总笔数口径，与 R2.4 口径并行时**取更严**（两口径任一触顶即抑制新买入） |
 | `MIN_LOT_EQUITY_CHECK` | true | 1 手成仓校验：可用资金买不起最小 1 手（或 200 股起）→ 信号丢弃 + 记录丢弃原因 |
 
 ## 4. 价格口径
