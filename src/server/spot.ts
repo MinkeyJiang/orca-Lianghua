@@ -10,6 +10,7 @@
  */
 
 import { fetchSpot, type SpotQuote } from "./akshare.js";
+import { ingestSpotSnapshot } from "./anomaly.js";
 
 /** Node 侧快照缓存 TTL（毫秒）：页面 30s 轮询，多个页面共享一次侧车请求 */
 const SPOT_TTL_MS = 30_000;
@@ -61,7 +62,15 @@ export async function getSpotSnapshot(): Promise<SpotSnapshot | { ok: false; deg
   if (snap.stocks.length === 0) {
     // 批3b N2：全市场快照不可能合理地为空 —— ok:true 空快照视为无效数据，
     // 不写入缓存（避免后续 TTL 内把「空」当有效数据），降级提示正常显出。
+    // 批3d回归小修：空快照=无效数据，同样不得喂入异动流（否则制造虚假基线）。
     return { ok: false, degraded: true, reason: "侧车返回空快照（疑似数据异常），未缓存" };
+  }
+  // 批3d跨批真缺陷修复：生产接线 —— 成功快照（缓存写入前）喂入异动监测流。
+  // 降级/空快照路径不喂入；ingest 异常吞掉+日志，绝不影响榜单/看板主链路。
+  try {
+    ingestSpotSnapshot({ ts: r.fetchedAt, stocks: r.stocks });
+  } catch (err) {
+    console.error(`[spot] 异动流喂入失败（不影响涨幅榜主链路）：${(err as Error).message ?? err}`);
   }
   cache = { at: now, result: snap };
   return snap;
