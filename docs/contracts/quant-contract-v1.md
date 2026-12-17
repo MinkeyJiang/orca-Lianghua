@@ -35,13 +35,19 @@
 | `updatedAt` | string | - | 必有 | 该行最近一次落库时间（ISO 8601 UTC，如 `2026-01-01T00:00:00Z`；仅诊断用） |
 | `adjFactor` | number \| null | 倍 | 显式 null | 后复权因子，上市首日=1；未入库/因子源降级为 null |
 | `qfqPrice?` | number \| null | 元 | 显式 null | 预计算前复权价缓存；本链路恒为 null（qfq 取数时按因子现算） |
+| `amount?` | number \| null | 元 | 显式 null | 成交额（Q2 增补，W2 回测 ADV20 口径依赖）：**新写入路径可得才落**（腾讯 tx 源 amount 列），存量行与源不带时为 null，不回填不虚造；人工估算基准 = volume×100×close（A股一手=100 股） |
 
-> 注：数据库列名为 snake_case（`adj_factor`/`qfq_price`），SDK 出参统一 camelCase（`adjFactor`/`qfqPrice`）——本文档字段表以 SDK 出参（camelCase）为准，快照锁按本表全字段集合锁定。
+> 注：数据库列名为 snake_case（`adj_factor`/`qfq_price`/`amount`），SDK 出参统一 camelCase（`adjFactor`/`qfqPrice`）——本文档字段表以 SDK 出参（camelCase）为准，快照锁按本表全字段集合锁定。
 
 - 响应级降级语义（PM 复检定稿）：
   - 部分行返回（本地有行、上游同步失败）→ `ok:true + degraded:true + reason`（本地存量可能**过期/不完整**，消费方必须检查 `degraded` 再决定是否可用于信号）；
   - 无可用行（本地 0 行且同步失败）→ `ok:false + degraded:true + reason`（不返回空成功）；
   - 同步成功（或本地行数已满足请求、未触发同步）→ `ok:true + degraded:false`。
+- **factorNote 信封字段（Q2 增补二，「静默降级显式化」红线补丁）**：`ok:true` 信封带 `factorNote: string | null`（因子回填结果摘要：`updated:N` / `skipped:reason` / `error:msg`；未触发同步时 null）：
+  - W2 实测教训：首轮批量 44/46 只 adj_factor 覆盖 0%，因子回填失败被静默吞（只打日志/note 不向调用方暴露）——违反本契约「静默降级显式化」；
+  - **qfq/hf 口径**：返回行中存在缺因子行（`adjFactor` 为 null）时，`degraded:true + reason:"复权口径因子回填未完成：N/M 行缺因子…"`（applyAdjust 对缺因子行跳过缩放，qfq 序列会原价/复权价混尺，价格口径可能失真，消费方据此决定可用性）；
+  - **none 口径**：仅透出 `factorNote`，不降级（替身/hermetic 测试无因子源属预期，不算数据面故障）；
+  - 首轮漏写根因（W2 实测，供 Q3 复现）：疑侧车因子接口冷启动/上游限流——批量连跑时逐只回填失败，重试即补齐（46/46），klines() 侧已改为显式降级暴露。
 
 - 复权参数 `adjust: none | qfq | hf`，复权口径=**按 adj_factor 读取时现算**（与现有 `applyAdjust` 语义完全一致）：
   - `none`：原样；
@@ -78,8 +84,12 @@
 | `totalShares?` | number \| null | 显式 null | 总股本（预留，本批恒 null） |
 | `floatShares?` | number \| null | 显式 null | 流通股本（预留，本批恒 null） |
 | `eps?` | number \| null | 显式 null | 每股收益（P2 财务字段预留位；归母净利润/营收同比等财务域本批不实现，只留 schema 位） |
+| `note?` | string \| null | 显式 null | **ETF 因子事件三级标注**（Q2 增补三/五定稿；个股行为 null）。三级枚举：`verified`（拆分口径已实锤：公告 PDF 逐字比对，qfq 首末比 0.22~0.50 为正确口径非源漏）/ `pending_review`（待公告终核）/ `event_suspected`（漏事件嫌疑最高优先；512500 特标「源漏事件已证实（华夏 1拆4，基准 2022-12-02），补源修复中」）。核验纪律：**必须原文 PDF 逐字比对基金代码+全称**（张冠李戴教训：512800=华宝银行 vs 512880=国泰证券，仅差一位） |
+| `expenseRatio?` | number \| null | 显式 null | 费率（W2.5 择优规则「费率优先→跟踪误差→ADV」依赖）：**字段预留、源待接**——源实测无费率数据，恒 null 直至接入；接入前 W2.5 继续用 volume×100×close 人工兇底口径 |
+| `trackingError?` | number \| null | 显式 null | 跟踪误差（W2.5 择优规则依赖）：**字段预留、源待接**，恒 null 直至接入 |
 
 - 数据来源：`stock_meta` 表（侧车 `/stock-meta` 全市场快照落库）+ 代码规则识别 `assetType`/`board`；表内无此行时 `meta` 返回降级（`ok:false, reason:"stock_meta 无此代码"`），不凭代码虚造名称。
+- **ETF 行补源（Q2 增补二/五）**：`stock_meta` 新增可空列 `note` / `expense_ratio` / `tracking_error`（v8 迁移只增零破坏）；ETF 候选池白名单（第一批 14 只+SH510500+SH512500=16 只，按首席官候选池优先级清单）由 Node 侧 seed 落行（name 占位待侧车真名覆盖、list_date 落候选池文档「因子首日锚定」口径、note 落三级标注）；第二批余量 SH512880/SH512660/SH515030 事件未终核不落行只文档记录。侧车新增 `/etf-meta` 端点（`fund_etf_category_sina(symbol="ETF基金")`，段白名单 SH51/56/58+SZ15，LOF 16/18 不入池；行情快照源无 list_date/费率/跟踪误差字段）。北交所不补（维持黑名单），未知码 notFound 降级不回退。
 - `board` 识别：SH 68→star、SZ 30→chinext、BJ 前缀→bse、其余 A 股→main；ETF（场内基金代码段）不参与 board 黑名单。
 
 ## 5. 数据域：tradeDates / limitPool
@@ -179,7 +189,9 @@
 ```
 
 - **rules 形态定稿（PM 15:44）**：按规则名作 key 的**对象映射**，每项 `{ enabled, params }`——SDK 实现与契约同构（键序不承诺，消费方按名取值）；契约测试锁对象映射形态。
-- **规则不可得 ≠ 没有规则（首席官定稿）**：`risk_rules` 表缺失/读取异常 → `ok:false + degraded:true + reason`，绝不返回空 rules 当「无规则」。
+- **规则不可得 ≠ 没有规则（首席官定稿；N1f 两分支澄清）**：
+  - **表不存在**（新库未初始化，sqlite `no such table`）→ 读侧按默认规则集兇底（六规则 enabled+默认 params，黑名单常量），`ok:true`——新库无用户配置，默认集即正确语义；
+  - **表存在但读不到**（读取抛错/结构破坏等异常）→ **fail-closed**：`ok:false + degraded:true + reason`，绝不返回空 rules 当「无规则」（禁止静默兇底掩盖真实故障）。
 - **不含持仓明细**（持仓不对策略开放——PM 定稿）。六规则当前值来自 `risk_rules` 表读取路径（不落库、不写库）；黑名单口径为常量。
 - 持仓明细、成交记录不在本契约任何数据域内，策略侧永远拿不到。
 
@@ -189,3 +201,4 @@
 |------|------|------|
 | contract-v1 | 2026-12-17 | 初版：klines/factors/meta/tradeDates/limitPool + 涨跌停双表 + 错误码 + 鉴权边界（Q1 定稿执行） |
 | contract-v1（修正） | 2026-12-17 | PM 复检修正：§2 klines 字段表向 SDK 实际出参对齐（camelCase，含 code/source/updatedAt 全字段精确锁）+ 同步失败降级语义（部分行 degraded:true / 无行 ok:false）；§9 riskContext rules 形态定稿为对象映射 + 规则不可得显式降级；backtest-defaults 补月交易计数口径（R2.4 买入回合，与 risk_rules 笔数口径取严） |
+| contract-v1（Q2） | 2026-12-17 | Q2 策略注册批演进（全部只增）：§2 klines 行加 `amount`（成交额，存量 NULL 不回填）+ 信封加 `factorNote` 与 qfq/hf 因子未完成显式降级（静默吞修复）；§4 meta 加 `note`（ETF 因子事件三级标注 verified/pending_review/event_suspected）/`expenseRatio`/`trackingError`（字段预留源待接恒 null）+ ETF 候选池白名单补源口径（侧车 /etf-meta + Node seed 16 只）；§9 risk_rules 两分支澄清（表不存在→默认集兇底 / 表存在读不到→fail-closed 降级）；limitPool 出参信封向实现对齐（Q1 修正批已改，本版补记录） |

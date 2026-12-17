@@ -8,6 +8,7 @@ import * as watchlist from "./watchlist.js";
 import { buildPositionsView } from "./portfolio.js";
 import { getQuotes, getKlines, searchStocks } from "./quotes.js";
 import { getStoredKlines, syncKlines, parseAdjust, applyAdjust } from "./klines.js";
+import { seedEtfMetaRows } from "./quant/etfMetaWhitelist.js";
 import { normalizeCode } from "../shared/codes.js";
 import { buildRulesView } from "./signals.js";
 import { runBacktest, type BacktestParams } from "./backtest.js";
@@ -524,6 +525,8 @@ export function createApp(
 export function main(): void {
   const port = Number(process.env.PORT || 3000);
   openDb();
+  // Q2 增补二/五：ETF 候选池白名单行落 stock_meta（幂等；离线知识不依赖侧车）。
+  seedEtfMetaRows();
   const app = createApp({ scanScheduler: true });
   app.listen(port, () => {
     console.log(`[stock-dashboard] listening on http://localhost:${port}`);

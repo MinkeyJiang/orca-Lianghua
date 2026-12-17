@@ -76,7 +76,11 @@ test("strategy：迁移 v4 建 strategies 表并 seed 内置两策略", () => {
   assert.ok(TARGET_SCHEMA_VERSION >= 4);
   assert.ok(Number(db.pragma("user_version", { simple: true })) >= 4);
   const cols = (db.prepare("PRAGMA table_info(strategies)").all() as { name: string }[]).map((c) => c.name);
-  assert.deepEqual(cols, ["name", "enabled", "params_json", "created_at", "updated_at"]);
+  // v8 迁移只增：v4 五列保留在前（只增不改名），新增 7 列在后
+  assert.deepEqual(cols, [
+    "name", "enabled", "params_json", "created_at", "updated_at",
+    "version", "display_name", "owner", "required_data", "params_schema", "status", "params_version",
+  ]);
   const rows = db.prepare("SELECT name, enabled, params_json FROM strategies ORDER BY name").all() as {
     name: string;
     enabled: number;

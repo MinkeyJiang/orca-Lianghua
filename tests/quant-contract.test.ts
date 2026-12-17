@@ -56,6 +56,35 @@ function insertMeta(code: string, name: string | null, listDate: string | null, 
 }
 
 // ---------------------------------------------------------------------------
+// verify-playwright 隔离库改造（Q2）：静态锁——脚本不得再直写生产库
+// ---------------------------------------------------------------------------
+
+test("verify 隔离库：verify-playwright.ts 不再直写生产库（DB_DIR/VERIFY_DB_FILE 注入全覆盖）", () => {
+  const fsMod = fs;
+  const src = fsMod.readFileSync(path.join(REPO_ROOT, "scripts", "verify-playwright.ts"), "utf8");
+  // 1) 隔离目录已建：tmpdir mkdtemp + DB_DIR 环境注入
+  assert.ok(src.includes("mkdtempSync"), "verify 应建隔离临时库目录");
+  assert.ok(src.includes("DB_DIR"), "verify 应注入 DB_DIR 环境变量");
+  assert.ok(src.includes("VERIFY_DB_FILE"), "verify 应注入 VERIFY_DB_FILE 绝对路径");
+  // 2) 生产库路径不得再作为参数出现（注释除外）：所有 sqlite3/openDb 调用均带隔离路径
+  const codeLines = src.split("\n").filter((l) => !l.trim().startsWith("//") && !l.trim().startsWith("*"));
+  const bare = codeLines.filter((l) => /"data\/dashboard\.db"|'data\/dashboard\.db'/.test(l));
+  assert.equal(bare.length, 0, `verify 不得再出现裸生产库路径参数：${bare.join(" | ")}`);
+  // 3) 内联 openDb 全部直开隔离文件
+  assert.ok(
+    src.includes("openDb({ file: process.env.VERIFY_DB_FILE })"),
+    "内联脚本 openDb 应直开隔离库文件",
+  );
+  // 4) db.ts openDb 无参时优先读 DB_DIR（隔离语义）
+  const dbSrc = fsMod.readFileSync(path.join(REPO_ROOT, "src", "server", "db.ts"), "utf8");
+  assert.match(dbMod(dbSrc), /process\.env\.DB_DIR/);
+});
+
+function dbMod(s: string): string {
+  return s;
+}
+
+// ---------------------------------------------------------------------------
 // 契约文档存在性与版本化规则
 // ---------------------------------------------------------------------------
 
@@ -88,9 +117,12 @@ test("契约：CONTRACT_VERSION 常量为 contract-v1", () => {
  * klines 字段名以 SDK 实际出参为准（camelCase，PM 复检定稿）；更新前必须先改契约文档。
  */
 const CONTRACT_V1_SNAPSHOT = {
-  /** klines 行全字段（SDK KlineRow 实际出参，含 code/source/updatedAt） */
-  klines: ["code", "date", "open", "high", "low", "close", "volume", "source", "updatedAt", "adjFactor", "qfqPrice"] as const,
+  /** klines 行全字段（SDK KlineRow 实际出参，含 code/source/updatedAt；
+   * Q2 增补：amount=成交额元，存量行 NULL 不回填） */
+  klines: ["code", "date", "open", "high", "low", "close", "volume", "amount", "source", "updatedAt", "adjFactor", "qfqPrice"] as const,
   factors: ["date", "adj_factor"] as const,
+  /** Q2 增补三/四：meta 新增 note（ETF 因子事件三级标注）/expenseRatio/trackingError
+   * （费率与跟踪误差字段预留、源待接，恒 null 直至接入）——只增演进 */
   meta: [
     "code",
     "name",
@@ -102,6 +134,9 @@ const CONTRACT_V1_SNAPSHOT = {
     "totalShares",
     "floatShares",
     "eps",
+    "note",
+    "expenseRatio",
+    "trackingError",
   ] as const,
 };
 
@@ -124,6 +159,7 @@ test("契约：klines 出参行字段快照精确锁（全字段集合，多一�
       if (row.volume == null) assert.equal(row.volume, null);
       if (row.adjFactor == null) assert.equal(row.adjFactor, null);
       if (row.qfqPrice == null) assert.equal(row.qfqPrice, null);
+      if (row.amount == null) assert.equal(row.amount, null, "amount 缺失显式 null（存量行不回填不虚造）");
     }
     // 升序
     for (let i = 1; i < r.rows.length; i++) {

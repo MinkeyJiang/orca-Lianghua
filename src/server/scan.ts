@@ -237,15 +237,36 @@ export function filterStock(meta: StockMeta, today: string): string | null {
 export function enabledStrategies(db: Database.Database): BacktestStrategy[] {
   let names: string[];
   try {
-    names = (db.prepare("SELECT name FROM strategies WHERE enabled = 1").all() as { name: string }[]).map(
-      (r) => r.name,
-    );
+    // v8 读侧以 status 为准（任务书定稿）：只有 status='active' 进扫描调度；
+    // enabled 布尔仅一个版本兼容保留（enable/pause/retire 双写），不再作调度依据。
+    // 旧库（status 列不存在，v8 迁移前）回退 enabled=1 语义。
+    const hasStatus = db
+      .prepare("SELECT COUNT(*) AS n FROM pragma_table_info('strategies') WHERE name = 'status'")
+      .get() as { n: number };
+    names =
+      hasTargetColumn(db) && hasTargetColumnN(hasStatus)
+        ? (db.prepare("SELECT name FROM strategies WHERE status = 'active'").all() as { name: string }[]).map((r) => r.name)
+        : (db.prepare("SELECT name FROM strategies WHERE enabled = 1").all() as { name: string }[]).map((r) => r.name);
   } catch {
     // strategies 表不存在（迁移版本更早的库）：回退默认
     names = [];
   }
   const valid = names.filter((n): n is BacktestStrategy => n === "ma_cross" || n === "breakout");
   return valid.length > 0 ? valid : [...DEFAULT_STRATEGIES];
+}
+
+/** strategies 表是否有 status 列（v8+）；表不存在返回 false */
+function hasTargetColumn(db: Database.Database): boolean {
+  try {
+    const row = db.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE type='table' AND name='strategies'").get() as { n: number };
+    return row.n > 0;
+  } catch {
+    return false;
+  }
+}
+
+function hasTargetColumnN(x: { n: number }): boolean {
+  return x.n > 0;
 }
 
 // ---------- 扫描核心 ----------

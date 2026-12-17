@@ -498,6 +498,51 @@ def stock_meta(date: Optional[str] = Query(None, description="Optional date, YYY
 
 
 # ---------------------------------------------------------------------------
+# ETF metadata (Q2 增补二，feat/quant-q2-registry)：场内 ETF 行（候选池补源）。
+# 源：ak.fund_etf_category_sina(symbol="ETF基金") —— 行情快照，字段仅 代码/名称/
+# OHLC/成交量额：name 可得，list_date 源无（落 NULL 不虚造），无费率/跟踪误差字段。
+# 代码段白名单：SH51/56/58 + SZ15（场内 ETF）；16/18 开头 LOF/封闭式不入池（平台口径
+# 与 stock-api 的 ETF 判定同段）。经 /stock-meta 读不到 ETF（上游接口全是个股接口），
+# 故单设 /etf-meta 读端点；Node 侧按候选池白名单二次过滤后落 stock_meta。
+# ---------------------------------------------------------------------------
+
+# ETF 6 位代码段白名单（前缀判定）：SH 51/56/58、SZ 15；16/18（LOF/封基）不入池
+ETF_CODE_SEGMENTS = ("51", "56", "58", "15")
+
+
+def _fetch_etf_meta_rows() -> List[Dict[str, Any]]:
+    """Call akshare for the exchange-traded ETF list (code+name; no list_date)."""
+    try:
+        df = _call_akshare(lambda: ak.fund_etf_category_sina(symbol="ETF基金"))
+    except Exception as exc:  # noqa: BLE001 - upstream failure degrades at endpoint level
+        logger.warning("fund_etf_category_sina failed: %s", exc)
+        return []
+    if df is None or len(df) == 0:
+        return []
+    rows: List[Dict[str, Any]] = []
+    for record in df.to_dict(orient="records"):
+        text = str(record.get("代码") or record.get("display_name") or "")
+        digits = "".join(ch for ch in text if ch.isdigit()).zfill(6)
+        # 6 位段白名单（51/56/58/15）：LOF（16/18）与开放式基金代码不入池
+        if not digits.startswith(ETF_CODE_SEGMENTS):
+            continue
+        rows.append({"code": digits, "name": record.get("名称") or record.get("display_name"), "list_date": None})
+    return rows
+
+
+@app.get("/etf-meta")
+def etf_meta(date: Optional[str] = Query(None, description="Optional date, YYYYMMDD (ignored upstream)")):
+    if date is not None and date != "":
+        err = _validate_date(date)
+        if err:
+            return err
+    rows = _fetch_etf_meta_rows()
+    if not rows:
+        return degraded_response("upstream akshare failed: no etf meta rows returned")
+    return ok_response(_compute_stock_meta(rows))
+
+
+# ---------------------------------------------------------------------------
 # Trade calendar (batch 2c optional): Sina trade-date history for holiday
 # awareness. Optional date param (upper bound filter) for interface uniformity.
 # ---------------------------------------------------------------------------

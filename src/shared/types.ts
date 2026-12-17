@@ -5,6 +5,8 @@ type KlineRowLike = {
   high: number;
   low: number;
   volume?: number;
+  /** 成交额（元；部分源可得，如腾讯 tx 源 amount 列）——可得才写，不可得为 undefined 不虚造 */
+  amount?: number;
   source?: string;
 };
 
@@ -105,6 +107,8 @@ export interface KlineRow {
   adjFactor?: number | null;
   /** 预计算的前复权价（可选缓存）；为 null/undefined 时由 adj_factor 现算 */
   qfqPrice?: number | null;
+  /** 成交额（元；v8+ 新写入路径可得才落，存量行 NULL 不回填） */
+  amount?: number | null;
 }
 
 export interface KlineSyncResult {

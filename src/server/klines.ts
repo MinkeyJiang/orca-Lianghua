@@ -16,6 +16,7 @@ interface KlineDayRow {
   updated_at: string;
   adj_factor: number | null;
   qfq_price: number | null;
+  amount: number | null;
 }
 
 function rowToKlineRow(r: KlineDayRow): KlineRow {
@@ -31,6 +32,7 @@ function rowToKlineRow(r: KlineDayRow): KlineRow {
     updatedAt: r.updated_at,
     adjFactor: r.adj_factor ?? null,
     qfqPrice: r.qfq_price ?? null,
+    amount: r.amount ?? null,
   };
 }
 
@@ -198,17 +200,18 @@ export async function syncKlines(
   const db = getDb();
   const now = new Date().toISOString();
   const selectStmt = db.prepare(
-    "SELECT open, high, low, close, volume FROM kline_day WHERE code = ? AND date = ?",
+    "SELECT open, high, low, close, volume, amount FROM kline_day WHERE code = ? AND date = ?",
   );
   const insertStmt = db.prepare(
-    `INSERT INTO kline_day (code, date, open, high, low, close, volume, source, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `INSERT INTO kline_day (code, date, open, high, low, close, volume, amount, source, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(code, date) DO UPDATE SET
        open = excluded.open,
        high = excluded.high,
        low = excluded.low,
        close = excluded.close,
        volume = excluded.volume,
+       amount = excluded.amount,
        source = excluded.source,
        updated_at = excluded.updated_at`,
   );
@@ -224,11 +227,15 @@ export async function syncKlines(
       const close = Number(k.close);
       if (![open, high, low, close].every(Number.isFinite)) continue;
       const volume = k.volume != null && Number.isFinite(Number(k.volume)) ? Number(k.volume) : null;
+      // W2 增补：成交额（元）——源带 amount 才落，不带保持 NULL 不虚造
+      const amount = (k as { amount?: unknown }).amount != null && Number.isFinite(Number((k as { amount?: unknown }).amount))
+        ? Number((k as { amount?: unknown }).amount)
+        : null;
       const existing = selectStmt.get(norm.code, k.date) as
-        | { open: number; high: number; low: number; close: number; volume: number | null }
+        | { open: number; high: number; low: number; close: number; volume: number | null; amount: number | null }
         | undefined;
       if (!existing) {
-        insertStmt.run(norm.code, k.date, open, high, low, close, volume, k.source ?? null, now);
+        insertStmt.run(norm.code, k.date, open, high, low, close, volume, amount, k.source ?? null, now);
         inserted += 1;
       } else {
         const same =
@@ -236,9 +243,10 @@ export async function syncKlines(
           existing.high === high &&
           existing.low === low &&
           existing.close === close &&
-          (existing.volume ?? null) === volume;
+          (existing.volume ?? null) === volume &&
+          (existing.amount ?? null) === amount;
         if (!same) {
-          insertStmt.run(norm.code, k.date, open, high, low, close, volume, k.source ?? null, now);
+          insertStmt.run(norm.code, k.date, open, high, low, close, volume, amount, k.source ?? null, now);
           updated += 1;
         }
       }

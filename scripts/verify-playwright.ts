@@ -8,6 +8,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "@playwright/test";
@@ -26,6 +27,20 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
 const SHOT_DIR = path.join(ROOT, "scratch", "shots");
 fs.mkdirSync(SHOT_DIR, { recursive: true });
+
+// Q2（feat/quant-q2-registry）隔离库改造：verify 全部读写走临时目录副本，
+// 不再写生产库 data/dashboard.db（SQLite 单一写入方=常驻服务；验证基建
+// 不得碰生产数据：positions/watchlist/scan_results/stock_meta/strategies 全隔离）。
+// 服务与内联脚本通过 DB_DIR 环境变量 + openDb({file}) 绝对路径指向同一隔离库。
+const VERIFY_DB_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "verify-pw-"));
+const VERIFY_DB_FILE = path.join(VERIFY_DB_DIR, "dashboard.db");
+process.env.DB_DIR = VERIFY_DB_DIR;
+
+/** 服务/子进程统一环境：DB_DIR 指向隔离库目录（db.ts openDb 无参时优先读 DB_DIR），
+ * VERIFY_DB_FILE 供内联 tsx -e 脚本 openDb({file}) 直开同一隔离库 */
+function childEnv(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
+  return { ...process.env, DB_DIR: VERIFY_DB_DIR, VERIFY_DB_FILE, ...extra };
+}
 
 // 批3a修复：:3456 为 launchd 常驻看板服务（跑 main），verify 不能抢占/误连 ——
 // 默认改用独立端口 3990（可用 VERIFY_PORT 覆盖），种子与断言落在同一进程的同一库上。
@@ -72,7 +87,7 @@ async function main() {
   console.log("[verify] starting server on", BASE);
   let server = spawn("node_modules/.bin/tsx", ["src/server/index.ts"], {
     cwd: ROOT,
-    env: { ...process.env, PORT: String(PORT) },
+    env: childEnv({ PORT: String(PORT) }),
     stdio: ["ignore", "pipe", "pipe"],
   });
   let serverLog = "";
@@ -92,12 +107,12 @@ async function main() {
     spawnSync(
       "sqlite3",
       [
-        "data/dashboard.db",
+        VERIFY_DB_FILE, // 隔离库（不写生产 data/dashboard.db）
         "DELETE FROM positions; DELETE FROM watchlist;" +
           "INSERT INTO scan_results (date, strategy, code, signal_json, created_at) VALUES " +
           "(date('now','+8 hours'), 'breakout', 'SH600519', '{\"type\":\"buy\",\"reason\":\"预占扫描位（防启动定时扫描清表）\",\"close\":1520.5}', datetime('now'));",
       ],
-      { cwd: ROOT },
+      { cwd: ROOT, env: childEnv() },
     );
     for (const [code, name, qty, cost] of [
       ["SH510500", "中证500ETF", 10000, 6.2],
@@ -203,7 +218,7 @@ async function main() {
             "-e",
             `
 import { openDb, getDb, closeDb } from './src/server/db.ts';
-openDb();
+openDb({ file: process.env.VERIFY_DB_FILE });
 const db = getDb();
 const date = process.argv[1];
 const codes = process.argv[2].split(',');
@@ -229,7 +244,7 @@ if (left.n !== 0) {
             scanDate,
             SCAN_FIXTURE_CODES.join(","),
           ],
-          { cwd: ROOT },
+          { cwd: ROOT, env: childEnv() },
         );
       try {
         const seedScan = spawnSync(
@@ -238,7 +253,7 @@ if (left.n !== 0) {
             "-e",
             `
 import { openDb, getDb, closeDb } from './src/server/db.ts';
-openDb();
+openDb({ file: process.env.VERIFY_DB_FILE });
 const db = getDb();
 const today = new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10);
 const ins = db.prepare(
@@ -253,7 +268,7 @@ console.log('seeded', today);
 closeDb();
 `,
           ],
-          { cwd: ROOT },
+          { cwd: ROOT, env: childEnv() },
         );
         if (seedScan.status !== 0) failures.push(`scan_results fixture 注入失败：${seedScan.stderr?.toString().slice(-300)}`);
 
@@ -319,7 +334,7 @@ closeDb();
             "-e",
             `
 import { openDb, getDb, closeDb } from './src/server/db.ts';
-openDb();
+openDb({ file: process.env.VERIFY_DB_FILE });
 const db = getDb();
 const date = process.argv[1];
 const codes = process.argv[2].split(',');
@@ -340,7 +355,7 @@ if (left.n !== 0 || posLeft.n !== 0) { console.error('cleanup incomplete:', left
             scanDate,
             ADV_CODES.join(","),
           ],
-          { cwd: ROOT },
+          { cwd: ROOT, env: childEnv() },
         );
       try {
         // fixture：持仓 SH600001（-9% → 卖出）；扫描 buy SH600003（非持仓 → 强买）；breakout buy SH600005（推荐页）
@@ -350,7 +365,7 @@ if (left.n !== 0 || posLeft.n !== 0) { console.error('cleanup incomplete:', left
             "-e",
             `
 import { openDb, getDb, closeDb } from './src/server/db.ts';
-openDb();
+openDb({ file: process.env.VERIFY_DB_FILE });
 const db = getDb();
 const today = new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10);
 db.prepare("DELETE FROM positions WHERE code = 'SH600001'").run();
@@ -364,7 +379,7 @@ console.log('seeded-advice', today);
 closeDb();
 `,
           ],
-          { cwd: ROOT },
+          { cwd: ROOT, env: childEnv() },
         );
         if (seedAdv.status !== 0) failures.push(`advice fixture 注入失败：${seedAdv.stderr?.toString().slice(-300)}`);
 
@@ -443,7 +458,7 @@ closeDb();
         await waitForServerClosed();
         const server2 = spawn("node_modules/.bin/tsx", ["src/server/index.ts"], {
           cwd: ROOT,
-          env: { ...process.env, PORT: String(PORT) },
+          env: childEnv({ PORT: String(PORT) }),
           stdio: ["ignore", "pipe", "pipe"],
         });
         server2.stdout.on("data", (d) => (serverLog += d));
@@ -493,7 +508,7 @@ closeDb();
         process.env.AKSHARE_BASE_URL = `http://127.0.0.1:${stubPort}`;
         const server3 = spawn("node_modules/.bin/tsx", ["src/server/index.ts"], {
           cwd: ROOT,
-          env: { ...process.env, PORT: String(PORT) },
+          env: childEnv({ PORT: String(PORT) }),
           stdio: ["ignore", "pipe", "pipe"],
         });
         server3.stdout.on("data", (d) => (serverLog += d));
@@ -530,7 +545,7 @@ closeDb();
       // --- 3) 恢复主服务（后续 K线/汇总断言仍用它） ---
       server = spawn("node_modules/.bin/tsx", ["src/server/index.ts"], {
         cwd: ROOT,
-        env: { ...process.env, PORT: String(PORT) },
+        env: childEnv({ PORT: String(PORT) }),
         stdio: ["ignore", "pipe", "pipe"],
       });
       server.stdout.on("data", (d) => (serverLog += d));
@@ -561,13 +576,13 @@ closeDb();
             "-e",
             `
 import { openDb, getDb, closeDb } from './src/server/db.ts';
-openDb();
+openDb({ file: process.env.VERIFY_DB_FILE });
 getDb().prepare("DELETE FROM risk_rules WHERE name = 'single_position'").run();
 closeDb();
 console.log('risk rule single_position reset to default');
 `,
           ],
-          { cwd: ROOT },
+          { cwd: ROOT, env: childEnv() },
         );
       if (resetRule().status !== 0) failures.push("风控规则前置重置失败");
 
@@ -627,7 +642,7 @@ console.log('risk rule single_position reset to default');
             "-e",
             `
 import { openDb, getDb, closeDb } from './src/server/db.ts';
-openDb();
+openDb({ file: process.env.VERIFY_DB_FILE });
 const db = getDb();
 const date = process.argv[1];
 const codes = process.argv[2].split(',');
@@ -648,7 +663,7 @@ if (leftT.n !== 0 || leftS.n !== 0) { console.error('cleanup incomplete:', leftT
             scanDate,
             TRACK_CODES.join(","),
           ],
-          { cwd: ROOT },
+          { cwd: ROOT, env: childEnv() },
         );
       try {
         // fixture：信号页行（scan_results）+ 跟踪行（signal_tracker）成对注入：
@@ -661,7 +676,7 @@ if (leftT.n !== 0 || leftS.n !== 0) { console.error('cleanup incomplete:', leftT
             "-e",
             `
 import { openDb, getDb, closeDb } from './src/server/db.ts';
-openDb();
+openDb({ file: process.env.VERIFY_DB_FILE });
 const db = getDb();
 const today = new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10);
 const now = new Date().toISOString();
@@ -681,7 +696,7 @@ console.log('seeded-tracker', today);
 closeDb();
 `,
           ],
-          { cwd: ROOT },
+          { cwd: ROOT, env: childEnv() },
         );
         if (seedTracker.status !== 0) failures.push(`signal_tracker fixture 注入失败：${seedTracker.stderr?.toString().slice(-300)}`);
 
@@ -746,7 +761,7 @@ closeDb();
             "-e",
             `
 import { openDb, getDb, closeDb } from './src/server/db.ts';
-openDb();
+openDb({ file: process.env.VERIFY_DB_FILE });
 const db = getDb();
 const date = process.argv[1];
 db.prepare("DELETE FROM push_messages WHERE date = ?").run(date);
@@ -757,7 +772,7 @@ if (left.n !== 0) { console.error('cleanup incomplete:', left.n); process.exit(1
 `,
             pushDate,
           ],
-          { cwd: ROOT },
+          { cwd: ROOT, env: childEnv() },
         );
       try {
         // fixture：注入当日未读盘后速递（具名参数；body 含四档/异动/跟踪关键字，供弹层断言）
@@ -767,7 +782,7 @@ if (left.n !== 0) { console.error('cleanup incomplete:', left.n); process.exit(1
             "-e",
             `
 import { openDb, getDb, closeDb } from './src/server/db.ts';
-openDb();
+openDb({ file: process.env.VERIFY_DB_FILE });
 const db = getDb();
 const today = new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10);
 const now = new Date().toISOString();
@@ -796,7 +811,7 @@ console.log('seeded-push', today);
 closeDb();
 `,
           ],
-          { cwd: ROOT },
+          { cwd: ROOT, env: childEnv() },
         );
         if (seedPush.status !== 0) failures.push(`push_messages fixture 注入失败：${seedPush.stderr?.toString().slice(-300)}`);
 
@@ -878,7 +893,7 @@ closeDb();
           "-e",
           `
 import { openDb, getDb, closeDb } from './src/server/db.ts';
-openDb();
+openDb({ file: process.env.VERIFY_DB_FILE });
 const db = getDb();
 const today = new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10);
 const now = new Date().toISOString();
@@ -898,7 +913,7 @@ console.log('seeded-strategy-board', today);
 closeDb();
 `,
         ],
-        { cwd: ROOT },
+        { cwd: ROOT, env: childEnv() },
       );
       const disableBreakout = spawnSync(
         "node_modules/.bin/tsx",
@@ -906,13 +921,13 @@ closeDb();
           "-e",
           `
 import { openDb, getDb, closeDb } from './src/server/db.ts';
-openDb();
+openDb({ file: process.env.VERIFY_DB_FILE });
 getDb().prepare("UPDATE strategies SET enabled = 0 WHERE name = 'breakout'").run();
 console.log('breakout disabled');
 closeDb();
 `,
         ],
-        { cwd: ROOT },
+        { cwd: ROOT, env: childEnv() },
       );
       const cleanupBoardFixture = () =>
         spawnSync(
@@ -921,7 +936,7 @@ closeDb();
             "-e",
             `
 import { openDb, getDb, closeDb } from './src/server/db.ts';
-openDb();
+openDb({ file: process.env.VERIFY_DB_FILE });
 const db = getDb();
 const today = new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10);
 const tx = db.transaction(() => {
@@ -939,7 +954,7 @@ closeDb();
 if (leftT.n !== 0) { console.error('cleanup incomplete:', leftT.n); process.exit(1); }
 `,
         ],
-        { cwd: ROOT },
+        { cwd: ROOT, env: childEnv() },
       );
       try {
         if (seedBoard.status !== 0) failures.push(`strategy-board fixture 注入失败：${seedBoard.stderr?.toString().slice(-300)}`);

@@ -11,7 +11,7 @@ import type Database from "better-sqlite3";
  */
 
 /** 当前 schema 目标版本（新增迁移时递增，并在 MIGRATIONS 追加对应步骤） */
-export const TARGET_SCHEMA_VERSION = 7;
+export const TARGET_SCHEMA_VERSION = 8;
 
 type MigrationStep = {
   version: number;
@@ -255,8 +255,115 @@ const v7: MigrationStep = {
   },
 };
 
+/**
+ * v8：策略注册表升级（Q2 策略注册，零破坏）。
+ * - strategies 新增列：version / display_name / owner / required_data / params_schema /
+ *   status / params_version（全部可空或带默认，旧行不受影响）；
+ * - enabled 布尔保留一个版本兼容（读侧以 status 为准）：迁移时 enabled=1 → status=active，
+ *   enabled=0 → status=paused（语义映射，不丢数据）；
+ * - seed 内置两策略注册为 platform（required_data 按各自实际所需声明：
+ *   ma_cross/breakout 均为 qfq 口径信号，日线窗口 ≥ slow/lookback 上限 250，取 1600 根）：
+ *   required_data=["klines:qfq:1600"]（契约 v1 数据域:参数:量 形式）；
+ *   params_schema 按 v4 params_json 现值推导类型与默认值（fast/slow/lookback 正整数）；
+ * - 迁移零数据丢失：旧行全部保留（name/enabled/params_json/created_at/updated_at 不动），
+ *   只加列不删列（ALTER TABLE ADD COLUMN）；幂等：加列前先查表结构。
+ */
+const v8: MigrationStep = {
+  version: 8,
+  name: "strategy-registry-v8",
+  up: (d) => {
+    const cols = (
+      d.prepare(`PRAGMA table_info(strategies)`).all() as { name: string }[]
+    ).map((c) => c.name);
+    const addCol = (name: string, ddl: string) => {
+      if (!cols.includes(name)) d.exec(`ALTER TABLE strategies ADD COLUMN ${ddl};`);
+    };
+    // 版本化与展示字段
+    addCol("version", "version TEXT NOT NULL DEFAULT 'v1'");
+    addCol("display_name", "display_name TEXT");
+    addCol("owner", "owner TEXT NOT NULL DEFAULT 'platform' CHECK (owner IN ('quant_team', 'platform'))");
+    // required_data：JSON 数组，逐项 "数据域[:参数][:量]"（如 "klines:qfq:1600"）
+    addCol("required_data", "required_data TEXT");
+    // params_schema：JSON 对象，键=参数名，值={type, default, min?, max?}（类型与默认值推导）
+    addCol("params_schema", "params_schema TEXT");
+    // status：active|paused|retired（读侧以 status 为准；enabled 布尔保留一个版本兼容）
+    // 首次迁移（本次才加列）时按 enabled 映射语义；重跑幂等（列已存在）不碰 status，保护用户/注册方状态不被重置。
+    const statusAdded = !cols.includes("status");
+    addCol(
+      "status",
+      "status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'paused', 'retired'))",
+    );
+    // params_version：params_json 每次经 enable(name, params) 白名单校验后写入时递增
+    addCol("params_version", "params_version INTEGER NOT NULL DEFAULT 1");
+
+    // ---- kline_day：成交额列（W2 增补，随 v8 迁移一并）：
+    // 可空 REAL，零破坏；新写入路径（syncKlines）落 amount，存量行保持 NULL 不回填（不虚造）。
+    // ADV20 估算校验基准口径：volume×100×close（测试注释约定，A股一手=100 股）。
+    const kcols = (
+      d.prepare(`PRAGMA table_info(kline_day)`).all() as { name: string }[]
+    ).map((c) => c.name);
+    if (!kcols.includes("amount")) {
+      d.exec(`ALTER TABLE kline_day ADD COLUMN amount REAL;`);
+    }
+
+    // ---- stock_meta：Q2 增补二/三/四（ETF 行补源随批）：三个可空列，只增零破坏。
+    // note：ETF 因子事件两级标注（「拆分口径已核」/「待公告终核」/「因子可信度待核」，
+    //   首席官公告检索核验结论）；个股行为 NULL。
+    // expense_ratio / tracking_error：W2.5 择优规则（费率优先→跟踪误差→ADV）依赖字段，
+    //   源实测无费率/跟踪误差数据（fund_etf_category_sina 为行情快照）——列预留 NULL
+    //   显式不虚造，源接入后再落真值（报告注明「字段预留、源待接」）。
+    const mcols = (
+      d.prepare(`PRAGMA table_info(stock_meta)`).all() as { name: string }[]
+    ).map((c) => c.name);
+    const addMetaCol = (name: string, ddl: string) => {
+      if (!mcols.includes(name)) d.exec(`ALTER TABLE stock_meta ADD COLUMN ${ddl};`);
+    };
+    addMetaCol("note", "note TEXT");
+    addMetaCol("expense_ratio", "expense_ratio REAL");
+    addMetaCol("tracking_error", "tracking_error REAL");
+
+    // seed 迁移：内置两策略补注册信息（幂等：已有值不覆盖，保护用户/注册方改动）。
+    // required_data 按 ma_cross/breakout 实际所需声明：日线 qfq 信号，窗口最长 slow=20/
+    // lookback=20（参数上限 250），取 1600 根留足均线/突破窗口余量（契约 KLINE_MAX_COUNT=1600）。
+    const upd = d.prepare(
+      `UPDATE strategies
+       SET version = COALESCE(version, ?),
+           display_name = COALESCE(display_name, ?),
+           owner = 'platform',
+           required_data = COALESCE(required_data, ?),
+           params_schema = COALESCE(params_schema, ?),
+           status = ${statusAdded ? "CASE WHEN enabled = 1 THEN 'active' ELSE 'paused' END" : "status"},
+           params_version = COALESCE(params_version, 1)
+       WHERE name = ?`,
+    );
+    const seedTx = d.transaction(() => {
+      upd.run(
+        "v1",
+        "均线金叉/死叉",
+        JSON.stringify(["klines:qfq:1600"]),
+        JSON.stringify({
+          fast: { type: "int", default: 5, min: 1, max: 250 },
+          slow: { type: "int", default: 20, min: 2, max: 250 },
+        }),
+        "ma_cross",
+      );
+      upd.run(
+        "v1",
+        "突破20日新高",
+        JSON.stringify(["klines:qfq:1600"]),
+        JSON.stringify({
+          lookback: { type: "int", default: 20, min: 1, max: 250 },
+          slow: { type: "int", default: 20, min: 2, max: 250 },
+        }),
+        "breakout",
+      );
+    });
+    seedTx();
+  },
+};
+
 /** 按版本号升序排列的迁移步骤 */
-const MIGRATIONS: MigrationStep[] = [v1, v2, v3, v4, v5, v6, v7];
+const MIGRATIONS: MigrationStep[] = [v1, v2, v3, v4, v5, v6, v7, v8];
 
 /**
  * 执行迁移：从 user_version 逐级推进到 TARGET_SCHEMA_VERSION。

@@ -23,7 +23,8 @@ export function openDb(opts: DbOptions = {}): Database.Database {
   if (opts.file) {
     file = opts.file;
   } else {
-    const dir = opts.dir ?? path.resolve(process.cwd(), "data");
+    // Q2：DB_DIR 环境变量优先（verify-playwright 隔离库用；生产不设该变量，回退现状）
+    const dir = opts.dir ?? process.env.DB_DIR ?? path.resolve(process.cwd(), "data");
     fs.mkdirSync(dir, { recursive: true });
     file = path.join(dir, "dashboard.db");
   }

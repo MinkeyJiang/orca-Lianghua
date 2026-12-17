@@ -600,6 +600,65 @@ class TestStockMeta:
         assert by_code["SH600001"]["name"] == "浦发银行"
 
 
+# ---------------------------------------------------------------------------
+# /etf-meta（Q2 增补二：场内 ETF 行，候选池补源）
+# ---------------------------------------------------------------------------
+
+def fake_etf_df(rows=None):
+    """Frame shaped like fund_etf_category_sina(symbol='ETF基金') output."""
+    if rows is None:
+        rows = [
+            {"代码": "sh510300", "名称": "沪深300ETF易方达"},
+            {"代码": "sz159901", "名称": "深证ETF天弘"},
+            {"代码": "sh588000", "名称": "科创50ETF华夏"},  # 58 段：科创 20% 档，仍在段内（白名单过滤由 Node 侧口径决定）
+            {"代码": "sh501000", "名称": "LOF基金示例"},  # 50 段：LOF，不入池
+            {"代码": "sh506000", "名称": "LOF基金示例2"},  # 06 段：不入池
+        ]
+    return pd.DataFrame(rows)
+
+
+class TestEtfMeta:
+    def test_success_etf_segments_only(self, client, monkeypatch):
+        monkeypatch.setattr(sidecar_app.ak, "fund_etf_category_sina", make_call(fake_etf_df()))
+        resp = client.get("/etf-meta")
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["ok"] is True
+        assert body["schema_version"] == 1
+        data = body["data"]
+        codes = [s["code"] for s in data["stocks"]]
+        # 白名单段 SH51/56/58 + SZ15：50/06 等 LOF/开放式代码不入池
+        assert codes == ["SH510300", "SH588000", "SZ159901"]
+        by_code = {s["code"]: s for s in data["stocks"]}
+        assert by_code["SH510300"]["name"] == "沪深300ETF易方达"
+        # 源无 list_date：显式 NULL 不虚造
+        assert by_code["SH510300"]["list_date"] is None
+        assert by_code["SZ159901"]["is_st"] == 0
+
+    def test_upstream_failure_degrades(self, client, monkeypatch):
+        monkeypatch.setattr(
+            sidecar_app.ak, "fund_etf_category_sina", make_call(ConnectionError("sina down"))
+        )
+        resp = client.get("/etf-meta")
+        assert resp.status_code == 503
+        body = resp.json()
+        assert body["ok"] is False
+        assert body["degraded"] is True
+        assert "upstream akshare failed" in body["reason"]
+
+    def test_empty_upstream_degrades(self, client, monkeypatch):
+        monkeypatch.setattr(sidecar_app.ak, "fund_etf_category_sina", make_call(pd.DataFrame()))
+        resp = client.get("/etf-meta")
+        assert resp.status_code == 503
+        assert resp.json()["ok"] is False
+
+    def test_invalid_date_400(self, client, monkeypatch):
+        monkeypatch.setattr(sidecar_app.ak, "fund_etf_category_sina", make_call(fake_etf_df()))
+        resp = client.get("/etf-meta", params={"date": "2026-12-16"})
+        assert resp.status_code == 400
+        assert resp.json()["degraded"] is True
+
+
 class TestTradeDates:
     def fake_calendar(self):
         return pd.DataFrame(
