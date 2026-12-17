@@ -477,6 +477,84 @@ async function removeWatch(code) {
 }
 
 // ---------- 风控信号 ----------
+// ---------- 盘后推送（批3c M8） ----------
+let pushCache = null; // 最近一次 /api/push/latest 结果
+
+function renderPushBar() {
+  const bar = $("#push-bar");
+  const p = pushCache && pushCache.push;
+  if (!pushCache || !p || !pushCache.unread) {
+    bar.className = "";
+    return;
+  }
+  $("#push-bar-title").textContent = p.title;
+  // 摘要：正文第一行有效行（四档计数或无数据提示）
+  const firstLine = (p.body || "").split("\n").find((l) => l.trim() !== "") || "";
+  $("#push-bar-hint").textContent = firstLine.slice(0, 80);
+  bar.className = "show";
+}
+
+function showPushDialog(p) {
+  if (!p) return;
+  $("#push-dialog-title").textContent = p.title;
+  $("#push-dialog-body").textContent = p.body; // textContent 防 XSS，保留换行
+  $("#push-dialog").showModal();
+}
+
+async function loadPush() {
+  try {
+    const res = await fetch("/api/push/latest");
+    if (!res.ok) return;
+    pushCache = await res.json();
+    renderPushBar();
+  } catch {
+    /* 推送条加载失败静默（不影响看板主功能） */
+  }
+}
+
+async function markPushRead(id) {
+  try {
+    const res = await fetch("/api/push/mark-read", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(id != null ? { id } : {}),
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    if (pushCache && pushCache.push) pushCache.push.read = true;
+    pushCache.unread = false;
+    renderPushBar();
+    toast("已标记为已读");
+  } catch (e) {
+    toast("标记已读失败：" + e.message, true);
+  }
+}
+
+async function openPushHistory() {
+  const box = $("#push-history");
+  box.innerHTML = '<div class="empty-hint">加载中…</div>';
+  $("#push-history-dialog").showModal();
+  try {
+    const res = await fetch("/api/push/list?limit=20");
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    if (!data.pushes || data.pushes.length === 0) {
+      box.innerHTML = '<div class="empty-hint">暂无历史推送</div>';
+      return;
+    }
+    box.innerHTML = data.pushes
+      .map(
+        (p) =>
+          `<div class="push-hist-row" data-push-id="${p.id}">` +
+          `<span class="${p.read ? "read-dot" : "unread-dot"}" title="${p.read ? "已读" : "未读"}"></span>` +
+          `<span>${esc(p.date)}</span><span style="flex:1">${esc(p.title)}</span>` +
+          `<span class="muted" style="font-size:12px">${esc((p.sentAt || "").replace("T", " ").slice(0, 16))}</span></div>`,
+      )
+      .join("");
+  } catch (e) {
+    box.innerHTML = `<div class="empty-hint">历史推送加载失败：${esc(e.message)}</div>`;
+  }
+}
+
 async function loadRules() {
   try {
     const res = await fetch("/api/rules");
@@ -868,6 +946,31 @@ function setupAutoRefresh() {
 
 // ---------- 事件绑定 ----------
 function bindEvents() {
+  // 盘后推送（批3c M8）：查看 / 已读 / 历史
+  $("#btn-push-view").addEventListener("click", () => showPushDialog(pushCache && pushCache.push));
+  $("#btn-push-read").addEventListener("click", () => markPushRead(pushCache && pushCache.push && pushCache.push.id));
+  $("#btn-push-history").addEventListener("click", openPushHistory);
+  $("#btn-push-close").addEventListener("click", () => $("#push-dialog").close());
+  $("#btn-push-markread").addEventListener("click", () => markPushRead(pushCache && pushCache.push && pushCache.push.id));
+  $("#btn-push-history-close").addEventListener("click", () => $("#push-history-dialog").close());
+  // 历史列表点击行：查看该条全文（未读顺带标记已读）
+  $("#push-history").addEventListener("click", (e) => {
+    const row = e.target.closest("[data-push-id]");
+    if (!row) return;
+    const id = Number(row.dataset.pushId);
+    fetch("/api/push/list?limit=100")
+      .then((r) => r.json())
+      .then((d) => {
+        const p = (d.pushes || []).find((x) => x.id === id);
+        if (p) {
+          $("#push-history-dialog").close();
+          showPushDialog(p);
+          if (!p.read) markPushRead(id);
+        }
+      })
+      .catch(() => {});
+  });
+
   $("#btn-refresh").addEventListener("click", refreshAll);
   $("#auto-refresh").addEventListener("change", setupAutoRefresh);
   $("#btn-add-position").addEventListener("click", () => openPositionDialog());
@@ -966,6 +1069,7 @@ async function init() {
   loadSpotRank();
   loadAnomaly();
   loadRiskRules();
+  loadPush();
   setupAutoRefresh();
   // 若两者都为空，默认展示 SH510500 的K线便于查看
   if (state.watchlist.length === 0 && state.positions.length === 0) {

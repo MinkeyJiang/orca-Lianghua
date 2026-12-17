@@ -24,6 +24,7 @@ import { beijingToday } from "./signals.js";
 import { createSignalEvaluator, type RawStrategySignal } from "./backtest.js";
 import type { BacktestStrategy } from "./backtest.js";
 import { fetchStockMeta, fetchTradeDates } from "./akshare.js";
+import { maybeGeneratePostclosePush } from "./postclose.js";
 import type { StockMetaRecord, FetchTradeDates } from "./akshare.js";
 import { loadEnabledRiskParams, rulesFromParams, evaluateRiskRules, triggeredRuleNames } from "./risk.js";
 import type { RiskEvalContext, RiskRuleEvalInput } from "./risk.js";
@@ -708,6 +709,9 @@ export function startScanScheduler(intervalMs = 3600_000): NodeJS.Timeout {
             // 批3b M9：扫描完成后的盘后信号跟踪回填（T+1/T+5），失败不影响扫描主链路；
             // maybeBackfillTracker 内部按北京时间日期去重（每交易日最多一次）且吞异常。
             maybeBackfillTracker(today);
+            // 批3c M8：扫描完成后的盘后速递生成（看板内通知），同日去重；
+            // 内部吞异常，推送失败绝不影响扫描主链路。
+            void maybeGeneratePostclosePush(today);
           })
           .catch((err) => console.error("[scan] 定时扫描失败：", (err as Error).message ?? err));
       }

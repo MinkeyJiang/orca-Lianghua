@@ -231,6 +231,32 @@
       th, td { padding: 6px 6px; }
       .container { padding: 0 10px 30px; }
     }
+
+    /* 盘后推送（批3c M8）：顶部通知条 + 弹层 + 历史列表 */
+    #push-bar {
+      display: none; align-items: center; gap: 10px; flex-wrap: wrap;
+      max-width: 1280px; margin: 12px auto 0; padding: 10px 16px;
+      background: var(--panel-2); border: 1px solid rgba(210,153,34,.55); border-radius: 10px;
+    }
+    #push-bar.show { display: flex; }
+    #push-bar .push-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--warn); flex: none; }
+    #push-bar .push-title { font-weight: 600; }
+    #push-bar .push-hint { color: var(--text-dim); font-size: 12px; flex: 1; }
+    #push-dialog .push-body {
+      white-space: pre-wrap; background: var(--panel-2); border: 1px solid var(--border);
+      border-radius: 8px; padding: 12px 14px; font-size: 13px; max-height: 55vh; overflow-y: auto;
+      font-variant-numeric: tabular-nums;
+    }
+    #push-dialog .push-actions { display: flex; gap: 10px; justify-content: flex-end; margin-top: 14px; }
+    #push-history { max-height: 300px; overflow-y: auto; }
+    #push-history .push-hist-row {
+      display: flex; align-items: center; gap: 10px; padding: 7px 4px;
+      border-bottom: 1px solid var(--border); cursor: pointer; flex-wrap: wrap;
+    }
+    #push-history .push-hist-row:last-child { border-bottom: none; }
+    #push-history .push-hist-row:hover { background: var(--panel-2); }
+    #push-history .push-hist-row .unread-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--warn); flex: none; }
+    #push-history .push-hist-row .read-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--border); flex: none; }
   </style>
 </head>
 <body>
@@ -247,6 +273,7 @@
       <a href="/strategy.html" title="建设中">策略</a>
     </nav>
     <span id="refresh-status"><span class="dot" id="status-dot"></span><span id="status-text">就绪</span></span>
+    <button id="btn-push-history" title="历史盘后速递">📮 历史推送</button>
     <button id="btn-refresh" title="立即刷新全部行情">⟳ 手动刷新</button>
     <label style="font-size:12px;color:var(--text-dim);display:flex;align-items:center;gap:4px;cursor:pointer">
       <input type="checkbox" id="auto-refresh" checked style="cursor:pointer" /> 盘中自动刷新(30s)
@@ -254,6 +281,15 @@
   </header>
 
   <div class="container">
+    <!-- 盘后推送通知条（批3c M8）：仅未读时展示 -->
+    <div id="push-bar" role="status">
+      <span class="push-dot"></span>
+      <span class="push-title" id="push-bar-title"></span>
+      <span class="push-hint" id="push-bar-hint"></span>
+      <button id="btn-push-view">查看</button>
+      <button id="btn-push-read" title="标记已读，不再弹出">标记已读</button>
+    </div>
+
     <!-- 持仓 -->
     <section class="card" id="positions-card">
       <h2>我的持仓 <span class="hint" id="positions-meta"></span></h2>
@@ -402,6 +438,25 @@
       <div id="bt-chart"></div>
     </section>
   </div>
+
+  <!-- 盘后速递弹层（批3c M8）：全文 + 标记已读 -->
+  <dialog id="push-dialog">
+    <h3 id="push-dialog-title">盘后速递</h3>
+    <div class="push-body" id="push-dialog-body"></div>
+    <div class="push-actions">
+      <button id="btn-push-close">关闭</button>
+      <button class="primary" id="btn-push-markread">标记已读</button>
+    </div>
+  </dialog>
+
+  <!-- 历史推送弹层（批3c M8） -->
+  <dialog id="push-history-dialog">
+    <h3>历史盘后速递</h3>
+    <div id="push-history"><div class="empty-hint">加载中…</div></div>
+    <div class="push-actions">
+      <button id="btn-push-history-close">关闭</button>
+    </div>
+  </dialog>
 
   <!-- 持仓表单 -->
   <dialog id="position-dialog">

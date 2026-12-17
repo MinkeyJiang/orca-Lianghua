@@ -735,6 +735,136 @@ closeDb();
       }
     }
 
+    // ---- 批3c：M8 盘后推送验收（顶部通知条 → 查看弹层 → 标记已读 → 隐藏） ----
+    {
+      console.log("[verify] postclose push checks");
+      const pushDate = new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10);
+      const cleanupPushFixture = () =>
+        spawnSync(
+          "node_modules/.bin/tsx",
+          [
+            "-e",
+            `
+import { openDb, getDb, closeDb } from './src/server/db.ts';
+openDb();
+const db = getDb();
+const date = process.argv[1];
+db.prepare("DELETE FROM push_messages WHERE date = ?").run(date);
+const left = db.prepare("SELECT COUNT(*) AS n FROM push_messages WHERE date = ?").get(date);
+console.log('cleanup-push-fixture', JSON.stringify({ push: left.n }));
+closeDb();
+if (left.n !== 0) { console.error('cleanup incomplete:', left.n); process.exit(1); }
+`,
+            pushDate,
+          ],
+          { cwd: ROOT },
+        );
+      try {
+        // fixture：注入当日未读盘后速递（具名参数；body 含四档/异动/跟踪关键字，供弹层断言）
+        const seedPush = spawnSync(
+          "node_modules/.bin/tsx",
+          [
+            "-e",
+            `
+import { openDb, getDb, closeDb } from './src/server/db.ts';
+openDb();
+const db = getDb();
+const today = new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10);
+const now = new Date().toISOString();
+db.prepare("DELETE FROM push_messages WHERE date = ?").run(today);
+db.prepare(
+  "INSERT INTO push_messages (date, title, body, sent_at, read) VALUES (@date, @title, @body, @sent, 0)",
+).run({
+  date: today,
+  title: '盘后速递 · ' + today,
+  body: [
+    '【持仓建议】（信号 2 条）',
+    '强买 1 / 持有 0 / 减持 0 / 卖出 0',
+    '',
+    '强买明细：',
+    '- 贵州茅台（SH600519） 均线金叉 [风控触发:single_position]',
+    '',
+    '【异动摘要】',
+    '共 3 条（拉升 2 / 放量 1 / 封板 0 / 开板 0）',
+    '',
+    '【信号跟踪】',
+    '跟踪 2 条（跟踪中 1 / 已完成 1），T+1 已回填 1 条，T+1 胜率 100%。',
+  ].join('\\n'),
+  sent: now,
+});
+console.log('seeded-push', today);
+closeDb();
+`,
+          ],
+          { cwd: ROOT },
+        );
+        if (seedPush.status !== 0) failures.push(`push_messages fixture 注入失败：${seedPush.stderr?.toString().slice(-300)}`);
+
+        const ppage = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+        ppage.on("pageerror", (err) => failures.push(`push pageerror: ${err.message}`));
+        ppage.on("console", (m) => {
+          // 503（侧车降级，批3b约定行为）的资源加载报错不算失败；其余 console.error 记入
+          const txt = m.text();
+          if (m.type() === "error" && !txt.includes("503")) failures.push(`push console.error: ${txt.slice(0, 200)}`);
+        });
+        await ppage.goto(`${BASE}/`, { waitUntil: "domcontentloaded" });
+        // 未读 → 顶部通知条展示（标题 + 查看/标记已读/历史推送按钮）
+        await ppage.waitForFunction(
+          () => {
+            const bar = document.querySelector("#push-bar");
+            return bar && bar.classList.contains("show") && bar.textContent?.includes("盘后速递");
+          },
+          { timeout: 30000 },
+        );
+        console.log("[verify] push bar visible (unread)");
+        // 查看 → 弹层全文（四档/异动/跟踪关键字）
+        await ppage.click("#btn-push-view");
+        await ppage.waitForFunction(
+          () => {
+            const d = document.querySelector("#push-dialog");
+            return d && d.open && document.querySelector("#push-dialog-body")?.textContent?.includes("【异动摘要】");
+          },
+          { timeout: 15000 },
+        );
+        const pushBody = await ppage.locator("#push-dialog-body").innerText();
+        if (!pushBody.includes("【持仓建议】")) failures.push("盘后速递弹层缺少【持仓建议】节");
+        if (!pushBody.includes("【异动摘要】")) failures.push("盘后速递弹层缺少【异动摘要】节");
+        if (!pushBody.includes("【信号跟踪】")) failures.push("盘后速递弹层缺少【信号跟踪】节");
+        await ppage.screenshot({ path: path.join(SHOT_DIR, "push-dialog.png"), fullPage: false });
+        console.log("[verify] screenshot saved: scratch/shots/push-dialog.png");
+        // 标记已读 → 通知条隐藏
+        await ppage.click("#btn-push-markread");
+        await ppage.waitForFunction(() => !document.querySelector("#push-bar")?.classList.contains("show"), {
+          timeout: 15000,
+        });
+        console.log("[verify] push bar hidden after mark-read");
+        // 历史推送入口（顶栏常驻按钮，不随通知条隐藏）：先关内容弹层避免拦截点击，
+        // 再开历史弹层；列表包含当日条目
+        await ppage.click("#btn-push-close");
+        await ppage.waitForFunction(() => !document.querySelector("#push-dialog")?.open, { timeout: 10000 });
+        await ppage.click("#btn-push-history");
+        await ppage.waitForFunction(
+          () => {
+            const h = document.querySelector("#push-history");
+            return h && h.textContent?.includes("盘后速递");
+          },
+          { timeout: 15000 },
+        );
+        await ppage.screenshot({ path: path.join(SHOT_DIR, "push-history.png"), fullPage: false });
+        console.log("[verify] push history dialog ok");
+        await ppage.close();
+      } finally {
+        const cleanup = cleanupPushFixture();
+        if (cleanup.status !== 0) {
+          failures.push(
+            `push_messages fixture 清理失败（库中残留假推送）：${cleanup.stderr?.toString().slice(-300) || `exit ${cleanup.status}`}`,
+          );
+        } else {
+          console.log("[verify] push_messages fixture cleaned:", cleanup.stdout?.toString().trim());
+        }
+      }
+    }
+
     // K线 SVG
     const svgCount = await page.locator("#kline-chart svg").count();
     if (svgCount < 1) failures.push("日K线图未渲染（无 SVG）");

@@ -26,6 +26,7 @@ import { getSpotRank } from "./spot.js";
 import { listAnomalies } from "./anomaly.js";
 import { listRiskRules, updateRiskRule } from "./risk.js";
 import { listTrackerRows, trackerSummary } from "./signal-tracker.js";
+import { latestPushMessage, listPushMessages, markPushRead, generateAndStorePush } from "./postclose.js";
 
 /**
  * 真实日历日校验（D1 修复，批2e）：YYYY-MM-DD 且经 Date.parse 回写比对一致。
@@ -403,6 +404,63 @@ export function createApp(
         enabled: body.enabled,
       });
       res.json(row);
+    }),
+  );
+
+  // ---------- M8 盘后推送（批3c） ----------
+  // GET /api/push/latest：最新一条推送 + 未读标记（无推送 {push:null,unread:false}）
+  app.get(
+    "/api/push/latest",
+    wrap(async (_req, res) => {
+      res.json(latestPushMessage());
+    }),
+  );
+
+  // GET /api/push/list?limit=：历史推送（新的在前；limit 裁剪 1~100，默认 20）
+  app.get(
+    "/api/push/list",
+    wrap(async (req, res) => {
+      const limitRaw = req.query.limit;
+      const limit =
+        limitRaw != null && String(limitRaw).trim() !== "" ? Number(limitRaw) : undefined;
+      const pushes = listPushMessages(limit);
+      res.json({ count: pushes.length, pushes });
+    }),
+  );
+
+  // POST /api/push/mark-read：标记已读（body {id?}；不带 id 全部标记）
+  app.post(
+    "/api/push/mark-read",
+    wrap(async (req, res) => {
+      const body = (req.body ?? {}) as { id?: unknown };
+      let id: number | undefined;
+      if (body.id != null) {
+        const n = Number(body.id);
+        if (!Number.isInteger(n) || n <= 0) {
+          res.status(400).json({ error: `非法的 id：${String(body.id)}（应为正整数）` });
+          return;
+        }
+        id = n;
+      }
+      const changed = markPushRead(id);
+      res.json({ ok: true, changed });
+    }),
+  );
+
+  // POST /api/push/refresh：手动触发盘后速递（兜底；body {date?, force?}，默认北京时间今天）
+  // 定时路径当日已生成 → skipped；force=true 重建快照（内容物化覆盖 + 重置未读）。
+  app.post(
+    "/api/push/refresh",
+    wrap(async (req, res) => {
+      const body = (req.body ?? {}) as { date?: unknown; force?: unknown };
+      const dateRaw = body.date == null ? "" : String(body.date).trim();
+      if (dateRaw && !isValidCalendarDate(dateRaw)) {
+        res.status(400).json({ error: `非法的 date 参数：${dateRaw}（应为真实存在的日期，YYYY-MM-DD）` });
+        return;
+      }
+      const date = dateRaw || beijingToday();
+      const result = await generateAndStorePush(date, { force: body.force === true });
+      res.json({ date, ...result });
     }),
   );
 
