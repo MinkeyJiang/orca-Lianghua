@@ -64,13 +64,15 @@ function restoreBase(saved: string | undefined): void {
   else process.env.AKSHARE_BASE_URL = saved;
 }
 
-/** 本地侧车替身（/api/factors 等信封） */
-async function startStub(handler: (path: string) => { status?: number; body: unknown }): Promise<{
+/** 本地侧车替身（/api/factors 等信封）；query 为原始 query string（B1：供参数转发断言） */
+async function startStub(handler: (path: string, query: string) => { status?: number; body: unknown }): Promise<{
   close: () => Promise<void>;
   base: string;
 }> {
   const server = http.createServer((req: { url?: string }, res: { setHeader: (k: string, v: string) => void; statusCode: number; end: (s: string) => void }) => {
-    const s = handler((req.url ?? "/").split("?")[0] ?? "/");
+    const full = req.url ?? "/";
+    const qIdx = full.indexOf("?");
+    const s = handler(qIdx === -1 ? full : full.slice(0, qIdx), qIdx === -1 ? "" : full.slice(qIdx + 1));
     res.setHeader("Content-Type", "application/json");
     res.statusCode = s.status ?? 200;
     res.end(JSON.stringify(s.body));
@@ -309,8 +311,10 @@ test("SDK：tradeDates 出参契约——升序去重 + from/to 闭区间过滤"
 
 test("SDK：limitPool 出参契约——date 必填（缺失 422 / 非法 400）+ 侧车信封透传", async () => {
   const saved = saveBase();
-  const stub = await startStub((path) => {
+  const seenQueries: string[] = [];
+  const stub = await startStub((path, query) => {
     assert.equal(path, "/limit-pool");
+    if (query) seenQueries.push(query);
     return {
       body: {
         ok: true,
@@ -353,6 +357,11 @@ test("SDK：limitPool 出参契约——date 必填（缺失 422 / 非法 400）
       assert.equal(d.count, 2);
       assert.equal(d.stocks.length, 2);
     }
+    // 参数转发回归锁（B1）：date 必须写入 query string，缺参即侧车 422
+    assert.ok(
+      seenQueries.some((q) => q.includes("date=")),
+      `sidecarGet 必须把 params 写入 URL query（B1 回归锁），实际请求 query：${JSON.stringify(seenQueries)}`,
+    );
   } finally {
     restoreBase(saved);
     await stub.close();
