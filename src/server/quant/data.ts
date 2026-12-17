@@ -388,6 +388,7 @@ async function sidecarGet(path: string, params: Record<string, string>): Promise
     const { akshareBaseUrl } = await import("../akshare.js");
     const base = akshareBaseUrl();
     const url = new URL(path, base);
+    for (const [k, v] of Object.entries(params)) url.searchParams.set(k, v);
     const res = await fetch(url, {
       method: "GET",
       headers: { Accept: "application/json" },
