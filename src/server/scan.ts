@@ -231,21 +231,88 @@ export function filterStock(meta: StockMeta, today: string): string | null {
 // ---------- 策略启用清单 ----------
 
 /**
+ * 读取扫描调度策略集（v8 + P0-2 定稿）：
+ * - active：全量产出（buy/exit 都落 scan_results）；
+ * - paused：仍参与扫描但**只产出 exit/sell 信号**（存量持仓离场义务，buy 丢弃）——
+ *   修掉「paused 完全不调度 → 策略型 exit 不落当日 scan_results」与定稿不一致的缺陷；
+ * - retired：不参与调度、历史保留；
+ * - 旧库（无 status 列）回退 enabled=1 语义；表无行时回退内置默认策略集。
+ */
+export interface ScanStrategyPlan {
+  /** 全量产出的策略（active） */
+  full: BacktestStrategy[];
+  /** 只产出 exit 信号的策略（paused；buy 丢弃） */
+  exitOnly: BacktestStrategy[];
+}
+
+export function scanStrategyRoster(db: Database.Database): ScanStrategyPlan {
+  let rows: { name: string; status: string | null; enabled: number }[];
+  let tableMissing = false;
+  try {
+    const hasStatus = db
+      .prepare("SELECT COUNT(*) AS n FROM pragma_table_info('strategies') WHERE name = 'status'")
+      .get() as { n: number };
+    rows =
+      hasTargetColumn(db) && hasTargetColumnN(hasStatus)
+        ? (db.prepare("SELECT name, status, enabled FROM strategies").all() as { name: string; status: string | null; enabled: number }[])
+        : (db.prepare("SELECT name, NULL AS status, enabled FROM strategies").all() as { name: string; status: string | null; enabled: number }[]);
+  } catch {
+    rows = [];
+    tableMissing = true; // strategies 表不存在（迁移版本更早的库）：回退默认
+  }
+  const isKnown = (n: string): n is BacktestStrategy => n === "ma_cross" || n === "breakout";
+  // R2 P1 定稿：回退条件 = 表不存在或无行；表有行但全部 retired 时不回退——
+  // 已全部 retired 的策略不得被默认集重新扫描（结果为空即空，不虚造调度）。
+  if (tableMissing || rows.length === 0) return { full: [...DEFAULT_STRATEGIES], exitOnly: [] };
+  const full: BacktestStrategy[] = [];
+  const exitOnly: BacktestStrategy[] = [];
+  for (const r of rows) {
+    if (!isKnown(r.name)) continue; // 表内未知策略名忽略
+    const status = r.status ?? (r.enabled === 1 ? "active" : "paused"); // 旧库语义映射
+    if (status === "active") full.push(r.name);
+    else if (status === "paused") exitOnly.push(r.name);
+    // retired：不参与调度（历史保留）
+  }
+  return { full, exitOnly };
+}
+
+/**
  * 读取启用策略列表：strategies 表存在且有行时用表内容（enabled=1 行的 name），
  * 否则回退内置默认策略集。表内未知策略名忽略。
  */
 export function enabledStrategies(db: Database.Database): BacktestStrategy[] {
   let names: string[];
   try {
-    names = (db.prepare("SELECT name FROM strategies WHERE enabled = 1").all() as { name: string }[]).map(
-      (r) => r.name,
-    );
+    // v8 读侧以 status 为准（任务书定稿）：只有 status='active' 进扫描调度；
+    // enabled 布尔仅一个版本兼容保留（enable/pause/retire 双写），不再作调度依据。
+    // 旧库（status 列不存在，v8 迁移前）回退 enabled=1 语义。
+    const hasStatus = db
+      .prepare("SELECT COUNT(*) AS n FROM pragma_table_info('strategies') WHERE name = 'status'")
+      .get() as { n: number };
+    names =
+      hasTargetColumn(db) && hasTargetColumnN(hasStatus)
+        ? (db.prepare("SELECT name FROM strategies WHERE status = 'active'").all() as { name: string }[]).map((r) => r.name)
+        : (db.prepare("SELECT name FROM strategies WHERE enabled = 1").all() as { name: string }[]).map((r) => r.name);
   } catch {
     // strategies 表不存在（迁移版本更早的库）：回退默认
     names = [];
   }
   const valid = names.filter((n): n is BacktestStrategy => n === "ma_cross" || n === "breakout");
   return valid.length > 0 ? valid : [...DEFAULT_STRATEGIES];
+}
+
+/** strategies 表是否有 status 列（v8+）；表不存在返回 false */
+function hasTargetColumn(db: Database.Database): boolean {
+  try {
+    const row = db.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE type='table' AND name='strategies'").get() as { n: number };
+    return row.n > 0;
+  } catch {
+    return false;
+  }
+}
+
+function hasTargetColumnN(x: { n: number }): boolean {
+  return x.n > 0;
 }
 
 // ---------- 扫描核心 ----------
@@ -466,13 +533,19 @@ export function runScan(options: RunScanOptions = {}): RunScanSummary {
   }
 
   // 3) 逐策略 × 逐股信号判定（params 来自 strategies 表，缺省用默认值）
-  const strategies = options.strategies ?? enabledStrategies(db);
+  // P0-2 定稿：paused 策略仍参与扫描但只产出 exit/sell 信号（存量持仓离场义务，buy 丢弃、
+  // 落库正常留痕）；active 全量产出不变；retired 不参与调度。
+  const plan = options.strategies
+    ? { full: options.strategies, exitOnly: [] as BacktestStrategy[] }
+    : scanStrategyRoster(db);
+  const strategies = [...plan.full, ...plan.exitOnly];
   const paramTable = options.strategies ? new Map<string, StrategyParams>() : loadStrategyParams(db);
   const klines = loadRecentKlines(db, options.window ?? SIGNAL_WINDOW);
 
   /** 待写入行：date + strategy + code + signal_json */
   const pending: { date: string; strategy: string; code: string; signal_json: string }[] = [];
   const now = new Date().toISOString();
+  const exitOnlySet = new Set(plan.exitOnly);
 
   for (const strategy of strategies) {
     for (const meta of tradable) {
@@ -481,13 +554,26 @@ export function runScan(options: RunScanOptions = {}): RunScanSummary {
         // 停牌股无行情：自然无信号（约束说明，不特判不报错）
         if (!rows || rows.length === 0) continue;
         const signals = evaluateStockSignals(rows, strategy, date, paramTable.get(strategy) ?? {});
-        const guarded = applyRiskToSignals(signals, meta.code, riskRules, weights);
+        // P0-2：paused 策略只产出离场信号——buy 丢弃（显式日志，非静默），exit 原样落库留痕
+        const visible = exitOnlySet.has(strategy)
+          ? signals.filter((s) => {
+              if (s.type === "buy") {
+                say(`paused 策略 ${strategy} 丢弃 buy 信号（只停新入场不停离场）：${meta.code}`);
+                return false;
+              }
+              return true;
+            })
+          : signals;
+        const guarded = applyRiskToSignals(visible, meta.code, riskRules, weights);
         for (const sig of guarded) {
+          const signalJson = exitOnlySet.has(strategy)
+            ? JSON.stringify({ ...sig, pausedExit: true })
+            : JSON.stringify(sig);
           pending.push({
             date,
             strategy,
             code: meta.code,
-            signal_json: JSON.stringify(sig),
+            signal_json: signalJson,
           });
         }
       } catch (err) {

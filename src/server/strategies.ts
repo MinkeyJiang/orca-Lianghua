@@ -88,16 +88,16 @@ export function setStrategyEnabled(name: string, input: { enabled?: unknown }): 
     throw new HttpError(400, "enabled 必须为 boolean");
   }
   const info = getDb()
-    .prepare("UPDATE strategies SET enabled = ?, updated_at = ? WHERE name = ?")
-    .run(enabled ? 1 : 0, nowIso(), name);
+    .prepare("UPDATE strategies SET enabled = ?, status = ?, updated_at = ? WHERE name = ?")
+    .run(enabled ? 1 : 0, enabled ? "active" : "paused", nowIso(), name);
   if (info.changes === 0) {
     // 表未 seed（极旧库手动建表）等情况：补一行再返回
     const ts = nowIso();
     getDb()
       .prepare(
-        "INSERT OR IGNORE INTO strategies (name, enabled, params_json, created_at, updated_at) VALUES (?, ?, NULL, ?, ?)",
+        "INSERT OR IGNORE INTO strategies (name, enabled, params_json, created_at, updated_at, status) VALUES (?, ?, NULL, ?, ?, ?)",
       )
-      .run(name, enabled ? 1 : 0, ts, ts);
+      .run(name, enabled ? 1 : 0, ts, ts, enabled ? "active" : "paused");
   }
   return getStrategy(name);
 }

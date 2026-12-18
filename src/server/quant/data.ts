@@ -19,7 +19,7 @@
 
 import { HttpError, normalizeCode } from "../../shared/codes.js";
 import { isValidCalendarDate } from "../index.js";
-import type { KlineRow, Kline } from "../../shared/types.js";
+import type { KlineRow, Kline, KlineSyncResult } from "../../shared/types.js";
 import { getDb } from "../db.js";
 import { getStoredKlines, syncKlines, applyAdjust, type KlineAdjust } from "../klines.js";
 import {
@@ -34,6 +34,7 @@ import {
   assetTypeOf,
   boardOf,
 } from "./assetType.js";
+import { SIDECAR_TIMEOUT_MS, sidecarTimeoutFor } from "./sidecarTimeouts.js";
 
 // ---------------------------------------------------------------------------
 // 契约版本与出参类型
@@ -54,14 +55,22 @@ export interface KlinesResult {
   /**
    * false = 同步成功（或本地行数已满足请求，未触发同步）；
    * true = 本地有行但同步失败（部分数据可能过期/不完整，reason 说明原因）。
+   * Q2 增补二：qfq/hf 口径下因子回填未完成（factorNote 非 updated:*）同样 degraded:true——
+   * 复权口径依赖因子，因子缺失会导致价格口径错误，违反「静默降级显式化」不允许静默吞。
    */
   degraded: boolean;
   code: string;
   adjust: KlineAdjust;
   /** date 升序 */
   rows: KlineRow[];
-  /** degraded=true 时的人读原因（同步失败原因）；degraded=false 时恒为 undefined */
+  /** degraded=true 时的人读原因（同步失败/因子回填未完成）；degraded=false 时恒为 undefined */
   reason?: string;
+  /**
+   * Q2 增补二：因子回填结果透出（updated:N / skipped:reason / error:msg）。
+   * 信封级单值（syncKlines 末次回填的 summary）；qfq/hf 口径回填未完成时随 degraded+reason
+   * 显式暴露，none 口径仅透出不降级（hermetic 测试语义：替身注入无因子源属预期）。
+   */
+  factorNote: string | null;
 }
 
 /** klines 出参（ok:false：本地无可用行且同步失败，无法满足请求） */
@@ -104,6 +113,13 @@ export interface QuantMeta {
   totalShares: number | null; // 预留
   floatShares: number | null; // 预留
   eps: number | null; // P2 财务字段预留位，本批不实现
+  /** ETF 因子事件两级标注（Q2 增补三）：「拆分口径已核…」/「待公告终核…」/
+   *  「因子可信度待核…」；个股行为 null。源头为 stock_meta.note 列。 */
+  note: string | null;
+  /** 费率（W2.5 择优规则依赖）：字段预留、源待接——源实测无费率数据，恒 null 直至接入 */
+  expenseRatio: number | null;
+  /** 跟踪误差（W2.5 择优规则依赖）：字段预留、源待接——源实测无该数据，恒 null 直至接入 */
+  trackingError: number | null;
 }
 
 /** tradeDates 出参 */
@@ -223,16 +239,18 @@ async function klines(
     .prepare("SELECT COUNT(*) AS n FROM kline_day WHERE code = ?")
     .get(norm) as { n: number };
   let syncError: string | null = null;
+  let syncRes: KlineSyncResult | null = null;
   if ((existing?.n ?? 0) < count) {
     try {
-      await syncKlines(norm, { count, fetchKlines: options.fetchKlines });
+      syncRes = await syncKlines(norm, { count, fetchKlines: options.fetchKlines });
     } catch (err) {
       // 同步失败不炸读取：本地有多少给多少（数据不虚造），但必须显式 degraded
       syncError = String((err as Error).message ?? err);
     }
   }
 
-  const rows = applyAdjust(getStoredKlines(norm, count), adjust);
+  const rowsRaw = getStoredKlines(norm, count);
+  const rows = applyAdjust(rowsRaw, adjust);
   if (rows.length === 0) {
     // 本地 0 行且（同步失败或上游无数据）：无可用行 → ok:false，绝不空成功
     return {
@@ -248,9 +266,28 @@ async function klines(
   }
   if (syncError != null) {
     // 部分行返回（同步失败）：数据可能过期/不完整，显式标注，消费方自行取舍
-    return { ok: true, degraded: true, code: norm, adjust, rows, reason: `同步失败，返回本地存量（可能过期/不完整）：${syncError}` };
+    return { ok: true, degraded: true, code: norm, adjust, rows, reason: `同步失败，返回本地存量（可能过期/不完整）：${syncError}`, factorNote: syncRes?.factorNote ?? null };
   }
-  return { ok: true, degraded: false, code: norm, adjust, rows };
+  // Q2 增补二：因子回填结果显式透出，不再静默吞——qfq/hf 口径逐行检查因子覆盖，
+  // 缺因子行>0 即回填未完成（applyAdjust 对缺因子行跳过缩放，qfq 序列会原价/复权价
+  // 混尺，价格口径可能失真），degraded:true+reason 显式暴露；none 口径仅透出 factorNote
+  // 不降级（hermetic 测试语义：替身注入无因子源属预期，不算数据面故障）。
+  const factorNote = syncRes?.factorNote ?? null;
+  if (adjust !== "none") {
+    const missing = rowsRaw.filter((r) => r.adjFactor == null).length;
+    if (missing > 0) {
+      return {
+        ok: true,
+        degraded: true,
+        code: norm,
+        adjust,
+        rows,
+        reason: `复权口径因子回填未完成：${missing}/${rowsRaw.length} 行缺因子${factorNote ? `（${factorNote}）` : ""}（价格口径可能失真，消费方据此决定可用性）`,
+        factorNote,
+      };
+    }
+  }
+  return { ok: true, degraded: false, code: norm, adjust, rows, factorNote };
 }
 
 // ---------------------------------------------------------------------------
@@ -296,6 +333,9 @@ interface StockMetaDbRow {
   name: string | null;
   list_date: string | null;
   is_st: number;
+  note?: string | null;
+  expense_ratio?: number | null;
+  tracking_error?: number | null;
 }
 
 /**
@@ -310,7 +350,7 @@ async function meta(code: string): Promise<MetaResult> {
   let row: StockMetaDbRow | undefined;
   try {
     row = getDb()
-      .prepare("SELECT code, name, list_date, is_st FROM stock_meta WHERE code = ?")
+      .prepare("SELECT code, name, list_date, is_st, note, expense_ratio, tracking_error FROM stock_meta WHERE code = ?")
       .get(norm) as StockMetaDbRow | undefined;
   } catch {
     row = undefined; // 表不存在（极旧库）→ 走 404 降级，不崩
@@ -338,6 +378,9 @@ async function meta(code: string): Promise<MetaResult> {
       totalShares: null, // 预留
       floatShares: null, // 预留
       eps: null, // P2 财务字段预留位（归母净利润/营收同比，本批不实现）
+      note: row.note ?? null, // ETF 因子事件两级标注（Q2 增补三）；个股行为 null
+      expenseRatio: row.expense_ratio ?? null, // 字段预留、源待接（W2.5 择优规则依赖）
+      trackingError: row.tracking_error ?? null, // 字段预留、源待接（W2.5 择优规则依赖）
     },
   };
 }
@@ -381,7 +424,7 @@ function parseSidecarDate(date: string | undefined, fnName: string): string {
 }
 
 /** 侧车 GET 信封转发（限池四接口；降级不抛、显式 ok:false） */
-async function sidecarGet(path: string, params: Record<string, string>): Promise<SidecarResult> {
+async function sidecarGet(path: string, params: Record<string, string>, api?: string): Promise<SidecarResult> {
   // URL 构造在 try 内（QA N4）：非法 env（如 AKSHARE_BASE_URL 非 URL）会让 new URL 抛
   // TypeError，绕过降级信封直抛给消费方——必须与网络错误同路降级。
   try {
@@ -389,10 +432,12 @@ async function sidecarGet(path: string, params: Record<string, string>): Promise
     const base = akshareBaseUrl();
     const url = new URL(path, base);
     for (const [k, v] of Object.entries(params)) url.searchParams.set(k, v);
+    // N3：分接口超时常量（themeMap 20s，其余 4s；未知名回退 4s）
+    const timeoutMs = api ? sidecarTimeoutFor(api) : SIDECAR_TIMEOUT_MS;
     const res = await fetch(url, {
       method: "GET",
       headers: { Accept: "application/json" },
-      signal: AbortSignal.timeout(4000),
+      signal: AbortSignal.timeout(timeoutMs),
     });
     const body: unknown = await res.json().catch(() => null);
     if (!res.ok) {
@@ -417,22 +462,22 @@ async function sidecarGet(path: string, params: Record<string, string>): Promise
 
 /** 涨停池（date=YYYYMMDD 必填） */
 async function limitPool(date: string): Promise<SidecarResult> {
-  return sidecarGet("/limit-pool", { date: parseSidecarDate(date, "limitPool") });
+  return sidecarGet("/limit-pool", { date: parseSidecarDate(date, "limitPool") }, "limitPool");
 }
 
 /** 连板高度分布 */
 async function limitHeight(date: string): Promise<SidecarResult> {
-  return sidecarGet("/limit-height", { date: parseSidecarDate(date, "limitHeight") });
+  return sidecarGet("/limit-height", { date: parseSidecarDate(date, "limitHeight") }, "limitHeight");
 }
 
 /** 炸板率 */
 async function breakRate(date: string): Promise<SidecarResult> {
-  return sidecarGet("/break-rate", { date: parseSidecarDate(date, "breakRate") });
+  return sidecarGet("/break-rate", { date: parseSidecarDate(date, "breakRate") }, "breakRate");
 }
 
 /** 题材/行业板块 */
 async function themeMap(date: string): Promise<SidecarResult> {
-  return sidecarGet("/theme-map", { date: parseSidecarDate(date, "themeMap") });
+  return sidecarGet("/theme-map", { date: parseSidecarDate(date, "themeMap") }, "themeMap");
 }
 
 // ---------------------------------------------------------------------------

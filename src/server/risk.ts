@@ -202,14 +202,25 @@ export function rowToRiskRule(r: RiskRuleDbRow): RiskRuleRow | null {
  * 全量规则列表（按 RISK_RULE_DEFS 内置顺序）。
  * 表不存在/行缺失时回退默认规则（enabled=true + 默认参数），不崩、不虚造时间戳。
  */
+/**
+ * risk_rules 读取失败语义（N1f 两分支，契约 §9）:
+ * - 表不存在（新库未初始化，sqlite no such table）→ 返回 null（调用方按默认规则集兑底，ok:true）;
+ * - 表存在但读不到（其它读取异常）→ 抛出让 riskContext 走 fail-closed（ok:false/degraded:true/reason，
+ *   绝不返回空规则当「无规则」——首席官定稿：禁止空规则当无规则）。
+ */
 export function listRiskRules(db = getDb()): RiskRuleRow[] {
   let rows: RiskRuleDbRow[];
   try {
     rows = db
       .prepare("SELECT name, enabled, params_json, created_at, updated_at FROM risk_rules")
       .all() as RiskRuleDbRow[];
-  } catch {
-    rows = []; // 表不存在（极旧库）：全走默认
+  } catch (err) {
+    const msg = String((err as Error).message ?? err);
+    if (/no such table/i.test(msg)) {
+      rows = []; // 新库初始化场景：默认集兑底（契约 §9 两分支之一）
+    } else {
+      throw err; // 表存在但读不到：fail-closed，让调用方显式降级（非静默）
+    }
   }
   const byName = new Map(rows.map((r) => [r.name, r]));
   return RISK_RULE_DEFS.flatMap((def) => {
