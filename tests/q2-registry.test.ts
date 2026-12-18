@@ -592,7 +592,7 @@ test("etfMetaWhitelist：16 只白名单落库（幂等/占位名/三级 note/�
   assert.ok(r510300.note.startsWith("verified"), "510300 note 应为 verified");
   const r512500 = getDb().prepare("SELECT note FROM stock_meta WHERE code='SH512500'").get() as { note: string };
   assert.ok(r512500.note.startsWith("event_suspected"), "512500 三级= event_suspected");
-  assert.ok(r512500.note.includes("源漏事件已证实"), "512500 特标源漏已证实");
+  assert.ok(r512500.note.includes("事件存疑") && !r512500.note.includes("已证实"), "512500 W2.6 更正：事件存疑待原文终核，不用已证实表述");
   const r159922 = getDb().prepare("SELECT note FROM stock_meta WHERE code='SZ159922'").get() as { note: string };
   assert.ok(r159922.note.startsWith("pending_review"), "159922 待公告终核");
   // 第二批余量不落行
