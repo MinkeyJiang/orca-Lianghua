@@ -465,7 +465,7 @@ test("P0-1：PUT /api/strategies/:name/params 走 registry——params_version �
     assert.equal(ok.status, 200);
     const body = (await ok.json()) as { paramsVersion: number; status: string };
     assert.equal(body.paramsVersion, v0 + 1, "params_version 必须递增（旧值+1）——注册中心唯一写入点");
-    assert.equal(body.status, "active", "参数保存后策略回 active（enable 语义）");
+    assert.equal(body.status, "active", "active 策略 PUT params 后仍 active（R2：updateParams 只改 params+version，不改生命周期）");
     // 与库内核对
     const after = get("breakout");
     assert.equal(after.paramsVersion, v0 + 1);
@@ -529,6 +529,61 @@ test("P0-1：POST enabled=false 走 registry.pause（status=paused）；enabled=
     assert.equal(rv.status, 409, "retired 策略 enable 409");
     const rvErr = (await rv.json()) as { error: string };
     assert.match(rvErr.error, /retired 策略不可复活/);
+  } finally {
+    server.close();
+    closeDb();
+  }
+});
+
+// ---------------------------------------------------------------------------
+// R2 修复批回归锁：PUT params 不借道 enable（updateParams 生命周期语义）
+// ---------------------------------------------------------------------------
+
+test("R2 P0：PUT params 走 updateParams——paused 不被唤醒（status 仍 paused+version 递增）；retired 409 冻结", async () => {
+  freshDb();
+  const { createApp } = await import("../src/server/index.ts");
+  const { get, pause, retire } = await import("../src/server/quant/strategyRegistry.ts");
+  const app = createApp();
+  const server = app.listen(0);
+  await new Promise((resolve) => server.once("listening", resolve));
+  const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  try {
+    // ---- 场景1：paused 策略 PUT params → 200，status 仍 paused（不借道 enable 唤醒），version 旧值+1 ----
+    pause("ma_cross");
+    const p0 = get("ma_cross");
+    const v0 = p0.paramsVersion;
+    const putPaused = await fetch(`${base}/api/strategies/ma_cross/params`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ fast: 8 }),
+    });
+    assert.equal(putPaused.status, 200);
+    const pausedBody = (await putPaused.json()) as { paramsVersion: number; status: string; params: Record<string, number> };
+    assert.equal(pausedBody.status, "paused", "paused 策略 PUT params 后 status 仍 paused（skipProbe 借道 enable 的旧路径会唤醒为 active，已修）");
+    assert.equal(pausedBody.paramsVersion, v0 + 1, "params_version 递增（旧值+1）");
+    assert.equal(pausedBody.params.fast, 8, "新参数已落库");
+    assert.equal(pausedBody.params.slow, 20, "未传键保持旧值（updateParams 合并语义）");
+    const p1 = get("ma_cross");
+    assert.equal(p1.status, "paused", "库内 status 未被改动");
+    assert.equal(p1.enabled, false, "enabled 未被改动（updateParams 只改 params+version）");
+
+    // ---- 场景2：retired 策略 PUT params → 409，status/params_version 均不动 ----
+    retire("breakout");
+    const b0 = get("breakout");
+    const bv0 = b0.paramsVersion;
+    const putRetired = await fetch(`${base}/api/strategies/breakout/params`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ lookback: 15 }),
+    });
+    assert.equal(putRetired.status, 409, "retired 策略 PUT params 必须 409（定义已冻结）");
+    const retiredErr = (await putRetired.json()) as { error: string };
+    assert.match(retiredErr.error, /retired 策略定义已冻结/);
+    assert.match(retiredErr.error, /新 name 重新注册/, "reason 必须给出产品定稿指引");
+    const b1 = get("breakout");
+    assert.equal(b1.status, "retired", "409 后 status 仍 retired（历史保留）");
+    assert.equal(b1.paramsVersion, bv0, "409 后 params_version 不动（拒绝写入）");
+    assert.deepEqual(b1.params, b0.params, "409 后 params 不动");
   } finally {
     server.close();
     closeDb();

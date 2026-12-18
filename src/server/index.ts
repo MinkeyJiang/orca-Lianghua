@@ -14,7 +14,7 @@ import { buildRulesView } from "./signals.js";
 import { runBacktest, type BacktestParams } from "./backtest.js";
 import { beijingToday } from "./signals.js";
 import { buildAdvice, buildRecommend } from "./advice.js";
-import { list, enable, pause, get as getStrategyRow } from "./quant/strategyRegistry.js";
+import { list, enable, pause, updateParams, get as getStrategyRow } from "./quant/strategyRegistry.js";
 import { HttpError } from "../shared/codes.js";
 import {
   runScan,
@@ -530,7 +530,7 @@ export function createApp(
         throw new HttpError(400, `slow 必须大于 fast（fast=${fast}, slow=${slow}）`);
       }
       const name = String(req.params.name ?? "");
-      const current = getStrategyRow(name); // 未知名 404
+      getStrategyRow(name); // 未知名 404
       const params: Record<string, number> = {};
       for (const key of ["fast", "slow", "lookback"] as const) {
         if ((body as Record<string, unknown>)[key] === undefined) continue;
@@ -540,9 +540,9 @@ export function createApp(
         }
         params[key] = v;
       }
-      // enable 语义：白名单校验 + params_version 递增 + 状态回 active；
-      // skipProbe：参数更新不是激活动作，二次校验只对「从未 active 的激活」有意义，这里不阻断看板保存
-      const row = await enable(name, params, { skipProbe: true });
+      // R2 P0 定稿：参数更新只改 params+params_version，不改变 active/paused 生命周期
+      //（不再借道 enable；retired 409 定义已冻结）；无 required_data 探测（那是激活语义）
+      const row = updateParams(name, params);
       res.json(row);
     }),
   );

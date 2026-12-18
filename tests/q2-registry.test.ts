@@ -672,3 +672,42 @@ test("klines factorNote：qfq 口径缺因子 → degraded:true+reason；none �
     assert.equal(rOk.factorNote, null, "未触发同步时 factorNote 为 null（无回填发生）");
   }
 });
+
+// ---------------------------------------------------------------------------
+// R2 修复批回归锁：scanStrategyRoster 全 retired 不回退默认集（P1）
+// ---------------------------------------------------------------------------
+
+test("R2 P1：两个内置策略全 retire 后 runScan 零策略信号——不回退 DEFAULT（空即空，不虚造调度）", () => {
+  seedSeriesLocal("SH600519", 30);
+  const before = enabledStrategies(getDb());
+  assert.deepEqual([...before], ["ma_cross", "breakout"], "前置：迁移 seed 后默认全启用");
+  retire("ma_cross");
+  retire("breakout");
+  assert.deepEqual(listActive().map((x) => x.name), [], "前置：全部 retired");
+  const summary = runScan({ date: "2026-12-16", window: 60, log: false, riskEvaluation: false });
+  assert.deepEqual([...summary.strategies], [], "全 retired：扫描调度集为空，不得回退 DEFAULT_STRATEGIES");
+  const signalRows = getDb()
+    .prepare("SELECT COUNT(*) AS n FROM scan_results WHERE date = ?")
+    .get("2026-12-16") as { n: number };
+  assert.equal(signalRows.n, 0, "scan_results 当日零信号行（无 ma_cross/breakout 信号）");
+});
+
+test("R2 P1：strategies 表无行 → runScan 回退 DEFAULT（表存在但空，回退条件含无行）", () => {
+  seedSeriesLocal("SH600519", 30);
+  getDb().exec("DELETE FROM strategies");
+  const summary = runScan({ date: "2026-12-16", window: 60, log: false, riskEvaluation: false });
+  assert.ok(
+    summary.strategies.includes("ma_cross") && summary.strategies.includes("breakout"),
+    "表存在但无行：回退 DEFAULT_STRATEGIES（回退条件 = 表不存在或无行）",
+  );
+});
+
+test("R2 P1：strategies 表不存在（DROP TABLE）→ runScan 回退 DEFAULT（tableMissing 分支）", () => {
+  seedSeriesLocal("SH600519", 30);
+  getDb().exec("DROP TABLE strategies");
+  const summary = runScan({ date: "2026-12-16", window: 60, log: false, riskEvaluation: false });
+  assert.ok(
+    summary.strategies.includes("ma_cross") && summary.strategies.includes("breakout"),
+    "表不存在：回退 DEFAULT_STRATEGIES（tableMissing 分支）",
+  );
+});

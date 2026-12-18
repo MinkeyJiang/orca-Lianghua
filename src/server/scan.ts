@@ -247,6 +247,7 @@ export interface ScanStrategyPlan {
 
 export function scanStrategyRoster(db: Database.Database): ScanStrategyPlan {
   let rows: { name: string; status: string | null; enabled: number }[];
+  let tableMissing = false;
   try {
     const hasStatus = db
       .prepare("SELECT COUNT(*) AS n FROM pragma_table_info('strategies') WHERE name = 'status'")
@@ -256,9 +257,13 @@ export function scanStrategyRoster(db: Database.Database): ScanStrategyPlan {
         ? (db.prepare("SELECT name, status, enabled FROM strategies").all() as { name: string; status: string | null; enabled: number }[])
         : (db.prepare("SELECT name, NULL AS status, enabled FROM strategies").all() as { name: string; status: string | null; enabled: number }[]);
   } catch {
-    rows = []; // strategies 表不存在（迁移版本更早的库）：回退默认
+    rows = [];
+    tableMissing = true; // strategies 表不存在（迁移版本更早的库）：回退默认
   }
   const isKnown = (n: string): n is BacktestStrategy => n === "ma_cross" || n === "breakout";
+  // R2 P1 定稿：回退条件 = 表不存在或无行；表有行但全部 retired 时不回退——
+  // 已全部 retired 的策略不得被默认集重新扫描（结果为空即空，不虚造调度）。
+  if (tableMissing || rows.length === 0) return { full: [...DEFAULT_STRATEGIES], exitOnly: [] };
   const full: BacktestStrategy[] = [];
   const exitOnly: BacktestStrategy[] = [];
   for (const r of rows) {
@@ -268,8 +273,6 @@ export function scanStrategyRoster(db: Database.Database): ScanStrategyPlan {
     else if (status === "paused") exitOnly.push(r.name);
     // retired：不参与调度（历史保留）
   }
-  // 表无行：回退内置默认策略集（active 全量，无 paused）
-  if (full.length === 0 && exitOnly.length === 0) return { full: [...DEFAULT_STRATEGIES], exitOnly: [] };
   return { full, exitOnly };
 }
 

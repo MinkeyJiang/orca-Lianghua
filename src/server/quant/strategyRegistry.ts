@@ -362,9 +362,61 @@ export async function probeDataDomains(requiredData: string[]): Promise<DataDoma
  * - 类型不符/越界 → 400；
  * - paused/retired → active 均走本入口（retired 复活语义=重新激活，同样二次校验）。
  */
+/**
+ * updateParams(name, paramsPatch)：参数更新（R2 P0 定稿）——只改 params 并递增 params_version，
+ * **不改变 active/paused 生命周期**（与 enable 激活语义严格分开：不做 required_data 二次校验/探测）。
+ * - 未知名 404；retired → 409（定义已冻结，新参数/新定义用新 name）；
+ * - active/paused：params_schema 白名单校验（未知键 400）→ 更新 params_json、
+ *   params_version = 旧值+1、updated_at；status 不变；
+ * - 返回更新后的 RegisteredStrategy。
+ */
+export function updateParams(name: string, paramsPatch: Record<string, unknown> = {}): RegisteredStrategy {
+  const current = get(name); // 404 if unknown
+  if (current.status === "retired") {
+    throw new HttpError(409, `retired 策略定义已冻结：${name}（新参数/新定义请用新 name 重新注册）`);
+  }
+  // ---- params_schema 白名单校验（与 enable 同口径）----
+  const schema = current.paramsSchema;
+  const cleaned: Record<string, number> = {};
+  for (const key of Object.keys(paramsPatch)) {
+    if (!(key in schema)) {
+      throw new HttpError(400, `未知参数：${key}（不在 ${name} 的 params_schema 白名单内）`);
+    }
+    const spec = schema[key]!;
+    const v = paramsPatch[key];
+    if (typeof v !== "number" || !Number.isFinite(v) || !Number.isInteger(v)) {
+      throw new HttpError(400, `参数 ${key} 类型不符：应为 ${spec.type}（整数），收到 ${JSON.stringify(v)}`);
+    }
+    if (spec.type === "int" && !Number.isInteger(v)) {
+      throw new HttpError(400, `参数 ${key} 类型不符：应为整数，收到 ${v}`);
+    }
+    if (spec.min != null && v < spec.min) {
+      throw new HttpError(400, `参数 ${key}=${v} 低于下限 ${spec.min}`);
+    }
+    if (spec.max != null && v > spec.max) {
+      throw new HttpError(400, `参数 ${key}=${v} 超出上限 ${spec.max}`);
+    }
+    cleaned[key] = v;
+  }
+  // fast<slow 约束（schema 无跨参校验，路由层前置后此处合并校验兜底）
+  const merged: Record<string, number> = { ...current.params ?? {}, ...cleaned };
+  if (merged.fast != null && merged.slow != null && merged.slow <= merged.fast) {
+    throw new HttpError(400, `slow 必须大于 fast（fast=${merged.fast}, slow=${merged.slow}）`);
+  }
+  const db = getDb();
+  const now = new Date().toISOString();
+  // 只改 params + params_version + updated_at；status/enabled 均不动（生命周期语义，R2 P0）
+  db.prepare(
+    `UPDATE strategies SET params_json = ?, params_version = ?, updated_at = ? WHERE name = ?`,
+  ).run(JSON.stringify(merged), current.paramsVersion + 1, now, name);
+  return get(name);
+}
+
 export async function enable(
   name: string,
   params: Record<string, unknown> = {},
+  // skipProbe：仅测试替身隔离用（离线参数校验用例）；生产调用方一律不传（激活必二次校验）——
+  // R2 P0 后参数更新不再借道 enable，生产无 skipProbe:true 路径。
   options: { skipProbe?: boolean } = {},
 ): Promise<RegisteredStrategy> {
   const current = get(name); // 404 if unknown
