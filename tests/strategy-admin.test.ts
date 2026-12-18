@@ -176,7 +176,7 @@ test("strategy：loadStrategyParams 表不存在时返回空表（扫描用默�
 
 // ---------- 扫描接入 ----------
 
-test("scan：禁用 ma_cross 后扫描只出 breakout 信号", () => {
+test("scan：禁用 ma_cross 后扫描只出 breakout 新信号（paused exit-only 语义，P0-2）", () => {
   freshDb();
   process.env.AKSHARE_META_FILE = writeMetaFixture([
     { code: "SH600519", name: "贵州茅台", list_date: "2001-08-27", is_st: 0 },
@@ -187,13 +187,22 @@ test("scan：禁用 ma_cross 后扫描只出 breakout 信号", () => {
     const s1 = runScan({ date: T0, log: false });
     assert.deepEqual(s1.strategies, ["ma_cross", "breakout"]);
     assert.ok(getScanResults(T0).some((r) => r.strategy === "ma_cross"));
-    // 禁用 ma_cross
+    // 禁用 ma_cross（paused）：调度仍包含该策略（存量持仓离场义务），但只产 exit——
+    // 本 fixture 序列只触发 buy/金叉，无死叉 → ma_cross 无任何信号落库
     setStrategyEnabled("ma_cross", { enabled: false });
     const s2 = runScan({ date: T0, log: false });
-    assert.deepEqual(s2.strategies, ["breakout"]);
+    assert.deepEqual(s2.strategies, ["breakout", "ma_cross"], "paused 策略仍在调度集（exit-only）");
     const rows = getScanResults(T0);
     assert.ok(rows.length >= 1, "breakout 信号仍在");
-    assert.ok(rows.every((r) => r.strategy === "breakout"), "不应再出现 ma_cross 信号");
+    assert.ok(
+      rows.every((r) => r.strategy !== "ma_cross" || JSON.parse(r.signal_json).type !== "buy"),
+      "paused 策略不得产出 buy 信号（只停新入场）",
+    );
+    const mcRows = rows.filter((r) => r.strategy === "ma_cross");
+    assert.ok(
+      mcRows.every((r) => JSON.parse(r.signal_json).type === "exit"),
+      "paused 策略若有信号只可是 exit",
+    );
   } finally {
     delete process.env.AKSHARE_META_FILE;
     closeDb();
@@ -254,7 +263,7 @@ test("strategy：enabledStrategies 补充断言 —— 迁移 seed 后默认全�
 
 // ---------- API ----------
 
-test("API：GET /api/strategies 全量列表", async () => {
+test("API：GET /api/strategies 全量列表（v8 全字段，P1）", async () => {
   freshDb();
   const { createApp } = await import("../src/server/index.ts");
   const app = createApp();
@@ -265,10 +274,25 @@ test("API：GET /api/strategies 全量列表", async () => {
     const resp = await fetch(`${base}/api/strategies`);
     assert.equal(resp.status, 200);
     const body = (await resp.json()) as {
-      strategies: { name: string; enabled: boolean; params: Record<string, number> | null }[];
+      strategies: {
+        name: string; enabled: boolean; params: Record<string, number> | null;
+        version?: string; displayName?: string | null; owner?: string; requiredData?: string[];
+        paramsSchema?: Record<string, unknown>; status?: string; paramsVersion?: number;
+      }[];
     };
-    assert.deepEqual(body.strategies.map((s) => s.name), ["ma_cross", "breakout"]);
+    // registry.list() 按 name 升序（v8 全字段；旧 listStrategies 按 KNOWN_STRATEGIES 序）
+    assert.deepEqual(body.strategies.map((s) => s.name), ["breakout", "ma_cross"]);
     assert.ok(body.strategies.every((s) => s.enabled === true));
+    // P1：v8 全字段必须返回（version/displayName/owner/requiredData/paramsSchema/status/paramsVersion）
+    for (const s of body.strategies) {
+      assert.equal(s.version, "v1", "version 字段应返回");
+      assert.ok(s.displayName != null && s.displayName.length > 0, "displayName 应有值");
+      assert.equal(s.owner, "platform");
+      assert.deepEqual(s.requiredData, ["klines:qfq:1600"], "requiredData 应为契约形态");
+      assert.ok(s.paramsSchema && Object.keys(s.paramsSchema).length > 0, "paramsSchema 应非空");
+      assert.equal(s.status, "active", "seed 默认 active");
+      assert.equal(s.paramsVersion, 1);
+    }
   } finally {
     server.close();
     closeDb();
@@ -416,6 +440,97 @@ test("meta：侧车不可用不阻塞扫描（universe 按表内现有数据）"
     assert.ok(summary.signals >= 1);
   } finally {
     delete process.env.AKSHARE_BASE_URL;
+    closeDb();
+  }
+});
+
+// ---------- Q2 修复批（P0-1/P1）----------
+
+test("P0-1：PUT /api/strategies/:name/params 走 registry——params_version 递增（回归锁：旧值+1）", async () => {
+  freshDb();
+  const { createApp } = await import("../src/server/index.ts");
+  const { get } = await import("../src/server/quant/strategyRegistry.ts");
+  const app = createApp();
+  const server = app.listen(0);
+  await new Promise((resolve) => server.once("listening", resolve));
+  const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  try {
+    const before = get("breakout");
+    const v0 = before.paramsVersion;
+    const ok = await fetch(`${base}/api/strategies/breakout/params`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ lookback: 15 }),
+    });
+    assert.equal(ok.status, 200);
+    const body = (await ok.json()) as { paramsVersion: number; status: string };
+    assert.equal(body.paramsVersion, v0 + 1, "params_version 必须递增（旧值+1）——注册中心唯一写入点");
+    assert.equal(body.status, "active", "参数保存后策略回 active（enable 语义）");
+    // 与库内核对
+    const after = get("breakout");
+    assert.equal(after.paramsVersion, v0 + 1);
+    assert.deepEqual(after.params, { lookback: 15, slow: 20 });
+    // 再改一次：继续递增
+    const ok2 = await fetch(`${base}/api/strategies/breakout/params`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ lookback: 18 }),
+    });
+    assert.equal(ok2.status, 200);
+    assert.equal(((await ok2.json()) as { paramsVersion: number }).paramsVersion, v0 + 2);
+    // schema 白名单：未知键 400（registry 校验，原路由层直写已修）
+    const bad = await fetch(`${base}/api/strategies/breakout/params`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ nope: 5 }),
+    });
+    assert.equal(bad.status, 400);
+  } finally {
+    server.close();
+    closeDb();
+  }
+});
+
+test("P0-1：POST enabled=false 走 registry.pause（status=paused）；enabled=true 走 registry.enable（激活语义）", async () => {
+  freshDb();
+  const { createApp } = await import("../src/server/index.ts");
+  const { get } = await import("../src/server/quant/strategyRegistry.ts");
+  const app = createApp();
+  const server = app.listen(0);
+  await new Promise((resolve) => server.once("listening", resolve));
+  const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  try {
+    const off = await fetch(`${base}/api/strategies/ma_cross/enabled`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ enabled: false }),
+    });
+    assert.equal(off.status, 200);
+    const offBody = (await off.json()) as { enabled: boolean; status: string };
+    assert.equal(offBody.enabled, false);
+    assert.equal(offBody.status, "paused", "停用走 registry.pause：status=paused");
+    // 重新启用走 enable（registry 语义；本地无 K 线时二次校验 422 拒激活非静默）
+    const on = await fetch(`${base}/api/strategies/ma_cross/enabled`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ enabled: true }),
+    });
+    assert.equal(on.status, 422, "本地无 K 线：激活二次校验拒绝（非静默）");
+    const onErr = (await on.json()) as { error: string };
+    assert.match(onErr.error, /required_data|数据域不可得|不可得/);
+    // retired：409 不可复活（P2 锁）
+    const { retire } = await import("../src/server/quant/strategyRegistry.ts");
+    retire("breakout");
+    const rv = await fetch(`${base}/api/strategies/breakout/enabled`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ enabled: true }),
+    });
+    assert.equal(rv.status, 409, "retired 策略 enable 409");
+    const rvErr = (await rv.json()) as { error: string };
+    assert.match(rvErr.error, /retired 策略不可复活/);
+  } finally {
+    server.close();
     closeDb();
   }
 });

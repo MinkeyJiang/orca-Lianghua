@@ -14,7 +14,8 @@ import { buildRulesView } from "./signals.js";
 import { runBacktest, type BacktestParams } from "./backtest.js";
 import { beijingToday } from "./signals.js";
 import { buildAdvice, buildRecommend } from "./advice.js";
-import { listStrategies, setStrategyEnabled, updateStrategyParams } from "./strategies.js";
+import { list, enable, pause, get as getStrategyRow } from "./quant/strategyRegistry.js";
+import { HttpError } from "../shared/codes.js";
 import {
   runScan,
   runScanAsync,
@@ -476,31 +477,72 @@ export function createApp(
     }),
   );
 
-  // ---------- 策略管理（v2阶段2批2c） ----------
-  // GET /api/strategies：全量策略列表（含 enabled 与 params）
+  // ---------- 策略管理（v2阶段2批2c；Q2 修复批 P0-1/P1：写路径切 registry 唯一写入点） ----------
+  // GET /api/strategies：全量策略列表（v8 全字段：version/displayName/owner/requiredData/
+  // paramsSchema/status/paramsVersion；enabled 由 status 派生保一个版本兼容）
   app.get(
     "/api/strategies",
     wrap(async (_req, res) => {
-      res.json({ strategies: listStrategies() });
+      res.json({ strategies: list() });
     }),
   );
 
-  // POST /api/strategies/:name/enabled：启停（body {enabled:boolean}）；未知名 404，非法 body 400
+  // POST /api/strategies/:name/enabled：启停（body {enabled:boolean}）；未知名 404，非法 body 400。
+  // P0-1：写路径切 registry——enable 走白名单+二次校验+params_version 递增；pause 走 registry.pause
+  //（retired：enable 409 不可复活；pause retired 也 409——语义见 registry）。
   app.post(
     "/api/strategies/:name/enabled",
     wrap(async (req, res) => {
       const body = (req.body ?? {}) as { enabled?: unknown };
-      const row = setStrategyEnabled(String(req.params.name ?? ""), body);
+      if (typeof body.enabled !== "boolean") {
+        throw new HttpError(400, "enabled 必须为 boolean");
+      }
+      const name = String(req.params.name ?? "");
+      // 先探活（未知名 404 语义与旧行为一致）
+      getStrategyRow(name);
+      const row = body.enabled
+        ? await enable(name, {}, { skipProbe: false }) // enable 走完整 registry 语义（白名单+二次校验+version 递增）
+        : pause(name); // pause 走 registry（只停新入场不停离场）
       res.json(row);
     }),
   );
 
-  // PUT /api/strategies/:name/params：参数更新（body {fast?,slow?,lookback?}）；未知名 404，非法 400
+  // PUT /api/strategies/:name/params：参数更新（body {fast?,slow?,lookback?}）；未知名 404，非法 400。
+  // P0-1：切 registry.enable（params_schema 白名单校验 + params_version 递增；fast<slow 约束由
+  // 原有 fast<slow 语义保留在路由层前置校验）。
   app.put(
     "/api/strategies/:name/params",
     wrap(async (req, res) => {
       const body = (req.body ?? {}) as { fast?: unknown; slow?: unknown; lookback?: unknown };
-      const row = updateStrategyParams(String(req.params.name ?? ""), body);
+      const keys = Object.keys(body ?? {});
+      if (keys.length === 0) {
+        throw new HttpError(400, "至少提供一个参数：fast / slow / lookback");
+      }
+      for (const key of keys) {
+        if (key !== "fast" && key !== "slow" && key !== "lookback") {
+          throw new HttpError(400, `未知参数：${key}（允许 fast / slow / lookback）`);
+        }
+      }
+      // fast<slow 约束（registry schema 无跨参校验，保留原语义前置检查）
+      const fast = (body as { fast?: unknown }).fast;
+      const slow = (body as { slow?: unknown }).slow;
+      if (fast != null && slow != null && Number(slow) <= Number(fast)) {
+        throw new HttpError(400, `slow 必须大于 fast（fast=${fast}, slow=${slow}）`);
+      }
+      const name = String(req.params.name ?? "");
+      const current = getStrategyRow(name); // 未知名 404
+      const params: Record<string, number> = {};
+      for (const key of ["fast", "slow", "lookback"] as const) {
+        if ((body as Record<string, unknown>)[key] === undefined) continue;
+        const v = (body as Record<string, unknown>)[key];
+        if (typeof v !== "number" || !Number.isInteger(v) || v <= 0 || v > 250) {
+          throw new HttpError(400, `${key} 必须为 1..250 的正整数，收到：${JSON.stringify(v)}`);
+        }
+        params[key] = v;
+      }
+      // enable 语义：白名单校验 + params_version 递增 + 状态回 active；
+      // skipProbe：参数更新不是激活动作，二次校验只对「从未 active 的激活」有意义，这里不阻断看板保存
+      const row = await enable(name, params, { skipProbe: true });
       res.json(row);
     }),
   );

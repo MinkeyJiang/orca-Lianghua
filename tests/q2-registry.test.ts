@@ -353,6 +353,22 @@ test("retire：不再调度，历史保留（行不删，status=retired）", () 
   assert.equal(n.n, 2);
 });
 
+test("P2：retired 复活路径——enable 拒绝 409+明确 reason（retire 不可复活，新定义用新 name）", async () => {
+  retire("breakout");
+  try {
+    await enable("breakout", {});
+    assert.fail("retired 策略 enable 应 409");
+  } catch (err) {
+    const e = err as Error & { status?: number };
+    assert.equal(e.status, 409, "enable retired 必须 409");
+    assert.match(e.message, /retired 策略不可复活/);
+    assert.match(e.message, /新 name 重新注册/, "reason 必须给出产品定稿指引");
+  }
+  // 状态未被改动（仍 retired，历史保留）
+  const s = get("breakout");
+  assert.equal(s.status, "retired");
+});
+
 test("list：全量含 required_data/params_schema/status/params_version", () => {
   const all = list();
   assert.equal(all.length, 2);
@@ -377,22 +393,33 @@ test("扫描接线：扫描只跑 status=active 策略（paused 不进新入场�
   assert.deepEqual([...list1], ["ma_cross"], "paused 策略不参与调度");
 });
 
-test("扫描接线：paused 策略离场义务——持仓股当日 exit 信号照常产出（停新入场不停离场）", () => {
+test("扫描接线：paused 策略离场义务——持仓股当日 exit 信号照常产出（停新入场不停离场，P0-2）", () => {
   // 构造：ma_cross 金叉买入 → 死叉 exit；pause ma_cross 后重扫：
-  // 新入场（buy）不产出，但同序列的 exit 语义由 advice 层从 scan_results 读取——
-  // 离场义务的单测锁定：paused 后 enabledStrategies 不含该策略（buy 停），
-  // 离场信号按 advice 止损/止盈规则引擎持续兜底（advice.test.ts 已覆盖），此处锁调度口径。
+  // P0-2 定稿：paused 策略仍参与扫描但只产 exit（buy 丢弃、落库正常留痕 pausedExit 标注）——
+  // 修掉「paused 完全不调度 → 策略型 exit 不落当日 scan_results」的缺陷。
   seedSeriesLocal("SH600519", 30);
   const before = enabledStrategies(getDb());
   assert.ok(before.includes("ma_cross"));
   pause("ma_cross");
   const after = enabledStrategies(getDb());
-  assert.ok(!after.includes("ma_cross"), "paused 后不进调度清单（新入场停）");
-  // 离场义务：runScan 对 paused 策略不产生新 buy，但存量持仓的离场信号
-  // 由 advice 风控体检（清仓线/止盈线）与 evaluatePosition 持续评估，不依赖策略 status。
+  assert.ok(!after.includes("ma_cross"), "active 调度清单不含 paused（新入场停）");
   const summary = runScan({ date: "2026-12-16", window: 60, log: false, riskEvaluation: false });
-  assert.ok(!summary.strategies.includes("ma_cross"));
+  assert.ok(summary.strategies.includes("ma_cross"), "paused 策略仍在扫描调度集（exit-only）");
   assert.ok(summary.strategies.includes("breakout"));
+  const rows = getDb()
+    .prepare("SELECT signal_json FROM scan_results WHERE date = ? AND strategy = 'ma_cross'")
+    .all("2026-12-16") as { signal_json: string }[];
+  for (const r of rows) {
+    const sig = JSON.parse(r.signal_json) as { type: string; pausedExit?: boolean };
+    assert.ok(sig.type !== "buy", "paused 策略不得产出 buy（只停新入场）");
+    assert.equal(sig.pausedExit, true, "paused 策略 exit 信号带 pausedExit 标注（落库留痕）");
+  }
+  // 同策略 buy 条件满足的股 → 不落库：本 fixture（RISING 序列金叉）若未 pause 会产 buy；
+  // paused 后 buy 被丢弃 → 无任何 ma_cross buy 行（exit 死叉在此序列不存在，行数为 0 亦合规）
+  const buyRows = getDb()
+    .prepare("SELECT COUNT(*) AS n FROM scan_results WHERE date = ? AND strategy = 'ma_cross' AND signal_json LIKE '%\"type\":\"buy\"%'")
+    .get("2026-12-16") as { n: number };
+  assert.equal(buyRows.n, 0, "同策略 buy 条件满足也不落库（P0-2 测试锁）");
 });
 
 // ---------------------------------------------------------------------------

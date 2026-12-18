@@ -10,8 +10,9 @@
  *   status=active。激活前二次校验：requiredData 各数据域当前可得（data.* 探测，
  *   degraded/不可得 → 拒绝激活，绝不静默）；
  * - pause(name)：status=paused —— **只停新入场信号（买入），存量持仓的离场义务
- *   （止损/止盈/策略 exit 信号）不受影响**（扫描侧 pause 只影响入场调度；本函数
- *   落库 + 测试锁此语义）；retire(name)：status=retired，不再调度，历史数据保留；
+ *   （止损/止盈/策略 exit 信号）不受影响**：paused 策略仍参与扫描但只产出 exit/sell
+ *   信号（落 scan_results 正常留痕、signal_json 附 pausedExit:true 标注，buy 丢弃）
+ *   ——P0-2 修复定稿；retire(name)：status=retired，不参与调度，历史数据保留；
  * - list()：全量（含 required_data / params_schema / status / params_version）；
  * - params 只含信号参数：风控参数（仓位/频率/maxMonthlyTrades 等）不进 params，
  *   归 risk_rules 表（风控表 R2.4：max_monthly_trades 买卖总笔数口径；若注册
@@ -368,7 +369,8 @@ export async function enable(
 ): Promise<RegisteredStrategy> {
   const current = get(name); // 404 if unknown
   if (current.status === "retired") {
-    throw new HttpError(409, `策略已 retired：${name}（重新激活需显式重新注册）`);
+    // P2（PM 定稿）：retire 不可复活——新参数/新定义用新 name 重新注册
+    throw new HttpError(409, `retired 策略不可复活：${name}（请用新 name 重新注册；历史数据已保留）`);
   }
   // ---- params 白名单校验 ----
   const schema = current.paramsSchema;
@@ -447,7 +449,12 @@ export function pause(name: string): RegisteredStrategy {
   return get(name);
 }
 
-/** retire(name)：不再调度（status=retired + enabled=0），历史数据保留 */
+/**
+ * retire(name)：不再调度（status=retired + enabled=0），历史数据保留。
+ * P2（PM 定稿）：**retire 不可复活**——enable 对 retired 策略返回 409+reason
+ * 「retired 策略不可复活，请用新 name 重新注册」；新参数/新定义一律用新 name 注册
+ * （同名 register 也拒绝），历史数据与回测可追溯性优先。
+ */
 export function retire(name: string): RegisteredStrategy {
   get(name); // 404 if unknown
   const now = new Date().toISOString();
