@@ -1,0 +1,14 @@
+=== T03-B 生产库零写入核验（后，v8 表集） 2026-12-22 17:33:35 ===
+user_version: 8
+scan_results|12
+kline_day|4128
+positions|3
+push_messages|3
+risk_rules|6
+strategies|2
+watchlist|3
+stock_meta|5598
+signal_tracker|0
+v9 表存在性（空=未迁移，符合预期）：0
+SHA-256: 3c943d05d83c9bf89a395f4181517b818100f7f7b56228bcff286dacb307ec64
+WAL/SHM: 201912 / 32768

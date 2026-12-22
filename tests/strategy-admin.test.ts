@@ -187,22 +187,29 @@ test("scan：禁用 ma_cross 后扫描只出 breakout 新信号（paused exit-on
     const s1 = runScan({ date: T0, log: false });
     assert.deepEqual(s1.strategies, ["ma_cross", "breakout"]);
     assert.ok(getScanResults(T0).some((r) => r.strategy === "ma_cross"));
+    // E04 追加语义（协调者裁定 A）：记录 s1 批次行——重扫后历史行不可变、仍可查（C03「旧行可查」半条）
+    const s1Rows = getScanResults(T0);
+    const s1Ids = new Set(s1Rows.map((r) => r.id));
     // 禁用 ma_cross（paused）：调度仍包含该策略（存量持仓离场义务），但只产 exit——
-    // 本 fixture 序列只触发 buy/金叉，无死叉 → ma_cross 无任何信号落库
+    // 本 fixture 序列只触发 buy/金叉，无死叉 → ma_cross 无任何新批次信号落库
     setStrategyEnabled("ma_cross", { enabled: false });
     const s2 = runScan({ date: T0, log: false });
     assert.deepEqual(s2.strategies, ["breakout", "ma_cross"], "paused 策略仍在调度集（exit-only）");
     const rows = getScanResults(T0);
-    assert.ok(rows.length >= 1, "breakout 信号仍在");
+    for (const old of s1Rows) {
+      assert.ok(rows.some((r) => r.id === old.id), `s1 历史行 id=${old.id} 重扫后仍可查（追加语义不删旧行）`);
+    }
+    // 断言收窄到新批次（s1 之后新增行）：paused 策略不得新增 buy（历史 s1 批次行保留不属违约）
+    const added = rows.filter((r) => !s1Ids.has(r.id));
     assert.ok(
-      rows.every((r) => r.strategy !== "ma_cross" || JSON.parse(r.signal_json).type !== "buy"),
-      "paused 策略不得产出 buy 信号（只停新入场）",
+      added.every((r) => r.strategy !== "ma_cross" || r.signal.type !== "buy"),
+      "paused 策略新批次不得产出 buy（只停新入场）",
     );
-    const mcRows = rows.filter((r) => r.strategy === "ma_cross");
     assert.ok(
-      mcRows.every((r) => JSON.parse(r.signal_json).type === "exit"),
-      "paused 策略若有信号只可是 exit",
+      added.every((r) => r.strategy !== "ma_cross" || r.signal.type === "exit"),
+      "paused 策略新批次若有信号只可是 exit",
     );
+    assert.ok(rows.length >= s1Rows.length, "重扫后行数不减少（旧行保留），同键去重不膨胀");
   } finally {
     delete process.env.AKSHARE_META_FILE;
     closeDb();

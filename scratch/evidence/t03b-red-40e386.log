@@ -1,0 +1,2 @@
+✖ T03-B API：POST /api/v2/scan-jobs → jobId 信封；GET /api/v2/jobs/:id → 状态/计数；404/not_run (53.162625ms)
+ℹ pass 0

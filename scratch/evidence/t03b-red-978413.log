@@ -1,0 +1,2 @@
+✖ T03-B（T01 联动）：长参数（slow=120）扫描窗口自动取 max(60, 121)=121，不再恒 warmup_insufficient (8.238042ms)
+ℹ pass 0

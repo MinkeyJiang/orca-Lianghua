@@ -150,6 +150,30 @@ function existingPush(date: string): { id: number } | undefined {
 }
 
 /**
+ * 盘后速递按批次+事件认领（T03-B）：不再「同日有通知就跳过」的粗粒度——
+ * 同日新批次（新 job）新事件可发；同批次（同 jobId 集合）重复认领不重发。
+ * 认领记录用 outbox（topic='scan_signal'，event_id=postclose:<date>:<jobId 集合>）。
+ * 返回 claimed=true 表示本次生成新通知；false 表示已认领过（幂等）。
+ */
+export async function claimPostcloseForJobs(
+  date: string,
+  jobIds: number[],
+): Promise<{ claimed: boolean; eventId: string }> {
+  const db = getDb();
+  const eventId = `postclose:${date}:${[...jobIds].sort((a, b) => a - b).join(",")}`;
+  const existing = db.prepare("SELECT 1 AS x FROM outbox WHERE event_id = ?").get(eventId);
+  if (existing) return { claimed: false, eventId };
+  const now = new Date().toISOString();
+  // 生成并存储推送（同日已有快照则 replaced/created 语义照旧）；outbox 记录认领
+  await generateAndStorePush(date, { force: false });
+  db.prepare(
+    `INSERT INTO outbox (event_id, topic, payload_json, status, created_at, sent_at)
+     VALUES (?, 'scan_signal', ?, 'sent', ?, ?)`,
+  ).run(eventId, JSON.stringify({ date, jobIds }), now, now);
+  return { claimed: true, eventId };
+}
+
+/**
  * 生成并存储盘后推送。
  * - force=false（定时路径）：同 date 已有快照 → skipped（内容物化不重算）；
  * - force=true（手动路径）：重建快照（upsert + sent_at + 重置未读）→ replaced/created。

@@ -1,0 +1,2 @@
+✖ T03-B API（QA 联动 C）：expectedVersions 畸形值 → 422 拒绝，不静默丢弃 (52.979958ms)
+ℹ pass 0

@@ -1,0 +1,219 @@
+✖ T03-B C03-1：两 worker 同 runKey 并发认领 → 只有一份提交（租约+CAS） (0.601083ms)
+✖ T03-B C03-1b：租约过期后被认领为新 attempt（parent=根 job），旧 worker CAS 失败不可覆盖 (0.104375ms)
+✖ T03-B C03-2：完整零命中扫描 → job succeeded 且 counts 为 0；无 job 日期 → not_run (0.085875ms)
+✖ T03-B C03-3：单策略重跑=该策略新 attempt，不删不覆盖其他策略 job/signal/旧行 (0.083625ms)
+✖ T03-B：runScan 事务内建 job——每策略一个 job 行（裁定①），runKey 六要素齐全 (0.080792ms)
+✖ T03-B：runScan 同 runKey 同 attempt 幂等——重复扫描不新增 job 行（零命中只调度一次） (0.079ms)
+✖ T03-B：v8 存量 scan_results 行逐行打 legacy 标记（旧批次不可验证），新行不标 (3.121333ms)
+✖ T03-B：signal-tracker 接 signal_event——同事件重复投递幂等（eventId/jobId），新事件正常登记 (0.652167ms)
+✖ T03-B：postclose 按批次认领——同日新批次新事件可发，同事件不重发 (11.289208ms)
+✖ T03-B API：POST /api/v2/scan-jobs → jobId 信封；GET /api/v2/jobs/:id → 状态/计数；404/not_run (44.448167ms)
+✖ T03-B API（QA 联动 C）：expectedVersions 畸形值 → 422 拒绝，不静默丢弃 (3.8895ms)
+✖ T03-B（T01 联动）：长参数（slow=120）扫描窗口自动取 max(60, 121)=121，不再恒 warmup_insufficient (0.147875ms)
+✔ T03-B 兼容：POST /api/scan/run 与 GET /api/scan/results 旧行为保持（老回归不破） (2.885166ms)
+ℹ tests 13
+ℹ suites 0
+ℹ pass 1
+ℹ fail 12
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 144.60925
+
+✖ failing tests:
+
+test at tests/t03b-job-wiring.test.ts:49:1
+✖ T03-B C03-1：两 worker 同 runKey 并发认领 → 只有一份提交（租约+CAS） (0.601083ms)
+  AssertionError [ERR_ASSERTION]: 缺 src/server/scanJobs.ts 模块（T03-B 未实现，先红）
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s0-t0104/tests/t03b-job-wiring.test.ts:51:10)
+      at async Test.run (node:internal/test_runner/test:1454:7)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:358:3) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: null,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }
+
+test at tests/t03b-job-wiring.test.ts:56:1
+✖ T03-B C03-1b：租约过期后被认领为新 attempt（parent=根 job），旧 worker CAS 失败不可覆盖 (0.104375ms)
+  AssertionError [ERR_ASSERTION]: 缺 src/server/scanJobs.ts（先红）
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s0-t0104/tests/t03b-job-wiring.test.ts:58:10)
+      at async Test.run (node:internal/test_runner/test:1454:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: null,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }
+
+test at tests/t03b-job-wiring.test.ts:65:1
+✖ T03-B C03-2：完整零命中扫描 → job succeeded 且 counts 为 0；无 job 日期 → not_run (0.085875ms)
+  AssertionError [ERR_ASSERTION]: 缺 src/server/scanJobs.ts（先红）
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s0-t0104/tests/t03b-job-wiring.test.ts:67:10)
+      at async Test.run (node:internal/test_runner/test:1454:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: null,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }
+
+test at tests/t03b-job-wiring.test.ts:74:1
+✖ T03-B C03-3：单策略重跑=该策略新 attempt，不删不覆盖其他策略 job/signal/旧行 (0.083625ms)
+  AssertionError [ERR_ASSERTION]: 缺 src/server/scanJobs.ts（先红）
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s0-t0104/tests/t03b-job-wiring.test.ts:76:10)
+      at async Test.run (node:internal/test_runner/test:1454:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: null,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }
+
+test at tests/t03b-job-wiring.test.ts:83:1
+✖ T03-B：runScan 事务内建 job——每策略一个 job 行（裁定①），runKey 六要素齐全 (0.080792ms)
+  AssertionError [ERR_ASSERTION]: 缺 src/server/scanJobs.ts（先红）
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s0-t0104/tests/t03b-job-wiring.test.ts:85:10)
+      at async Test.run (node:internal/test_runner/test:1454:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: null,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }
+
+test at tests/t03b-job-wiring.test.ts:90:1
+✖ T03-B：runScan 同 runKey 同 attempt 幂等——重复扫描不新增 job 行（零命中只调度一次） (0.079ms)
+  AssertionError [ERR_ASSERTION]: 缺 src/server/scanJobs.ts（先红）
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s0-t0104/tests/t03b-job-wiring.test.ts:92:10)
+      at async Test.run (node:internal/test_runner/test:1454:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: null,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }
+
+test at tests/t03b-job-wiring.test.ts:99:1
+✖ T03-B：v8 存量 scan_results 行逐行打 legacy 标记（旧批次不可验证），新行不标 (3.121333ms)
+  AssertionError [ERR_ASSERTION]: scan_results 应有 legacy 列（v8 存量行标注旧批次不可验证；先红）
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s0-t0104/tests/t03b-job-wiring.test.ts:103:10)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19)
+      at Test.run (node:internal/test_runner/test:1512:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }
+
+test at tests/t03b-job-wiring.test.ts:112:1
+✖ T03-B：signal-tracker 接 signal_event——同事件重复投递幂等（eventId/jobId），新事件正常登记 (0.652167ms)
+  AssertionError [ERR_ASSERTION]: 缺 registerSignalsFromJobEvents（先红）
+  + actual - expected
+  
+  + 'undefined'
+  - 'function'
+  
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s0-t0104/tests/t03b-job-wiring.test.ts:115:10)
+      at async Test.run (node:internal/test_runner/test:1454:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 'undefined',
+    expected: 'function',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests/t03b-job-wiring.test.ts:120:1
+✖ T03-B：postclose 按批次认领——同日新批次新事件可发，同事件不重发 (11.289208ms)
+  AssertionError [ERR_ASSERTION]: 缺 claimPostcloseForJob（先红）
+  + actual - expected
+  
+  + 'undefined'
+  - 'function'
+  
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s0-t0104/tests/t03b-job-wiring.test.ts:123:10)
+      at async Test.run (node:internal/test_runner/test:1454:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 'undefined',
+    expected: 'function',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests/t03b-job-wiring.test.ts:128:1
+✖ T03-B API：POST /api/v2/scan-jobs → jobId 信封；GET /api/v2/jobs/:id → 状态/计数；404/not_run (44.448167ms)
+  AssertionError [ERR_ASSERTION]: POST /api/v2/scan-jobs 应可用（先红：路由未实现）
+  
+  404 !== 200
+  
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s0-t0104/tests/t03b-job-wiring.test.ts:141:12)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1454:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 404,
+    expected: 200,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests/t03b-job-wiring.test.ts:164:1
+✖ T03-B API（QA 联动 C）：expectedVersions 畸形值 → 422 拒绝，不静默丢弃 (3.8895ms)
+  AssertionError [ERR_ASSERTION]: 畸形 expectedVersions 应 422：{"ma_cross":"3"}
+  
+  404 !== 422
+  
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s0-t0104/tests/t03b-job-wiring.test.ts:183:14)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1454:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 404,
+    expected: 422,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests/t03b-job-wiring.test.ts:193:1
+✖ T03-B（T01 联动）：长参数（slow=120）扫描窗口自动取 max(60, 121)=121，不再恒 warmup_insufficient (0.147875ms)
+  AssertionError [ERR_ASSERTION]: 缺 effectiveWindowOf/effectiveScanWindow 导出（先红）
+  + actual - expected
+  
+  + 'undefined'
+  - 'function'
+  
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s0-t0104/tests/t03b-job-wiring.test.ts:196:10)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1454:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 'undefined',
+    expected: 'function',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }

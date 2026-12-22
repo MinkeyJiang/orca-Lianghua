@@ -1,0 +1,2 @@
+✖ T03-B：runScan 同 runKey 同 attempt 幂等——重复扫描不新增 job 行（零命中只调度一次） (0.627167ms)
+ℹ pass 0

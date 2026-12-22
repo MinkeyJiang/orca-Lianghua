@@ -2,7 +2,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import express from "express";
 import type { NextFunction, Request, Response } from "express";
-import { openDb, closeDb, dbPath } from "./db.js";
+import { openDb, closeDb, dbPath, getDb } from "./db.js";
 import * as positions from "./positions.js";
 import * as watchlist from "./watchlist.js";
 import { buildPositionsView } from "./portfolio.js";
@@ -24,6 +24,7 @@ import {
   DEFAULT_STRATEGIES,
   type BacktestStrategy,
 } from "./scan.js";
+import { getJob, jobStateForDate } from "./scanJobs.js";
 import { getSpotRank } from "./spot.js";
 import { listAnomalies } from "./anomaly.js";
 import { listRiskRules, updateRiskRule } from "./risk.js";
@@ -242,6 +243,155 @@ export function createApp(
       const rows = getStoredKlines(norm.code, count);
       const result = runBacktest(rows, { ...body, code: norm.code, strategy, initialCapital });
       res.json({ ...result, code: norm.code });
+    }),
+  );
+
+  // ---------- T03-B：v2 扫描作业 API（A01/A03） ----------
+  // POST /api/v2/scan-jobs：date、strategies（继承旧 POST）+ scope、expectedVersions → jobId
+  app.post(
+    "/api/v2/scan-jobs",
+    wrap(async (req, res) => {
+      const body = (req.body ?? {}) as { date?: unknown; strategies?: unknown; expectedVersions?: unknown };
+      let date = beijingToday();
+      if (body.date != null && body.date !== "") {
+        const s = String(body.date);
+        if (!isValidCalendarDate(s)) {
+          res.status(400).json({ ok: false, degraded: false, reason: `非法的 date 参数：${String(body.date)}`, code: "INVALID_DATE", data: null });
+          return;
+        }
+        date = s;
+      }
+      // QA 联动 C：expectedVersions 畸形值（非整数/负数/空名/非对象）→ 422 拒绝，不静默丢弃
+      let expectedVersions: Record<string, number> | undefined;
+      if (body.expectedVersions != null) {
+        if (typeof body.expectedVersions !== "object" || Array.isArray(body.expectedVersions)) {
+          res.status(422).json({ ok: false, degraded: false, reason: "expectedVersions 必须为对象（name → 正整数版本）", code: "INVALID_EXPECTED_VERSIONS", data: null });
+          return;
+        }
+        const ev: Record<string, number> = {};
+        for (const [k, v] of Object.entries(body.expectedVersions as Record<string, unknown>)) {
+          if (k.trim() === "") {
+            res.status(422).json({ ok: false, degraded: false, reason: "expectedVersions 含空策略名", code: "INVALID_EXPECTED_VERSIONS", data: null });
+            return;
+          }
+          if (typeof v !== "number" || !Number.isInteger(v) || v <= 0) {
+            res.status(422).json({ ok: false, degraded: false, reason: `expectedVersions[${k}] 必须为正整数，收到：${JSON.stringify(v)}`, code: "INVALID_EXPECTED_VERSIONS", data: null });
+            return;
+          }
+          ev[k] = v;
+        }
+        expectedVersions = Object.keys(ev).length > 0 ? ev : undefined;
+      }
+      let strategies: BacktestStrategy[] | undefined;
+      if (Array.isArray(body.strategies) && body.strategies.length > 0) {
+        strategies = body.strategies.map((s) => String(s)) as BacktestStrategy[];
+      }
+      try {
+        // T02 语义沿器：未知名 422 / retired 409 / VERSION_CHANGED 409 由 resolveEffectiveRoster 报；
+        // T01 语义：日历未知 → 422 CALENDAR_UNKNOWN（calendar 注入口径与旧端点一致）。
+        const summary = await runScanAsync({ date, strategies, expectedVersions, traceId: `v2-${Date.now()}` });
+        res.json({
+          ok: true,
+          degraded: (summary.missingD ?? 0) > 0 || (summary.warmupInsufficient ?? 0) > 0,
+          reason: null,
+          traceId: `v2-${summary.date}`,
+          data: { date: summary.date, jobIds: summary.jobIds ?? [], state: "succeeded" as const, counts: { signals: summary.signals, universe: summary.universe } },
+        });
+      } catch (err) {
+        if (err instanceof HttpError) {
+          res.status(err.status).json({ ok: false, degraded: false, reason: err.message, code: err.status === 409 ? "STATE_CONFLICT" : "ROSTER_REJECTED", data: null });
+          return;
+        }
+        const code = (err as { code?: string }).code;
+        if (code === "CALENDAR_UNKNOWN") {
+          res.status(422).json({ ok: false, degraded: false, reason: (err as Error).message, code: "CALENDAR_UNKNOWN", data: null });
+          return;
+        }
+        res.status(502).json({ ok: false, degraded: true, reason: `扫描失败：${(err as Error).message ?? err}`, code: "SCAN_FAILED", data: null });
+      }
+    }),
+  );
+
+  // GET /api/v2/jobs/:id：state、attempt、parentId、counts、reasons、startedAt、endedAt；404 未登记
+  app.get(
+    "/api/v2/jobs/:id",
+    wrap(async (req, res) => {
+      const id = Number(req.params.id);
+      if (!Number.isInteger(id) || id <= 0) {
+        res.status(400).json({ ok: false, degraded: false, reason: `非法 job id：${req.params.id}`, code: "INVALID_JOB_ID", data: null });
+        return;
+      }
+      const job = getJob(getDb(), id);
+      if (!job) {
+        res.status(404).json({ ok: false, degraded: false, reason: `未登记 job：${id}`, code: "JOB_NOT_FOUND", data: null });
+        return;
+      }
+      res.json({
+        ok: true,
+        degraded: false,
+        reason: null,
+        traceId: job.trace_id,
+        data: {
+          id: job.id,
+          state: job.state,
+          attempt: job.attempt,
+          parentId: job.parent_job_id,
+          marketDate: job.market_date,
+          scope: job.scope,
+          strategyRevisionId: job.strategy_revision_id,
+          counts: {
+            planned: job.count_planned,
+            excluded: job.count_excluded,
+            evaluated: job.count_evaluated,
+            missing: job.count_missing,
+            failed: job.count_failed,
+            signals: job.count_signals,
+            exits: job.count_exits,
+            uniqueSecurities: job.count_unique_securities,
+          },
+          reasons: job.error_class ? [job.error_class] : [],
+          startedAt: job.started_at,
+          endedAt: job.ended_at,
+        },
+      });
+    }),
+  );
+
+  // GET /api/v2/jobs/by-date/:date?strategy=：按日期查；无 job → not_run 视图（裁定⑧）
+  app.get(
+    "/api/v2/jobs/by-date/:date",
+    wrap(async (req, res) => {
+      const date = String(req.params.date ?? "").trim();
+      if (!isValidCalendarDate(date)) {
+        res.status(400).json({ ok: false, degraded: false, reason: "非法的 date 参数（应为真实存在的日期，YYYY-MM-DD）", code: "INVALID_DATE", data: null });
+        return;
+      }
+      const strategyRaw = String(req.query.strategy ?? "").trim() || undefined;
+      const view = jobStateForDate(getDb(), date, strategyRaw);
+      res.json({
+        ok: true,
+        degraded: false,
+        reason: null,
+        traceId: null,
+        data: {
+          date,
+          state: view.state,
+          jobs: view.jobs.map((j) => ({
+            id: j.id,
+            state: j.state,
+            attempt: j.attempt,
+            parentId: j.parent_job_id,
+            strategyRevisionId: j.strategy_revision_id,
+            counts: {
+              planned: j.count_planned,
+              signals: j.count_signals,
+              exits: j.count_exits,
+            },
+            startedAt: j.started_at,
+            endedAt: j.ended_at,
+          })),
+        },
+      });
     }),
   );
 

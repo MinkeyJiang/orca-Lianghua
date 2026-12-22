@@ -29,6 +29,14 @@ import type { StockMetaRecord, FetchTradeDates } from "./akshare.js";
 import { loadEnabledRiskParams, rulesFromParams, evaluateRiskRules, triggeredRuleNames } from "./risk.js";
 import type { RiskEvalContext, RiskRuleEvalInput } from "./risk.js";
 import { registerSignalsFromScan, maybeBackfillTracker } from "./signal-tracker.js";
+import {
+  ensureJobsForRun,
+  claimJob,
+  commitJobEvents,
+  markLegacyScanResults,
+  appendScanResults,
+  type JobRow,
+} from "./scanJobs.js";
 import { HttpError } from "../shared/codes.js";
 
 export type { BacktestStrategy };
@@ -523,6 +531,18 @@ function loadRecentKlines(db: Database.Database, limitPerCode: number, asOf?: st
 }
 
 /**
+ * T01 联动（T03-B）：实际扫描窗口 = max(调用方 window, 该策略预热需求 slowWindowOf)。
+ * 长参数（slow/lookback > 59）不再恒 warmup_insufficient；仍受 T01 时点截断约束。
+ */
+export function effectiveWindowOf(
+  requested: number | undefined,
+  strategy: BacktestStrategy,
+  params: StrategyParams | null | undefined,
+): number {
+  return Math.max(requested ?? SIGNAL_WINDOW, slowWindowOf(strategy, params));
+}
+
+/**
  * T01 单标的时间点校验（先截日再分窗的窗口内判定）：
  * - 窗口已由查询层限定 date ≤ D（loadKlinesUpToDate），升序；
  * - 窗口末日 ≠ D → MISSING_D（不回退旧行，不拿未来行判定）；
@@ -674,6 +694,8 @@ export interface RunScanOptions {
   log?: boolean;
   /** 风控规则评估开关（默认 true；批3a。false 仅测试隔离用） */
   riskEvaluation?: boolean;
+  /** T03-B：追踪 traceId（透传到 job.trace_id） */
+  traceId?: string;
   /**
    * T01 交易日历状态注入（缺省读进程内日历缓存）：
    * - { available: true }：日历可用（生产定时路径先 refreshTradeCalendar）；
@@ -703,6 +725,10 @@ export interface RunScanSummary {
   missingD?: number;
   /** T01：预热不足被跳过的（策略×标的）对数（degraded 语义） */
   warmupInsufficient?: number;
+  /** T03-B：本次运行的 jobId 清单（一策略一 job） */
+  jobIds?: number[];
+  /** T03-B：追踪 traceId（透传到 job.trace_id） */
+  traceId?: string;
 }
 
 /**
@@ -763,8 +789,27 @@ export function runScan(options: RunScanOptions = {}): RunScanSummary {
   const plan = resolveEffectiveRoster(db, options.strategies, options.expectedVersions);
   const strategies = [...plan.full, ...plan.exitOnly];
   const paramTable = loadStrategyParams(db);
-  // T01：先截日再分窗 —— SQL 层 WHERE date ≤ D，再每股取最近 window 根
-  const klines = loadRecentKlines(db, options.window ?? SIGNAL_WINDOW, scanWindowCutoff(date));
+  // T03-B：调度依据切 job 表 —— 事务内建 job（一策略一 job，裁定①），同 runKey 幂等；
+  // E04：不再以 scan_results 行数判未跑。job 建立失败（如修订不可定位）不虚造扫描。
+  // legacy 库（strategies 表不存在，回退 DEFAULT 扫描的旧契约）→ job 台账不可归属，
+  // 降级为仅扫描写结果（不虚造 job）；其余异常照常上抛。
+  let jobMap = new Map<string, JobRow>();
+  if (strategies.length > 0) {
+    try {
+      jobMap = ensureJobsForRun(db, date, strategies, { traceId: options.traceId });
+    } catch (err) {
+      const msg = String((err as Error).message ?? err);
+      if (!/no such table: strategies/i.test(msg)) throw err;
+      say(`job 台账不可用（strategies 表缺失，legacy 库），降级为仅扫描：${msg}`);
+    }
+  }
+  // T01 联动（T03-B）：窗口 = max(调用方 window, 各策略预热需求)——长参数不再恒 warmup_insufficient；
+  // 仍受 T01 时点截断约束（先截日再分窗）。
+  const maxWindow = Math.max(
+    options.window ?? SIGNAL_WINDOW,
+    ...strategies.map((s) => slowWindowOf(s, paramTable.get(s) ?? null)),
+  );
+  const klines = loadRecentKlines(db, maxWindow, scanWindowCutoff(date));
 
   /** 待写入行：date + strategy + code + signal_json */
   const pending: { date: string; strategy: string; code: string; signal_json: string }[] = [];
@@ -775,22 +820,54 @@ export function runScan(options: RunScanOptions = {}): RunScanSummary {
   const missingDCodes = new Set<string>();
   let warmupInsufficient = 0;
 
+  // T03-B：按策略归组事件与 pending 行（一策略一 job 一事务提交，裁定①）
+  const eventsByStrategy = new Map<string, {
+    events: { code: string; eventType: "evaluation" | "candidate" | "exit" | "blocked"; outcome: "excluded" | "evaluated" | "missing" | "failed"; judgement: string | null; reason: string | null; rawEventJson: string | null }[];
+    pending: { date: string; strategy: string; code: string; signal_json: string }[];
+    excluded: number; evaluated: number; missing: number; failed: number;
+  }>();
+  const groupOf = (strategy: string) => {
+    let g = eventsByStrategy.get(strategy);
+    if (!g) {
+      g = { events: [], pending: [], excluded: 0, evaluated: 0, missing: 0, failed: 0 };
+      eventsByStrategy.set(strategy, g);
+    }
+    return g;
+  };
+
   for (const strategy of strategies) {
     for (const meta of tradable) {
       try {
         const rows = klines.get(meta.code);
-        // 停牌股无行情：自然无信号（约束说明，不特判不报错）
-        if (!rows || rows.length === 0) continue;
+        // 停牌股无行情：数据缺失语义（missing）留痕——不判定不虚造信号，且计入对账基数
+        if (!rows || rows.length === 0) {
+          groupOf(strategy).events.push({ code: meta.code, eventType: "evaluation", outcome: "missing", judgement: null, reason: "无行情数据（停牌或窗口内无 K 线）", rawEventJson: null });
+          groupOf(strategy).missing += 1;
+          continue;
+        }
         // T01：时间点三态判定 —— 缺 D 不判定不回退；预热不足不判定；仅 OK 才评估
         const verdict = timePointVerdict(rows, date, strategy, paramTable.get(strategy) ?? null);
         if (verdict.status === "missing_d") {
           missingDCodes.add(meta.code);
+          groupOf(strategy).events.push({ code: meta.code, eventType: "evaluation", outcome: "missing", judgement: null, reason: verdict.reason, rawEventJson: null });
+          groupOf(strategy).missing += 1;
           continue; // 该标的不产生候选，不回退用最后一行/旧信号
         }
         if (verdict.status === "warmup_insufficient") {
           warmupInsufficient += 1;
+          groupOf(strategy).events.push({ code: meta.code, eventType: "blocked", outcome: "missing", judgement: null, reason: verdict.reason, rawEventJson: null });
+          groupOf(strategy).missing += 1; // 预热不足同属数据缺失，计入对账（planned=excluded+evaluated+missing+failed）
           continue; // degraded 语义：不判定，不虚造信号
         }
+        groupOf(strategy).events.push({
+          code: meta.code,
+          eventType: "evaluation",
+          outcome: "evaluated",
+          judgement: "ok",
+          reason: null,
+          rawEventJson: null,
+        });
+        groupOf(strategy).evaluated += 1;
         const signals = evaluateStockSignals(verdict.window, strategy, date, paramTable.get(strategy) ?? {});
         // P0-2：paused 策略只产出离场信号——buy 丢弃（显式日志，非静默），exit 原样落库留痕
         const visible = exitOnlySet.has(strategy)
@@ -813,23 +890,67 @@ export function runScan(options: RunScanOptions = {}): RunScanSummary {
             code: meta.code,
             signal_json: signalJson,
           });
+          groupOf(strategy).events.push({
+            code: meta.code,
+            eventType: sig.type === "exit" ? "exit" : "candidate",
+            outcome: "evaluated",
+            judgement: sig.type,
+            reason: sig.reason ?? null,
+            rawEventJson: signalJson,
+          });
         }
       } catch (err) {
         // 单策略（×单股）执行失败不中断整体扫描：记 error 继续下一个
         console.error(`[scan] 策略 ${strategy} 对 ${meta.code} 信号判定失败：`, (err as Error).message ?? err);
+        groupOf(strategy).events.push({ code: meta.code, eventType: "blocked", outcome: "failed", judgement: null, reason: String((err as Error).message ?? err), rawEventJson: null });
+        groupOf(strategy).failed += 1;
       }
     }
   }
 
-  // 4) 幂等写库：同 date 先删后插（单事务；无论是否有新信号都执行，保证重跑清空旧结果）
-  const insert = db.prepare(
-    `INSERT INTO scan_results (date, strategy, code, signal_json, created_at) VALUES (?, ?, ?, ?, ?)`,
-  );
-  const tx = db.transaction(() => {
-    db.prepare("DELETE FROM scan_results WHERE date = ?").run(date);
-    for (const row of pending) insert.run(row.date, row.strategy, row.code, row.signal_json, now);
-  });
-  tx();
+  // 4) T03-B 写库：scan_results 按 job 追加（E04：日期整批删插退役）+ v8 存量行 legacy 标注
+  try {
+    markLegacyScanResults(db); // 幂等：旧行（无 signal_event）→ legacy=1「旧批次不可验证」
+  } catch (err) {
+    console.error("[scan] v8 存量行 legacy 标注失败（不影响扫描）：", (err as Error).message ?? err);
+  }
+  const nowIso = new Date().toISOString();
+  const workerId = `node-${process.pid}`;
+  const jobIds: number[] = [];
+  for (const strategy of strategies) {
+    const job = jobMap.get(strategy);
+    if (!job) continue; // ensureJobsForRun 已在事务内建 job；此处防御
+    // 认领（queued → running；他方持有效租约则跳过提交——两进程同键只有一份提交）
+    const claimed = claimJob(db, job.id, workerId, nowIso);
+    if (!claimed) {
+      say(`job ${job.id}（${strategy}）已被其他 worker 认领，本次跳过提交`);
+      continue;
+    }
+    const g = groupOf(strategy);
+    // 过滤链计数：universe − tradable = excluded（按策略同口径）
+    const excludedCount = universe.length - tradable.length;
+    const planned = tradable.length; // 证券×策略对的入选评估基数
+    try {
+      const { events: evCount, job: finalJob } = commitJobEvents(
+        db,
+        claimed,
+        workerId,
+        g.events,
+        { planned: planned + excludedCount, excluded: excludedCount, evaluated: g.evaluated, missing: g.missing, failed: g.failed },
+        { now: nowIso },
+      );
+      jobIds.push(finalJob.id);
+      say(`job ${finalJob.id}（${strategy}）attempt=${finalJob.attempt} state=${finalJob.state} events=${evCount}`);
+    } catch (err) {
+      console.error(`[scan] job ${job.id}（${strategy}）提交失败：`, (err as Error).message ?? err);
+    }
+  }
+  // scan_results 追加写入（不再删插；同批次幂等）
+  try {
+    appendScanResults(db, pending, nowIso);
+  } catch (err) {
+    console.error("[scan] scan_results 追加写入失败（不影响事件已提交）：", (err as Error).message ?? err);
+  }
 
   // 4b) 信号跟踪登记（批3b M9）：scan_results 当日买入信号 → signal_tracker（含风控降级信号，
   // risk_downgraded 区分标注）。INSERT OR IGNORE 幂等（同 code+date+strategy 不重复登记）；
@@ -852,6 +973,7 @@ export function runScan(options: RunScanOptions = {}): RunScanSummary {
     durationMs: Date.now() - started,
     ...(missingDCodes.size > 0 ? { missingD: missingDCodes.size } : {}),
     ...(warmupInsufficient > 0 ? { warmupInsufficient } : {}),
+    ...(jobIds.length > 0 ? { jobIds } : {}),
   };
   say(
     `扫描完成 ${date} 策略=[${summary.strategies.join(",")}] exitOnly=[${summary.exitOnly.join(",")}] ` +

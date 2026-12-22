@@ -1,0 +1,2 @@
+✖ T03-B：signal-tracker 接 signal_event——同事件重复投递幂等（eventId/jobId），新事件正常登记 (0.884667ms)
+ℹ pass 0

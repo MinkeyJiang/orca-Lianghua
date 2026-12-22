@@ -1,0 +1,2 @@
+✖ T03-B C03-1：两 worker 同 runKey 并发认领 → 只有一份提交（租约+CAS） (0.591375ms)
+ℹ pass 0
