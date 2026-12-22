@@ -178,6 +178,20 @@ test("T04 出口4 通知+强制刷新：generateAndStorePush 缺依赖 → 发�
 //     ——四出口注入行业缺失（sector=null）→ 发布数=0 且决策落库
 // ---------------------------------------------------------------------------
 
+test("T04 gate-N2：sector 有值 + weightPercent 缺失 → 放行（权重仅 skip 标注不拒，锁口径防回归）", async () => {
+  freshDb();
+  const { decideEntry, registerValidation } = await import("../src/server/decisionGate.ts");
+  const vid = registerValidation(getDb(), "SH600519", "ma_cross", "v1", NOW);
+  // 行业可得（strict 要件满足）但权重不可得（非持仓候选现实）→ 不构成拒绝；
+  // 拒绝权重则强买链路永不可发布，与 PM「夹具补行业数据即可放行」口径一致。
+  const d = decideEntry({ db: getDb(), code: "SH600519", signalType: "buy", validationId: vid, sector: "食品饮料", weightPercent: null, traceId: "t-n2" });
+  assert.equal(d.allowed, true, `sector 有值 + weight 缺失 → 放行（N2 锁定口径），reasons=${JSON.stringify(d.reasons)}`);
+  assert.ok(d.riskFlags.some((f) => f.rule === "risk-context" && f.missingData?.includes("weightPercent")), "缺失事实记 riskFlags.missingData（不虚造）");
+  const row = getDb().prepare("SELECT allowed FROM decision WHERE id = ?").get(d.decisionId) as { allowed: number };
+  assert.equal(row.allowed, 1, "放行决策落库 allowed=1");
+  closeDb();
+});
+
 test("T04 gate：行业缺失 → 拒绝（PM 复检 strict 口径，先红：当前标注不拒绝）", async () => {
   freshDb();
   const { decideEntry, registerValidation } = await import("../src/server/decisionGate.ts");
@@ -268,6 +282,19 @@ test("T04 API：GET /api/v2/decisions/:id 200/404 + 待办队列可查", async (
     assert.equal(body.data?.allowed, false);
     assert.ok(Array.isArray(body.data?.reasons) && body.data!.reasons!.length > 0);
     assert.equal((await fetch(`${base}/api/v2/decisions/999999`)).status, 404);
+    // B1（QA 终验退回）：/pending 字面路由被 /:id 遮蔽 → 修复前这里实返 400（先红），修复后 200
+    const pending = await fetch(`${base}/api/v2/decisions/pending`);
+    assert.equal(pending.status, 200, "pending 端点可达（B1 修复：不被 :id 遮蔽）");
+    const pb = (await pending.json()) as { ok?: boolean; data?: { count?: number; decisions?: { id: number; allowed: boolean; exitPending: boolean; reasons: string[] }[] } };
+    assert.equal(pb.ok, true);
+    assert.equal(pb.data?.count, 1, "被拒候选在待办队列");
+    assert.equal(pb.data?.decisions?.[0]?.id, d.decisionId);
+    assert.equal(pb.data?.decisions?.[0]?.allowed, false);
+    assert.ok(Array.isArray(pb.data?.decisions?.[0]?.reasons) && pb.data!.decisions![0].reasons.length > 0, "待办含拒绝原因");
+    // :id 路由不被收窄破坏：数字 id 仍可查；非数字 id 仍 400 INVALID_DECISION_ID
+    //（首版显式语义保留，仅 "pending" 字面量不再落入此处）
+    assert.equal((await fetch(`${base}/api/v2/decisions/${d.decisionId}`)).status, 200, "修 pending 后 :id 数字路径不回归");
+    assert.equal((await fetch(`${base}/api/v2/decisions/abc`)).status, 400, "非数字 id 仍 400 INVALID_DECISION_ID");
   } finally {
     server.close();
   }

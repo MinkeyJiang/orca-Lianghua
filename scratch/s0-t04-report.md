@@ -91,7 +91,7 @@
 | 规则读取失败或旧报告失配 → 四类出口发布数均为零 | t04-decision-gate.test.ts 出口 1-4：DROP TABLE risk_rules 后 advice 强买 0 条/board 无该股推荐/速递无强买明细且计数强买=0/force 刷新产物逐条无强买；validation 失配独立用例 gate 拒绝 | t04-green-full.log（11/11） |
 | **行业缺失 → 四类出口一致否决（PM 复检 strict）** | t04-decision-gate.test.ts 出口行业缺失用例（2b 段 4 例）：sector=null + 验证有效 + 规则齐备 → advice 强买不发布（离场保留）/board 无该股推荐/速递无强买明细且计数=0/index+force 刷新产物无强买；全部 decision 表 allowed=0 落库可查 | t04-strict-green-full.log（行业缺失 4 例绿） |
 | 仍显示可判定离场或数据待办 | 出口 1：卖出档（SH600001 -9%）不受否决保留；离场用例：hasData=true allowed=true、hasData=false exitPending=1 落库；pending API 可查 | 同上 |
-| 被拒候选落待办（哪条信号、什么原因） | decision 表 allowed=0 行含 reasons JSON（validationId 缺失/规则不可用等逐条）+ source（哪个出口拒的）；GET /api/v2/decisions/pending 输出 | API 用例断言 200+404 |
+| 被拒候选落待办（哪条信号、什么原因） | decision 表 allowed=0 行含 reasons JSON（validationId 缺失/规则不可用等逐条）+ source（哪个出口拒的）；GET /api/v2/decisions/pending 输出 | API 用例断言 200+404（B1 后增 pending 200 HTTP 断言，见 §9b） |
 | gate 唯一裁判（含强制刷新/缓存/手动重跑/旧页面） | force=true 走同链路（postclose.ts:181 generateAndStorePush→buildPostcloseContent→buildAdvice→gate）；旧页面历史条目标无资格不作为可行动推荐 | 出口 4 用例 + recommend.html 改动 |
 | 六条旧约束+两条新增保护回归 | 全量回归 356=351+5 绿（q2-registry/strategy-admin/scan/signal-tracker 系列含参数递增版本/启停不改/暂停离场落库/全退役不回退/不可复活/二次检查断言原样通过） | 全量绿日志 |
 
@@ -100,13 +100,22 @@
 | 项 | 基线 | 交付 | 结论 |
 |---|---|---|---|
 | tsc --noEmit | 0 错 | 0 错 | ✅ |
-| Node 全量 | 340=335+5 | **356=351 pass + 0 fail + 5 skip**（首版 352=347+5；PM 复检 strict 修订后新增行业缺失用例 4 → 356，只增不减；版本字面量断言更新随裁定） | ✅ 只增不减 |
-| pytest（sidecar） | 56 | **56 passed**（后台实测，见 t04-strict-pytest.log） | ✅ |
-| Playwright 隔离库 | 全绿 | **ALL CHECKS PASSED ✓**（strict 修订后复跑；首版 run5 全绿 + run1–3 夹具笔误留档；夹具已按 PM 口径补行业数据，非删规则） | ✅ |
-| 生产库零写入 | uv=8；SHA-256 3c943d05…ec64；9 表行数见 t04-prod-before.txt | after 与 before 一致（t04-prod-after.txt） | ✅ 零写入 |
+| Node 全量 | 340=335+5 | **357=352 pass + 0 fail + 5 skip**（首版 352；strict 修订 356；QA-B1 修复批新增 N2 权重锁口径用例 1 → 357，只增不减） | ✅ 只增不减 |
+| pytest（sidecar） | 56 | **56 passed**（后台实测，见 t04-b1-pytest.log） | ✅ |
+| Playwright 隔离库 | 全绿 | **ALL CHECKS PASSED ✓**（B1 修复后复跑，t04-b1-playwright.log；strict 修订后复跑全绿 t04-strict-playwright.log；首版 run1–3 夹具笔误留档） | ✅ |
+| 生产库零写入 | uv=8；SHA-256 3c943d05…ec64；9 表行数见 t04-prod-before.txt | after 与 before 一致（t04-b1-prod-after.txt，B1 批复验同值） | ✅ 零写入 |
 
 **先红证据**：`scratch/evidence/t04-red-full.log`（11 用例全红：decisionGate 模块未实现）+ `t04-red-index.md`；绿后存档 `t04-green-full.log`（11/11）。
 **PM 复检 strict 修订证据**：先红 `t04-strict-red-full.log`（新增 4 行业缺失用例全红、旧 11 例仍绿）→ strict 实现后 `t04-strict-green-full.log`（全量 356=351+5，行业缺失 4 例绿）；Playwright `t04-strict-playwright.log`；pytest `t04-strict-pytest.log`；生产库零写入复验 `t04-strict-prod-after.txt`（§9 同表）。
+**QA 终验 B1 修复批证据**：先红 `t04-b1-red-full.log`（pending HTTP 断言 400!==200 红，复现 QA B1）→ 修复后 `t04-b1-green-full.log`（t04 文件 16/16 绿）+ `t04-b1-node-full.log`（全量 357=352+5）；Playwright `t04-b1-playwright.log`；pytest `t04-b1-pytest.log`；生产库零写入复验 `t04-b1-prod-after.txt`。
+
+## 9b. QA 终验 B1 修复记录（N1/N2 一并处置）
+
+**B1（阻塞，已修复）**：`GET /api/v2/decisions/pending` 被 `/api/v2/decisions/:id` 路由遮蔽（Express 按注册顺序匹配，首版 :id 先于 :666 pending 注册），"pending" 命中 ：id 段被 Number() 判非法实返 400 `INVALID_DECISION_ID`，待办队列端点不可达死代码。
+- **修复方案：调整注册顺序（QA 建议一，pending 字面路由注册于 :id 之前）**。选择理由：Express 5（path-to-regexp 8.4.2）不支持 `:id(\\d+)` 内联约束——实测五种内联写法全部编译失败（PathError），收窄必须改 RegExp 路由对象，会连带两处行为变化（params 形态变化；非数字 id 从 400 变 404）；而仅调顺序即可达唯一目的、对既有行为零破坏。防回归不靠注释靠测试：本批新增 pending 200 HTTP 断言 + 非数字 id 400 断言（见下），遮蔽若回退测试必红。
+- **N1（pending 零 HTTP 覆盖，已堵上）**：API 用例新增 pending 断言——200 + `data.count`/`data.decisions[].{id,allowed,exitPending,reasons}` 结构 + 被拒候选入队 + `:id` 数字路径 200 不回归 + 非数字 id 400 不回归；先红日志 `t04-b1-red-full.log`（pending 实返 400 !== 200，复现 QA B1）。
+- **N2（weightPercent skip 不拒无专项用例，已补）**：新增「sector 有值 + weightPercent 缺失 → allowed=true + riskFlags.missingData 含 weightPercent + decision 落库 allowed=1」专项用例锁口径防回归（实现语义未变，纯测试增强）。
+- **复跑数字**：tsc 0 错；Node 357=352+0+5；pytest 56；Playwright ALL CHECKS PASSED；生产库零写入复验 SHA-256 一致（3c943d05…ec64，uv=8，t04-b1-prod-after.txt）。
 
 ## 10. 实现清单（文件级）
 
@@ -115,7 +124,7 @@
 - **修改** `src/server/advice.ts`：buildAdvice 强买条目过 gate（:270）；buildRecommend 历史资格标注（:338，改 async）。
 - **修改** `src/server/strategy-board.ts`：推荐过 gate（:147）。
 - **修改** `src/server/postclose.ts`：strong 明细注释标注 gate 语义（内容链路经 buildAdvice 已接 gate）。
-- **修改** `src/server/index.ts`：GET /api/v2/decisions/:id + /pending 两路由（:648/:666）；/api/scan/summary 适配 async buildRecommend。
+- **修改** `src/server/index.ts`：GET /api/v2/decisions/:id + /pending 两路由（B1 修复：pending 字面路由注册于 :id 之前）；/api/scan/summary 适配 async buildRecommend。
 - **修改** `src/public/recommend.html`：无资格徽章+灰化+移除可行动链接（文案级，内联 JS 同步加资格列）。
 - **修改** `scripts/verify-playwright.ts`：advice/board 夹具注入 validation-registry 持久登记行（纯 SQL，跨进程生效）。
 - **测试**：新增 tests/t04-decision-gate.test.ts（11 用例）+ migration-v9.test.ts v10 升级用例；适配 advice/postclose/strategy-board/signal-tracker/q2 版本断言（validationId 注入放行或版本字面量更新，逐处注明理由）。

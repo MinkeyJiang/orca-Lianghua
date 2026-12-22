@@ -1,0 +1,24 @@
+✔ T04 gate：validationId 缺失 → 拒绝（S0 资格口径，设计意图） (5.893583ms)
+✔ T04 gate：validationId 失配 → 拒绝；合法且规则齐备 → allowed=true (1.599167ms)
+✔ T04 gate：风险规则读取失败/为空 → 拒绝（E05 fail-open 修复） (1.247875ms)
+✔ T04 gate：北交所标的 → 拒绝（覆盖每条出口路径，不只 scan 过滤） (1.225791ms)
+✔ T04 gate：离场单列 —— exit 不强制 validationId，不受否决；数据不足离场 exitPending (1.174291ms)
+✔ T04 出口1 advice：风险规则表缺失 → 强买发布数=0，决策待办落库 (485.267958ms)
+✔ T04 出口2 strategy-board：北交所 buy → 推荐列表不展示，决策落库 (11.317458ms)
+✔ T04 出口3 postclose：风险规则表缺失 → 速递无强买明细，决策落库 (4.898459ms)
+✔ T04 出口4 通知+强制刷新：generateAndStorePush 缺依赖 → 发布数=0 不崩 (3.73975ms)
+✔ T04 gate-N2：sector 有值 + weightPercent 缺失 → 放行（权重仅 skip 标注不拒，锁口径防回归） (3.138209ms)
+✔ T04 gate：行业缺失 → 拒绝（PM 复检 strict 口径，先红：当前标注不拒绝） (3.896208ms)
+✔ T04 出口1 advice：行业缺失 → 强买发布数=0，决策待办落库（先红：当前发布） (124.914833ms)
+✔ T04 出口2 strategy-board：行业缺失 → 推荐列表不展示，决策落库（先红：当前展示） (9.222417ms)
+✔ T04 出口3+4 postclose/index：行业缺失 → 速递与强制刷新产物无强买明细，决策落库（先红：当前发布） (6.046042ms)
+✔ T04 API：GET /api/v2/decisions/:id 200/404 + 待办队列可查 (76.733209ms)
+✔ T04 历史：已发布旧推荐只读标原状态（无资格口径），重放不发今天通知 (1.843167ms)
+ℹ tests 16
+ℹ suites 0
+ℹ pass 16
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 796.268833

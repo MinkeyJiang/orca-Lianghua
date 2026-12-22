@@ -643,13 +643,35 @@ export function createApp(
     }),
   );
 
+  // GET /api/v2/decisions/pending：被拒待办队列（哪条信号、什么原因被拒；独立离场待办可查）
+  // B1 修复（QA 终验）：pending 字面路由必须注册在 :id 之前——Express 按注册顺序匹配，
+  // 首版 :id 先注册，"pending" 命中 :id 段被 Number() 判非法实返 400（队列端点不可达死代码）。
+  app.get(
+    "/api/v2/decisions/pending",
+    wrap(async (req, res) => {
+      const limitRaw = Number(req.query.limit);
+      const limit = Number.isFinite(limitRaw) && limitRaw > 0 ? Math.min(Math.floor(limitRaw), 200) : 50;
+      const rows = listPendingDecisions(getDb(), limit);
+      res.json({ ok: true, degraded: false, reason: null, traceId: null, data: { count: rows.length, decisions: rows } });
+    }),
+  );
+
   // GET /api/v2/decisions/:id：决策日志（A04 语义：拒绝也是可读决策，200 allowed=false）；404 未登记
+  // B1 同修：:id 保留原字符串匹配 + 显式 400 INVALID_DECISION_ID——方案选择理由：
+  // (a) Express 5（path-to-regexp 8）不支持 :id(\\d+) 内联约束，收窄需换 RegExp 路由，
+  //     会改变 params 形态且非数字 id 从 400 变 404（两处行为变化）；
+  // (b) 仅调注册顺序（QA 建议一）：字面路由先注册即达唯一目的，对既有行为零破坏。
+  // 故选「调整注册顺序」为主修，不额外收窄；防回归由本批新增的 pending 200 HTTP 断言
+  // + 非数字 id 400 断言锁定（tests/t04-decision-gate.test.ts API 用例）。
   app.get(
     "/api/v2/decisions/:id",
     wrap(async (req, res) => {
-      const id = Number(req.params.id);
+      const raw = String(req.params.id ?? "");
+      // B1 同修：pending 已先注册（字面路由），走到这里的一定是 :id 段——非数字 id 显式
+      // 400 INVALID_DECISION_ID（保留首版对非法 id 的显式语义，QA 断言同步覆盖）。
+      const id = Number(raw);
       if (!Number.isInteger(id) || id <= 0) {
-        res.status(400).json({ ok: false, degraded: false, reason: `非法 decision id：${req.params.id}`, code: "INVALID_DECISION_ID", data: null });
+        res.status(400).json({ ok: false, degraded: false, reason: `非法 decision id：${raw}`, code: "INVALID_DECISION_ID", data: null });
         return;
       }
       const row = getDecisionRow(getDb(), id);
@@ -658,17 +680,6 @@ export function createApp(
         return;
       }
       res.json({ ok: true, degraded: false, reason: null, traceId: row.traceId, data: row });
-    }),
-  );
-
-  // GET /api/v2/decisions/pending：被拒待办队列（哪条信号、什么原因被拒；独立离场待办可查）
-  app.get(
-    "/api/v2/decisions/pending",
-    wrap(async (req, res) => {
-      const limitRaw = Number(req.query.limit);
-      const limit = Number.isFinite(limitRaw) && limitRaw > 0 ? Math.min(Math.floor(limitRaw), 200) : 50;
-      const rows = listPendingDecisions(getDb(), limit);
-      res.json({ ok: true, degraded: false, reason: null, traceId: null, data: { count: rows.length, decisions: rows } });
     }),
   );
 
