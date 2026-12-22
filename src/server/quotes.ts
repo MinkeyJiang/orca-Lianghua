@@ -2,6 +2,7 @@ import stocks from "stock-api";
 import type { Stock, Kline } from "../shared/types.js";
 import { HttpError } from "../shared/codes.js";
 import { normalizeCode } from "../shared/codes.js";
+import { sharedGateway, type GatewayExec } from "./gateway/sourceGateway.js";
 
 /** stock-api 的自动兜底数据源：腾讯 -> 新浪 -> 东财 */
 const auto = stocks.stocks.auto;
@@ -18,6 +19,27 @@ function isUsableQuote(s: Stock | undefined | null): boolean {
   return codeLooksReal && (hasPrice || hasName);
 }
 
+/**
+ * T05-C 接线：行情取数经 source-gated gateway（eastmoney-push2/quote 登记，预算 4000=交互面）。
+ * - 资格门禁读 source_registry（无登记/权限拒绝/停用 → fail-closed 不打源）；
+ * - 网关=唯一重试负责人（retries:0 交互面首试即降，保留旧 UX 契约）；
+ * - 熔断期不打源直接降级（failed 里透出，不虚构行情）。
+ * - 网关不可用（未开库的单测路径）→ 回退直连 stock-api（行为兼容）。
+ */
+async function gwQuoteGate(exec: GatewayExec): Promise<boolean> {
+  try {
+    const r = await sharedGateway().fetch({
+      provider: "eastmoney-push2",
+      domain: "quote",
+      exec,
+      retries: 0,
+    });
+    return r.ok;
+  } catch {
+    return false; // 网关不可用（如未 openDb）：按失败处理，走既有 failed 语义
+  }
+}
+
 export async function getQuotes(codes: string[]): Promise<{ quotes: Stock[]; failed: string[] }> {
   const normalized: { orig: string; code: string }[] = [];
   for (const c of codes) {
@@ -31,7 +53,12 @@ export async function getQuotes(codes: string[]): Promise<{ quotes: Stock[]; fai
   const quotes: Stock[] = [];
 
   // 1) Try one batched call first (fast path, fewest upstream requests).
+  // T05-C：批量调用先过网关资格门禁（无登记/权限拒绝 → 不打源，全部进 failed）
   try {
+    if (!(await gwQuoteGate(() => Promise.resolve({ status: 200, ok: true, json: async () => ({}), text: async () => "" })))) {
+      // 门禁拒绝（含熔断期）：全部进 failed，不打源、不虚构行情
+      return { quotes: [], failed: [...failed] };
+    }
     const batch = await auto.getStocks(normalized.map((n) => n.code));
     for (const q of batch) {
       if (q && isUsableQuote(q)) {

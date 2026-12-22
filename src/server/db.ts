@@ -51,6 +51,13 @@ export function closeDb(): void {
     db.close();
     db = null;
     dbFile = null;
+    // T05-C：丢弃取数网关共享实例（旧连接不可复用；防悬挂句柄）
+    try {
+      // 动态绕行避免循环依赖（db ←→ gateway）
+      void import("./gateway/sourceGateway.js").then((m) => m.gatewayOnDbClose()).catch(() => {});
+    } catch {
+      // 通知失败不影响关库
+    }
   }
 }
 

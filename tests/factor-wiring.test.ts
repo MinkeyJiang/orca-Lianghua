@@ -279,7 +279,9 @@ test("httpFetchFactor：降级 503 与非信封响应均降级不抛", async () 
   try {
     const r = await httpFetchFactor("SH600001");
     assert.equal(r.ok, false);
-    assert.ok(r.ok === false && r.reason.includes("侧车响应 503"));
+    // T05-C 版本演进：网关接线后非 200 上游信封的 reason 原样透传（与 spot 503+reason 契约对齐），
+    // 旧锁字符串「侧车响应 503」为客户端自拼接，由上游 reason 取代（信封形状不变）。
+    assert.ok(r.ok === false && r.reason.includes("down"));
   } finally {
     restoreBase(saved);
     await stub.close();

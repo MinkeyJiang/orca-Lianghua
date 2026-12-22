@@ -83,7 +83,7 @@ test("v9 迁移：目标版本 9，六张新表字段/索引/唯一约束/外键
     const d = openDbFile(file);
     runMigrations(d);
 
-    assert.equal(TARGET_SCHEMA_VERSION, 10, "T04 批内裁定：TARGET_SCHEMA_VERSION 演进 9→10（主管批准）");
+    assert.equal(TARGET_SCHEMA_VERSION, 12, "T05-C 批内演进：TARGET_SCHEMA_VERSION 11→12（v12 修订链记账列）；历次演进 8→9→10→11 均在案，版本号只增不减");
     assert.equal(Number(d.pragma("user_version", { simple: true })), TARGET_SCHEMA_VERSION);
 
     const tables = schemaRows(d)
@@ -498,7 +498,7 @@ test("v9 兼容：旧版应用在 v9 库上读旧表/旧列结果与升级前逐
 
     migrateFull(file);
     const d = openDbFile(file);
-    assert.equal(Number(d.pragma("user_version", { simple: true })), 10, "前置：必须已完成迁移（T04 批内裁定 9→10）");
+    assert.equal(Number(d.pragma("user_version", { simple: true })), TARGET_SCHEMA_VERSION, "前置：必须已完成迁移（版本随 TARGET 演进，现 11）");
 
     // 旧表列集合/顺序不变（旧版应用 SELECT 显式列与 INSERT 旧列均不受影响）
     for (const t of OLD_TABLES) {

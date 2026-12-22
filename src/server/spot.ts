@@ -11,6 +11,24 @@
 
 import { fetchSpot, type SpotQuote } from "./akshare.js";
 import { ingestSpotSnapshot } from "./anomaly.js";
+import { sharedGateway } from "./gateway/sourceGateway.js";
+
+/**
+ * T05-C 接线：spot 域健康网关观测点（source-gated gateway）。
+ * - spot 取数本体已在 akshare.ts 经网关（akshare-sidecar/meta，retries:0 首试即降）；
+ * - 此处补熔断/恢复联动：取数成功 → recordQualityPass；降级 → recordQualityFail
+ *   （B 恢复语义：熔断期新批次不喂异动流——降级路径本就不喂，双重保险）；
+ * - 网关不可用（未开库单测）→ 静默跳过联动（行为兼容）。
+ */
+function spotQualityFeedback(ok: boolean): void {
+  try {
+    const gw = sharedGateway();
+    if (ok) gw.recordQualityPass("akshare-sidecar:meta");
+    else gw.recordQualityFail("akshare-sidecar:meta");
+  } catch {
+    // 网关不可用：联动跳过，不影响榜单主链路
+  }
+}
 
 /** Node 侧快照缓存 TTL（毫秒）：页面 30s 轮询，多个页面共享一次侧车请求 */
 const SPOT_TTL_MS = 30_000;
@@ -51,7 +69,8 @@ export async function getSpotSnapshot(): Promise<SpotSnapshot | { ok: false; deg
   }
   const r = await fetchSpot();
   if (!r.ok) {
-    // 降级不缓存：侧车恢复后下一次请求立即可用
+    // 降级不缓存：侧车恢复后下一次请求立即可用；T05-C：熔断/恢复联动（quality fail）
+    spotQualityFeedback(false);
     return { ok: false, degraded: true, reason: r.reason };
   }
   const snap: SpotSnapshot = {
@@ -72,6 +91,8 @@ export async function getSpotSnapshot(): Promise<SpotSnapshot | { ok: false; deg
   } catch (err) {
     console.error(`[spot] 异动流喂入失败（不影响涨幅榜主链路）：${(err as Error).message ?? err}`);
   }
+  // T05-C：成功快照 → 网关恢复链路记 quality pass（probing 状态下两轮连续通过 → active）
+  spotQualityFeedback(true);
   cache = { at: now, result: snap };
   return snap;
 }

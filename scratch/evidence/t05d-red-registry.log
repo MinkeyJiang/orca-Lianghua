@@ -1,0 +1,86 @@
+✔ T05-D D-1a：数值载荷域 unit_mapping 全表非空（源单位→标准单位显式映射；空对象仅 calendar/meta 允许） (4.227ms)
+✔ T05-D D-1b：标准单位词表锁定（元/股/pct-乘百/正因子/小数；手·千元·万元必须显式给换算基线） (1.68575ms)
+✖ T05-D D-1c：tushare daily-kline 登记千元显式换算（千元→元 ×1000；D04 文档口径：tushare daily 常规 amount 单位千元） (1.793583ms)
+✔ T05-D D-1d：东财快照 pct 字段「已乘百」口径锁定（pct-乘百；0.01 元 tick 价格字段显式） (1.551083ms)
+✖ T05-D D-1e：侧车 meta/calendar 无数值载荷 → 显式标注空映射理由（notes 注明「无数值载荷」） (1.740417ms)
+✔ T05-D D-1f：成交量按股或份 + 策略费率小数口径（tencent daily-kline volume=股；费率域登记小数） (1.516459ms)
+✔ T05-D D-2a：全部登记行 timezone='Asia/Shanghai'（05 条款 3：交易日按上海时区） (1.447375ms)
+✖ T05-D D-2b：raw_revision 时刻带偏移 ISO 断言（写入侧 + 引擎侧口径：+08:00 偏移可解析回北京时间） (2.779084ms)
+✔ T05-D D-3：instrument_id 规范说明锁定（shared/codes 市场前缀；深市前导零经 normalizeCode 保留） (0.302917ms)
+✔ T05-D D-4a：entitlement_status 四态合法 + 未核查候选源保持 unknown（不虚造） (1.549917ms)
+✖ T05-D D-4b：stock-api 依赖许可 MIT（node_modules 内文档级证据；包装使用不改变上游 API 可达性口径） (0.084417ms)
+✔ T05-D D-5a：三时刻语义锁定——event_at=业务事件时间；published_at=市场可见（可 NULL=源未披露）；ingested_at=本系统可见（NOT NULL） (1.529917ms)
+✔ T05-D D-5b：网关记账列 last_checked_at ≥ ingested_at（v12 修订链检查时间不早于入库时间） (1.999708ms)
+ℹ tests 13
+ℹ suites 0
+ℹ pass 9
+ℹ fail 4
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 75.71425
+
+✖ failing tests:
+
+test at tests/t05d-registry.test.ts:72:1
+✖ T05-D D-1c：tushare daily-kline 登记千元显式换算（千元→元 ×1000；D04 文档口径：tushare daily 常规 amount 单位千元） (1.793583ms)
+  AssertionError [ERR_ASSERTION]: notes 注明换算依据
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s1-t05a/tests/t05d-registry.test.ts:79:10)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19)
+      at Test.run (node:internal/test_runner/test:1512:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 'D04：未授权不接，仅登记候选；实际取数仍走现有链路',
+    expected: /千元|×1000|x1000/i,
+    operator: 'match',
+    diff: 'simple'
+  }
+
+test at tests/t05d-registry.test.ts:92:1
+✖ T05-D D-1e：侧车 meta/calendar 无数值载荷 → 显式标注空映射理由（notes 注明「无数值载荷」） (1.740417ms)
+  AssertionError [ERR_ASSERTION]: 空映射须注明依据（不虚造字段）
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s1-t05a/tests/t05d-registry.test.ts:99:12)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19)
+      at Test.run (node:internal/test_runner/test:1512:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: '代理源：上游仍是 tencent/eastmoney（akshare 封装），未证明独立，不投独立信任票（05 条款 1）',
+    expected: /无数值载荷|非数值域|纯码表/,
+    operator: 'match',
+    diff: 'simple'
+  }
+
+test at tests/t05d-registry.test.ts:136:1
+✖ T05-D D-2b：raw_revision 时刻带偏移 ISO 断言（写入侧 + 引擎侧口径：+08:00 偏移可解析回北京时间） (2.779084ms)
+  AssertionError [ERR_ASSERTION]: event_at=2026-12-18 须带显式偏移 ISO（05 条款 3 事件时间带偏移）
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s1-t05a/tests/t05d-registry.test.ts:165:12)
+      at async Test.run (node:internal/test_runner/test:1454:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: '2026-12-18',
+    expected: /[+-]\d{2}:\d{2}$/,
+    operator: 'match',
+    diff: 'simple'
+  }
+
+test at tests/t05d-registry.test.ts:202:1
+✖ T05-D D-4b：stock-api 依赖许可 MIT（node_modules 内文档级证据；包装使用不改变上游 API 可达性口径） (0.084417ms)
+  Error: ENOENT: no such file or directory, open '/Users/minkey/orca/workspaces/orca-Lianghua/node_modules/stock-api/LICENSE'
+      at Module.readFileSync (node:fs:627:20)
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s1-t05a/tests/t05d-registry.test.ts:204:18)
+      at async Test.run (node:internal/test_runner/test:1454:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    errno: -2,
+    code: 'ENOENT',
+    syscall: 'open',
+    path: '/Users/minkey/orca/workspaces/orca-Lianghua/node_modules/stock-api/LICENSE'
+  }
