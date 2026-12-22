@@ -442,6 +442,10 @@ test("signal-tracker：runScan 后自动登记 buy 信号（含幂等重扫）",
 
 test("N1：advice 非持仓强买条目透传当日扫描 riskFlags/riskDowngraded", async () => {
   freshDb();
+  { const { registerValidation, resetValidationsForTest } = await import("../src/server/decisionGate.ts");
+    resetValidationsForTest();
+    registerValidation(getDb(), "SH600519", "ma_cross", "v1", "2026-12-16T00:00:00Z");
+    registerValidation(getDb(), "SZ000001", "ma_cross", "v1", "2026-12-16T00:00:00Z"); } // T04：有效验证 → gate 放行强买条目
   seedScanRow(T0, "ma_cross", "SH600519", {
     type: "buy",
     reason: "金叉",

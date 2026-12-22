@@ -13,7 +13,7 @@ import type Database from "better-sqlite3";
  */
 
 /** 当前 schema 目标版本（新增迁移时递增，并在 MIGRATIONS 追加对应步骤） */
-export const TARGET_SCHEMA_VERSION = 9;
+export const TARGET_SCHEMA_VERSION = 10;
 
 type MigrationStep = {
   version: number;
@@ -595,8 +595,49 @@ const v9: MigrationStep = {
   },
 };
 
+/**
+ * v10：decision 表放宽（T04 批内设计裁定，主管批准）：
+ * - signal_id 由 NOT NULL 放宽为可空——四类出口（advice/strategy-board/postclose/index 通知）
+ *   的决策上下文只有 scan_results 行（历史批次/存量行无 signal_event），统一门禁决策
+ *   必须可落库（A04「拒绝也是可读决策」+ C04「被拒候选落待办可查」）；
+ * - 新增 source 列（出口维度审计：advice/strategy-board/postclose/index-notification/exit），
+ *   可空（存量行 NULL=批次扫描决策）——signal_id 可空时决策必须带出口维度（主管约束 3）。
+ * SQLite 无法直接 ALTER COLUMN：标准表重建法（新表→copy→drop→rename），事务内幂等，
+ * 存量行与 signal_event 关联零丢失（migration 夹具断言）。
+ */
+const v10: MigrationStep = {
+  version: 10,
+  name: "decision-relax-signal-id",
+  up: (d) => {
+    d.exec(`
+      CREATE TABLE IF NOT EXISTS decision_v10 (
+        id            INTEGER PRIMARY KEY AUTOINCREMENT,
+        signal_id     INTEGER REFERENCES signal_event(id),
+        policy_id     TEXT    NOT NULL,
+        validation_id TEXT,
+        risk_flags    TEXT    NOT NULL DEFAULT '[]',
+        allowed       INTEGER NOT NULL CHECK (allowed IN (0, 1)),
+        reasons       TEXT    NOT NULL DEFAULT '[]',
+        exit_pending  INTEGER NOT NULL DEFAULT 0 CHECK (exit_pending IN (0, 1)),
+        decided_at    TEXT    NOT NULL,
+        trace_id      TEXT,
+        source        TEXT
+      );
+      INSERT INTO decision_v10
+        (id, signal_id, policy_id, validation_id, risk_flags, allowed, reasons, exit_pending, decided_at, trace_id)
+      SELECT id, signal_id, policy_id, validation_id, risk_flags, allowed, reasons, exit_pending, decided_at, trace_id
+      FROM decision;
+      DROP TABLE decision;
+      ALTER TABLE decision_v10 RENAME TO decision;
+      CREATE INDEX IF NOT EXISTS idx_decision_signal ON decision (signal_id);
+      CREATE INDEX IF NOT EXISTS idx_decision_source ON decision (source, decided_at);
+      CREATE INDEX IF NOT EXISTS idx_decision_pending ON decision (allowed, exit_pending, decided_at);
+    `);
+  },
+};
+
 /** 按版本号升序排列的迁移步骤 */
-const MIGRATIONS: MigrationStep[] = [v1, v2, v3, v4, v5, v6, v7, v8, v9];
+const MIGRATIONS: MigrationStep[] = [v1, v2, v3, v4, v5, v6, v7, v8, v9, v10];
 
 /**
  * 执行迁移：从 user_version 逐级推进到 TARGET_SCHEMA_VERSION。

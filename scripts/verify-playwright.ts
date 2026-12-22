@@ -368,6 +368,7 @@ import { openDb, getDb, closeDb } from './src/server/db.ts';
 openDb({ file: process.env.VERIFY_DB_FILE });
 const db = getDb();
 const today = new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10);
+const now = new Date().toISOString();
 db.prepare("DELETE FROM positions WHERE code = 'SH600001'").run();
 db.prepare("INSERT INTO positions (code, name, quantity, cost_price, buy_date, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
   .run('SH600001', '建议验收股', 100, 10 / 0.91, '2026-01-01', new Date().toISOString(), new Date().toISOString());
@@ -375,7 +376,14 @@ db.prepare("INSERT INTO scan_results (date, strategy, code, signal_json, created
   .run(today, 'ma_cross', 'SH600003', JSON.stringify({ type: 'buy', reason: '均线金叉（MA5 上穿 MA20）', close: 12.3 }), new Date().toISOString());
 db.prepare("INSERT INTO scan_results (date, strategy, code, signal_json, created_at) VALUES (?, ?, ?, ?, ?)")
   .run(today, 'breakout', 'SH600005', JSON.stringify({ type: 'buy', reason: '突破20日新高', close: 8.8 }), new Date().toISOString());
-console.log('seeded-advice', today);
+// T04：出口过 decisionGate——fixture 标的登记有效验证证明（持久通道：decision 表
+// policy_id='validation-registry' 行，与 decisionGate.registerValidation 同构），gate 放行
+const insVal = db.prepare(
+  "INSERT INTO decision (signal_id, policy_id, validation_id, risk_flags, allowed, reasons, exit_pending, decided_at, trace_id, source) VALUES (NULL, 'validation-registry', ?, '[]', 1, ?, 0, ?, NULL, 'validation')",
+);
+insVal.run('val-SH600003-ma_cross-1', JSON.stringify(['验证证明登记：SH600003 / ma_cross / v1']), now);
+insVal.run('val-SH600005-breakout-2', JSON.stringify(['验证证明登记：SH600005 / breakout / v1']), now);
+console.log('seeded-advice', today, 'validations: SH600003/SH600005');
 closeDb();
 `,
           ],
@@ -909,7 +917,13 @@ const tx = db.transaction(() => {
   insTrack.run({ code: 'SH600519', strategy: 'breakout', date: today, tp: 1520.5, status: 'tracking', t1: null, t1d: null, t5: null, t5d: null, now });
 });
 tx();
-console.log('seeded-strategy-board', today);
+// T04：出口过 decisionGate——board fixture 标的登记有效验证证明（持久通道同上）
+const insValB = db.prepare(
+  "INSERT INTO decision (signal_id, policy_id, validation_id, risk_flags, allowed, reasons, exit_pending, decided_at, trace_id, source) VALUES (NULL, 'validation-registry', ?, '[]', 1, ?, 0, ?, NULL, 'validation')",
+);
+insValB.run('val-SH600519-ma_cross-1', JSON.stringify(['验证证明登记：SH600519 / ma_cross / v1']), now);
+insValB.run('val-SH600519-breakout-2', JSON.stringify(['验证证明登记：SH600519 / breakout / v1']), now);
+console.log('seeded-strategy-board', today, 'validations: SH600519');
 closeDb();
 `,
         ],

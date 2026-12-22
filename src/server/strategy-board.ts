@@ -24,6 +24,7 @@ import { getScanResults } from "./scan.js";
 import { beijingToday } from "./signals.js";
 import { trackerSeriesByStrategy } from "./signal-tracker.js";
 import { lookupName } from "./advice.js";
+import { lookupValidationFor } from "./decisionGate.js";
 import type { BacktestStrategy } from "./backtest.js";
 
 /** 单条推荐（来自 scan_results 最新交易日该策略的 buy 信号） */
@@ -137,9 +138,23 @@ export async function buildStrategyBoard(): Promise<StrategyBoardResponse> {
   if (recDate) {
     try {
       const rows = getScanResults(recDate);
+      const { decideEntry } = await import("./decisionGate.js");
       for (const r of rows) {
         // 推荐列表=买入信号（exit 仅在类型字段如实标注，不作为推荐输出）
         if (r.signal?.type !== "buy") continue;
+        // T04（R04/C04）：推荐是发布出口，统一过 decisionGate（fail-closed）——
+        // 被拒候选不进推荐列表，决策落 decision 表（source=strategy-board）可查
+        const gate = decideEntry({
+          code: r.code,
+          signalType: "buy",
+          // T04：validationId 由验证登记表按标的定位（无登记 → null，gate 拒绝）
+          validationId: lookupValidationFor(r.code),
+          weightPercent: null,
+          sector: null,
+          traceId: `strategy-board:${recDate}`,
+          source: "strategy-board",
+        });
+        if (!gate.allowed) continue;
         const list = signalByStrategy.get(r.strategy) ?? [];
         list.push({
           code: r.code,
