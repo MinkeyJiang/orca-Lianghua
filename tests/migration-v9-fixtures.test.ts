@@ -33,7 +33,7 @@ function scalar(d: Database.Database, sql: string, ...params: unknown[]): number
 }
 
 function assertV9Invariants(d: Database.Database, kind: string): void {
-  assert.equal(Number(d.pragma("user_version", { simple: true })), 9, `${kind}: user_version=9`);
+  assert.equal(Number(d.pragma("user_version", { simple: true })), 10, `${kind}: user_version=10（T04 批内裁定 9→10）`);
   assert.ok(integrityOk(d), `${kind}: integrity_check=ok`);
   assert.deepEqual(foreignKeyViolations(d), [], `${kind}: foreign_key_check 无违规`);
 
@@ -227,7 +227,7 @@ for (const kind of FIXTURE_KINDS) {
         scalar(d, "SELECT COUNT(*) AS v FROM strategy_revision WHERE legacy = 1"),
         legacyBefore,
       );
-      assert.equal(Number(d.pragma("user_version", { simple: true })), 9);
+      assert.equal(Number(d.pragma("user_version", { simple: true })), 10);
 
       // 供报告矩阵引用的确定性摘要（不参与断言以外的用途）
       const oldCounts = Object.fromEntries(OLD_TABLES.map((t) => [t, tableCount(d, t)]));

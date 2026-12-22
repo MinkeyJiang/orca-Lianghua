@@ -17,6 +17,7 @@ import {
   latestScanDate,
   STRATEGY_META,
 } from "../src/server/strategy-board.ts";
+import { registerValidation, resetValidationsForTest } from "../src/server/decisionGate.ts";
 
 // ---------- 工具 ----------
 
@@ -112,6 +113,8 @@ test("strategy-board：latestScanDate 空/有数据两态", () => {
 
 test("strategy-board：聚合 = 策略清单 + 推荐列表（名称回显/exit 不进推荐）+ 跟踪 + 停用徽章", async () => {
   freshDb();
+  resetValidationsForTest();
+  registerValidation(getDb(), "SH600519", "ma_cross", "v1", "2026-12-16T00:00:00Z"); // T04：有效验证 → gate 放行推荐
   seedMeta("SH600519", "贵州茅台");
   seedScanRow(T0, "ma_cross", "SH600519", { type: "buy", reason: "均线金叉", close: 1520.5 });
   seedScanRow(T0, "ma_cross", "SZ000001", { type: "exit", reason: "死叉", close: 11 });
@@ -178,6 +181,8 @@ test("strategy-board：正常聚合无 error 字段；STRATEGY_META 覆盖内置
 
 test("strategy-board：GET /api/strategy-board 结构/空态/不虚造", async () => {
   freshDb();
+  resetValidationsForTest();
+  registerValidation(getDb(), "SH600519", "ma_cross", "v1", "2026-12-16T00:00:00Z"); // T04：有效验证 → gate 放行推荐
   seedScanRow(T0, "ma_cross", "SH600519", { type: "buy", reason: "均线金叉", close: 10.5 });
   seedMeta("SH600519", "贵州茅台");
   const { createApp } = await import("../src/server/index.ts");

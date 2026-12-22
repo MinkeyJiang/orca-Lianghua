@@ -66,7 +66,7 @@ export async function buildPostcloseContent(date: string): Promise<{ title: stri
     return { title, body: lines.join("\n") };
   }
 
-  // ---- 2) 四档建议计数 + 强买/卖出明细（复用 advice.buildAdvice） ----
+  // ---- 2) 四档建议计数 + 强买/卖出明细（复用 advice.buildAdvice；T04 gate 后强买=被放行条目） ----
   lines.push(`【持仓建议】（信号 ${scanCount} 条）`);
   try {
     const advice = await buildAdvice(date);

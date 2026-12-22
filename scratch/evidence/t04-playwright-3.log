@@ -1,0 +1,35 @@
+$ node --experimental-strip-types scripts/verify-playwright.ts
+[verify] starting server on http://localhost:3990
+[verify] server up
+[verify] position rows: 3
+[verify] SH510500 live price cell: 6.52
+[verify] SH510500 pnl% shown=5.23 expected=5.23
+[verify] HK00700 pnl% shown=7.69 expected=7.69
+[verify] USAAPL pnl% shown=14 expected=14.00
+[verify] signals page checks
+[verify] screenshot saved: scratch/shots/signals.png
+[verify] scan_results fixture cleaned: cleanup-scan-fixture {"n":0}
+[verify] advice & recommend page checks
+[verify] advice fixture cleaned: cleanup-adv-fixture {"n":0,"pos":0}
+--- server log ---
+[stock-dashboard] listening on http://localhost:3990
+[stock-dashboard] sqlite: /tmp/oacp-501/c6969828/run-l7Q8oN/verify-pw-pDVFPw/dashboard.db
+[scan] 定时触发：2026-12-22 盘后扫描（北京时间 15:30 后首次）
+[scan] job 1（ma_cross）attempt=0 state=succeeded events=5362
+[scan] job 2（breakout）attempt=0 state=succeeded events=5362
+[scan] 扫描完成 2026-12-22 策略=[ma_cross,breakout] exitOnly=[] universe=5599 过滤={"ST剔除":195,"次新剔除（上市不足120自然日）":42} 扫描=5362 信号=0 109ms
+[postclose] 盘后速递已生成：2026-12-22（id=1）
+
+
+[verify] FAILED:
+  ✗ advice fixture 注入失败：)
+    at node:internal/process/execution:485:12
+    at [eval]-wrapper:6:24
+    at runScriptInContext (node:internal/process/execution:483:60)
+    at evalFunction (node:internal/process/execution:317:30)
+    at asyncRunEntryPointWithESMLoader (node:internal/modules/run_main:105:11)
+
+Node.js v26.15.0
+
+  ✗ page.waitForFunction: Timeout 30000ms exceeded.
+[ELIFECYCLE] Command failed with exit code 1.

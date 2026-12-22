@@ -83,8 +83,8 @@ test("v9 迁移：目标版本 9，六张新表字段/索引/唯一约束/外键
     const d = openDbFile(file);
     runMigrations(d);
 
-    assert.equal(TARGET_SCHEMA_VERSION, 9, "TARGET_SCHEMA_VERSION 必须推进到 9");
-    assert.equal(Number(d.pragma("user_version", { simple: true })), 9);
+    assert.equal(TARGET_SCHEMA_VERSION, 10, "T04 批内裁定：TARGET_SCHEMA_VERSION 演进 9→10（主管批准）");
+    assert.equal(Number(d.pragma("user_version", { simple: true })), TARGET_SCHEMA_VERSION);
 
     const tables = schemaRows(d)
       .filter((r) => r.type === "table")
@@ -237,7 +237,7 @@ test("v9 迁移：既有九表结构（建表 SQL/索引）逐字节不变", () 
     migrateFull(file);
 
     const post = openDbFile(file);
-    assert.equal(Number(post.pragma("user_version", { simple: true })), 9, "前置：必须已完成 v9 迁移");
+    assert.equal(Number(post.pragma("user_version", { simple: true })), TARGET_SCHEMA_VERSION, "前置：必须已完成 v9 迁移");
     assert.deepEqual(oldSchemaRows(post), preSchema, "v9 不得改动旧表/旧索引的建表 SQL");
     for (const t of OLD_TABLES) {
       assert.deepEqual(columnsOf(post, t), preColumns[t], `${t} 列定义/顺序必须不变`);
@@ -258,7 +258,7 @@ test("v9 幂等：正常库首跑 → 复跑零变化（表/行/结构/版本全
     const d = openDbFile(file);
     const first = fullState(d);
     const firstDigest = stateDigest(d);
-    assert.equal(first.userVersion, 9);
+    assert.equal(first.userVersion, TARGET_SCHEMA_VERSION);
     const revisionsBefore = tableCount(d, "strategy_revision");
 
     runMigrations(d); // 同连接复跑
@@ -296,7 +296,7 @@ test("v9 幂等：v9 对象已存在但 user_version 回拨 8（崩溃重试）�
     d.pragma("user_version = 8");
     runMigrations(d);
 
-    assert.equal(Number(d.pragma("user_version", { simple: true })), 9);
+    assert.equal(Number(d.pragma("user_version", { simple: true })), TARGET_SCHEMA_VERSION);
     assert.deepEqual(fullState(d), before, "崩溃重试不得产生任何数据/结构变化");
     const legacyAfter = Number(
       (
@@ -341,7 +341,7 @@ test("v9 原子回滚：建表中途失败（列冲突）→ user_version 停 8 
     // 清障后重跑可成功（证明失败未污染后续迁移）
     d.exec(`DROP TABLE signal_event;`);
     runMigrations(d);
-    assert.equal(Number(d.pragma("user_version", { simple: true })), 9);
+    assert.equal(Number(d.pragma("user_version", { simple: true })), TARGET_SCHEMA_VERSION);
     const tables2 = schemaRows(d)
       .filter((r) => r.type === "table")
       .map((r) => r.name);
@@ -383,7 +383,7 @@ test("v9 原子回滚：legacy 导入阶段失败 → 已建全部新表回滚�
 
     d.exec(`DROP TABLE strategy_revision;`);
     runMigrations(d);
-    assert.equal(Number(d.pragma("user_version", { simple: true })), 9);
+    assert.equal(Number(d.pragma("user_version", { simple: true })), TARGET_SCHEMA_VERSION);
     const n = tableCount(d, "strategy_revision");
     const strategies = tableCount(d, "strategies");
     assert.equal(n, strategies, "清障重跑后每策略恰一条 legacy 修订");
@@ -498,7 +498,7 @@ test("v9 兼容：旧版应用在 v9 库上读旧表/旧列结果与升级前逐
 
     migrateFull(file);
     const d = openDbFile(file);
-    assert.equal(Number(d.pragma("user_version", { simple: true })), 9, "前置：必须已完成 v9 迁移");
+    assert.equal(Number(d.pragma("user_version", { simple: true })), 10, "前置：必须已完成迁移（T04 批内裁定 9→10）");
 
     // 旧表列集合/顺序不变（旧版应用 SELECT 显式列与 INSERT 旧列均不受影响）
     for (const t of OLD_TABLES) {
@@ -544,6 +544,76 @@ test("v9 兼容：旧版应用在 v9 库上读旧表/旧列结果与升级前逐
 
     assert.ok(integrityOk(d));
     assert.deepEqual(foreignKeyViolations(d), []);
+    d.close();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 7. T04 v10：decision.signal_id 放宽可空 + source 列（批内设计裁定，主管批准）
+// ---------------------------------------------------------------------------
+
+test("v10 升级：v9 库 → v10，decision 存量行保留、signal_id 语义放宽、source 列新增（幂等复跑）", () => {
+  withTemp("mig-v10-upgrade-", ({ file }) => {
+    // 构造 v9 库：先跑 v1..v9，写一行带 signal_event 关联的 decision + 一行无关联不可落（v9 NOT NULL 语义下只能挂事件）
+    const pre = openDbFile(file);
+    runMigrations(pre, { targetVersion: 9 });
+    assert.equal(Number(pre.pragma("user_version", { simple: true })), 9, "前置：v9 库构造完成");
+
+    // v9 语义预演：signal_event + decision 各一行（关联决策）
+    // v9 语义预演：signal_event + decision 各一行（关联决策）。strategy_revision/job
+    // 由 v9 legacy 导入已建（ma_cross/breakout），这里取其 id 挂 job/signal_event。
+    const rev = pre.prepare("SELECT id FROM strategy_revision WHERE name = 'ma_cross' LIMIT 1").get() as { id: number };
+    pre.exec(`
+      INSERT INTO job (id, run_key, attempt, state, market_date, job_type, scope, strategy_revision_id, snapshot_id, rule_digest, created_at)
+      VALUES (1, 'rk', 0, 'succeeded', '2026-12-18', 'scan', 'full', ${rev.id}, 'snap', 'dig', '${NOW}');
+      INSERT INTO signal_event (id, job_id, seq, code, strategy, revision_id, event_type, outcome, judgement, raw_event_json, created_at)
+      VALUES (1, 1, 0, 'SH600519', 'ma_cross', ${rev.id}, 'candidate', 'evaluated', 'buy', '{}', '${NOW}');
+      INSERT INTO decision (id, signal_id, policy_id, validation_id, risk_flags, allowed, reasons, exit_pending, decided_at, trace_id)
+      VALUES (7, 1, 'risk-rules:abc', NULL, '[]', 0, '["validationId 缺失"]', 0, '${NOW}', 't');
+    `);
+    pre.close();
+
+    // 升级到 v10（默认 target）
+    const d = openDbFile(file);
+    runMigrations(d);
+    assert.equal(Number(d.pragma("user_version", { simple: true })), TARGET_SCHEMA_VERSION, "版本推进到 TARGET（10）");
+
+    // 存量行零丢失（id/policy/allowed/reasons 原样；signal_id 关联不破坏）
+    const row = d.prepare("SELECT * FROM decision WHERE id = 7").get() as {
+      id: number; signal_id: number | null; policy_id: string; allowed: number; reasons: string; exit_pending: number; source: string | null;
+    };
+    assert.ok(row, "decision 存量行保留");
+    assert.equal(row.signal_id, 1, "存量 signal_id 关联不破坏");
+    assert.equal(row.policy_id, "risk-rules:abc");
+    assert.equal(row.allowed, 0);
+    assert.equal(row.reasons, '["validationId 缺失"]');
+    assert.equal(row.source, null, "存量行 source=NULL（出口维度为新增语义）");
+
+    // 新语义：signal_id 可空——出口级决策（无 signal_event）可落库（C04 待办可查）
+    d.prepare(
+      `INSERT INTO decision (signal_id, policy_id, validation_id, risk_flags, allowed, reasons, exit_pending, decided_at, trace_id, source)
+       VALUES (NULL, 'risk-rules:xyz', NULL, '[]', 0, '["规则读取失败"]', 0, ?, 't2', 'advice')`,
+    ).run(NOW);
+    const exitRow = d.prepare("SELECT id, signal_id, source FROM decision WHERE signal_id IS NULL").get() as {
+      id: number; signal_id: null; source: string;
+    };
+    assert.ok(exitRow, "signal_id 可空：出口级决策可落库（v9 下被 NOT NULL 拒绝）");
+    assert.equal(exitRow.source, "advice", "source 出口维度审计");
+
+    // source NOT NULL 语义不设：存量行 NULL 合法；查询按 source 过滤
+    const bySource = d.prepare("SELECT COUNT(*) AS n FROM decision WHERE source = 'advice'").get() as { n: number };
+    assert.equal(bySource.n, 1);
+
+    // 复跑幂等：结构/行数/版本零变化
+    const before = fullState(d);
+    runMigrations(d);
+    assert.equal(fullState(d).userVersion, TARGET_SCHEMA_VERSION);
+    assert.deepEqual(fullState(d).schema, before.schema, "复跑 schema 零变化");
+    assert.deepEqual(fullState(d).data, before.data, "复跑数据零变化");
+
+    // signal_event 关联完整性：外键检查通过
+    assert.deepEqual(foreignKeyViolations(d), []);
+    assert.ok(integrityOk(d));
     d.close();
   });
 });

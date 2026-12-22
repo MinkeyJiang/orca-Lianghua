@@ -16,6 +16,7 @@ import {
   RISK_NOTE,
 } from "../src/server/advice.ts";
 import type { PositionRiskContext } from "../src/shared/rules.ts";
+import { registerValidation, resetValidationsForTest } from "../src/server/decisionGate.ts";
 
 function freshDb(): void {
   closeDb();
@@ -109,6 +110,8 @@ test("advice：风险提示模板固定存在", () => {
 
 test("advice：端到端 —— 持仓浮亏+当日exit信号 → 卖出；非持仓buy → 强买；summary 计数", async () => {
   freshDb();
+  resetValidationsForTest();
+  registerValidation(getDb(), "SH600003", "ma_cross", "v1", "2026-12-16T00:00:00Z"); // T04：有效验证 → gate 放行强买
   try {
     const D = "2026-12-16";
     seedPosition("SH600001", -9, "深证测试"); // -9% → 卖出（-8%清仓线）
@@ -160,7 +163,7 @@ test("advice：非持仓股无买入信号不出现在建议里", async () => {
 
 // ---------- N2：/api/scan/summary 聚合 ----------
 
-test("recommend：buildRecommend 按策略分组 + 统计 + 名称回填", () => {
+test("recommend：buildRecommend 按策略分组 + 统计 + 名称回填", async () => {
   freshDb();
   try {
     const D = "2026-12-16";
@@ -172,7 +175,7 @@ test("recommend：buildRecommend 按策略分组 + 统计 + 名称回填", () =>
     seedScan(D, "breakout", "SH600005", "buy", "突破20日新高", 8.8);
     seedScan(D, "breakout", "SH600006", "exit", "跌破 MA20", 7.7); // exit 不进推荐
 
-    const rec = buildRecommend(D);
+    const rec = await buildRecommend(D);
     assert.equal(rec.date, D);
     assert.equal(rec.totalBuySignals, 3);
     const groups = new Map(rec.strategies.map((g) => [g.strategy, g]));
@@ -186,10 +189,10 @@ test("recommend：buildRecommend 按策略分组 + 统计 + 名称回填", () =>
   }
 });
 
-test("recommend：无扫描日期返回空分组（空态）", () => {
+test("recommend：无扫描日期返回空分组（空态）", async () => {
   freshDb();
   try {
-    const rec = buildRecommend("2020-01-01");
+    const rec = await buildRecommend("2020-01-01");
     assert.equal(rec.totalBuySignals, 0);
     assert.deepEqual(rec.strategies, []);
   } finally {
@@ -201,6 +204,9 @@ test("recommend：无扫描日期返回空分组（空态）", () => {
 
 test("API：GET /api/advice 与 /api/scan/summary", async () => {
   freshDb();
+  resetValidationsForTest();
+  registerValidation(getDb(), "SH600003", "ma_cross", "v1", "2026-12-16T00:00:00Z");
+  registerValidation(getDb(), "SH600005", "breakout", "v1", "2026-12-16T00:00:00Z");
   try {
     const D = "2026-12-16";
     seedPosition("SH600001", -9, "深证测试");

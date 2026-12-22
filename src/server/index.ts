@@ -31,6 +31,7 @@ import { listRiskRules, updateRiskRule } from "./risk.js";
 import { listTrackerRows, trackerSummary } from "./signal-tracker.js";
 import { latestPushMessage, listPushMessages, markPushRead, generateAndStorePush } from "./postclose.js";
 import { buildStrategyBoard } from "./strategy-board.js";
+import { getDecisionRow, listPendingDecisions } from "./decisionGate.js";
 
 /**
  * 真实日历日校验（D1 修复，批2e）：YYYY-MM-DD 且经 Date.parse 回写比对一致。
@@ -468,7 +469,7 @@ export function createApp(
         res.status(400).json({ error: "缺少或非法的 date 参数（应为真实存在的日期，YYYY-MM-DD）" });
         return;
       }
-      res.json(buildRecommend(date));
+      res.json(await buildRecommend(date));
     }),
   );
 
@@ -639,6 +640,35 @@ export function createApp(
     "/api/strategy-board",
     wrap(async (_req, res) => {
       res.json(await buildStrategyBoard());
+    }),
+  );
+
+  // GET /api/v2/decisions/:id：决策日志（A04 语义：拒绝也是可读决策，200 allowed=false）；404 未登记
+  app.get(
+    "/api/v2/decisions/:id",
+    wrap(async (req, res) => {
+      const id = Number(req.params.id);
+      if (!Number.isInteger(id) || id <= 0) {
+        res.status(400).json({ ok: false, degraded: false, reason: `非法 decision id：${req.params.id}`, code: "INVALID_DECISION_ID", data: null });
+        return;
+      }
+      const row = getDecisionRow(getDb(), id);
+      if (!row) {
+        res.status(404).json({ ok: false, degraded: false, reason: `未登记决策：${id}`, code: "DECISION_NOT_FOUND", data: null });
+        return;
+      }
+      res.json({ ok: true, degraded: false, reason: null, traceId: row.traceId, data: row });
+    }),
+  );
+
+  // GET /api/v2/decisions/pending：被拒待办队列（哪条信号、什么原因被拒；独立离场待办可查）
+  app.get(
+    "/api/v2/decisions/pending",
+    wrap(async (req, res) => {
+      const limitRaw = Number(req.query.limit);
+      const limit = Number.isFinite(limitRaw) && limitRaw > 0 ? Math.min(Math.floor(limitRaw), 200) : 50;
+      const rows = listPendingDecisions(getDb(), limit);
+      res.json({ ok: true, degraded: false, reason: null, traceId: null, data: { count: rows.length, decisions: rows } });
     }),
   );
 

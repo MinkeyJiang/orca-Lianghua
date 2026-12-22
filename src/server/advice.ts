@@ -17,6 +17,7 @@ import { getDb } from "./db.js";
 import { buildPositionsView } from "./portfolio.js";
 import { beijingToday } from "./signals.js";
 import { getScanResults } from "./scan.js";
+import { decideEntry, lookupValidationFor } from "./decisionGate.js";
 import { loadEnabledRiskParams, rulesFromParams, evaluateRiskRules, triggeredRuleNames } from "./risk.js";
 import type { RiskEvalContext, RiskRuleEvalInput } from "./risk.js";
 
@@ -259,10 +260,29 @@ export async function buildAdvice(date: string): Promise<AdviceResponse> {
   // 2) 非持仓 + 当日 buy 信号 → 强买（名称用 stock_meta 回显，与推荐页一致；批3a 修 b）
   // 批3b N1：强买条目同样带风控标注 —— 直接透传当日扫描对该股的风控评估结果
   //（riskFlags / riskDowngraded 来自 signal_json；无评估数据时不标注，不虚造）。
+  // T04（R04/C04）：强买是新入场出口，统一过 decisionGate（fail-closed 四硬规则）——
+  // 被拒候选不发布（不出现在 items），决策落 decision 表待办可查；离场档（卖出/减持）
+  // 单列不受否决。
   const heldCodes = new Set(view.positions.map((p) => p.code));
   for (const [code, reasons] of buyByCode) {
     if (heldCodes.has(code)) continue;
     const risk = riskByCode.get(code);
+    const gate = decideEntry({
+      code,
+      signalType: "buy",
+      // T04：validationId 由验证登记表按 (code, strategy) 定位——扫描/建议出口无验证
+      // 上下文时传 null（S0 资格口径：无验证证明一律拒绝）；测试可先 registerValidation。
+      validationId: lookupValidationFor(code),
+      riskFlags: risk?.riskFlags ?? null,
+      weightPercent: null,
+      sector: null,
+      traceId: `advice:${date}`,
+      source: "advice",
+    });
+    if (!gate.allowed) {
+      // 被拒候选不发布；决策已在 gate 内落 decision 表（可读决策，待办可查）
+      continue;
+    }
     if (risk?.riskFlags?.length || risk?.riskDowngraded) {
       pushItem(code, lookupName(code) || code, "强买", reasons, {
         code,
@@ -290,6 +310,10 @@ export interface RecommendStock {
   name: string | null;
   reason: string | null;
   close: number | null;
+  /** T04（历史内容）：已发布旧条目只读标原状态——false=「无资格/历史存档」口径，不作为可行动推荐 */
+  eligible: boolean;
+  /** 资格标注原因（eligible=false 时显式；数据不虚造） */
+  eligibilityNote?: string;
 }
 
 export interface RecommendStrategyGroup {
@@ -300,21 +324,31 @@ export interface RecommendStrategyGroup {
 export interface RecommendResponse {
   date: string;
   totalBuySignals: number;
+  /** T04：有资格（gate 放行）条数——与 totalBuySignals 区分资格口径 */
+  totalEligible: number;
   strategies: RecommendStrategyGroup[];
 }
 
-export function buildRecommend(date: string): RecommendResponse {
+export async function buildRecommend(date: string): Promise<RecommendResponse> {
   const rows = getScanResults(date);
   const buys = rows.filter((r) => r.signal?.type === "buy");
-
+  // T04：历史内容只读标原状态。S0 资格口径下，扫描出口无验证证明上下文——
+  // 对每条 buy 信号跑 gate：allowed=false 的条目标「无资格/历史存档」（仍可查，不可行动）；
+  // allowed=true（如显式登记过验证）才可作为可行动推荐。
+  const { decideEntry } = await import("./decisionGate.js");
   const byStrategy = new Map<string, RecommendStock[]>();
+  let eligibleCount = 0;
   for (const r of buys) {
+    const gate = decideEntry({ code: r.code, signalType: "buy", validationId: null, weightPercent: null, sector: null, traceId: `recommend:${date}`, source: "recommend-history" });
+    if (gate.allowed) eligibleCount += 1;
     const list = byStrategy.get(r.strategy) ?? [];
     list.push({
       code: r.code,
       name: lookupName(r.code),
       reason: r.signal.reason ?? null,
       close: r.signal.close ?? null,
+      eligible: gate.allowed,
+      ...(gate.allowed ? {} : { eligibilityNote: "无资格：未通过发布门禁（历史存档，不作为可行动推荐）" }),
     });
     byStrategy.set(r.strategy, list);
   }
@@ -326,5 +360,5 @@ export function buildRecommend(date: string): RecommendResponse {
       stocks: stocks.sort((a, b) => a.code.localeCompare(b.code)),
     }));
 
-  return { date, totalBuySignals: buys.length, strategies };
+  return { date, totalBuySignals: buys.length, totalEligible: eligibleCount, strategies };
 }
