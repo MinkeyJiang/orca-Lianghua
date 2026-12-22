@@ -129,7 +129,7 @@ C05-3：恢复后重验新批次一致 → 无新冲突；旧批次 conflict 行
 |---|---|
 | tsc --noEmit | 0 错（TSC_OK） |
 | Node 测试 | 372 = 367 过 + 5 跳过（基线 357，只增不减；新增 15/15 绿） |
-| pytest（侧车） | 见 scratch/evidence/t05b-pytest.log（侧车零改动：git status 零侧车文件） |
+| pytest（侧车） | 56 passed, 1 warning in 44.12s，与基线 56 一致（见 scratch/evidence/t05b-pytest.log；侧车零改动：git status 零侧车文件） |
 | Playwright | 本批未动前端与 index.ts，不触发 UI 回归面；见 12 节遗留 |
 | 先红证据 | scratch/evidence/t05b-red-index.md（逐用例 15 红 + 整文件 red-full） |
 | 全绿证据 | t05b-green-full.log（15/15）+ t05b-node-full.log（372） |
