@@ -5,4 +5,4 @@
     warnings.warn(
 
 -- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
-56 passed, 1 warning in 44.35s
+56 passed, 1 warning in 44.25s

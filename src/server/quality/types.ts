@@ -120,6 +120,12 @@ export interface ReconVerdict {
   conflict?: ConflictRow;
   /** 冲突字段禁止研究（C05-2 断言用） */
   researchAllowed: boolean;
+  /**
+   * T05-D 主管裁定（选项 A，PM 观察项）：不可比=未知独立性实质情形 → fail-closed。
+   * 不可比/无候选 verdict 标 researchPending=true（禁止研究但非冲突——等齐/补候选
+   * 重对账后恢复）；冲突禁研（:284）不带此标注（冲突须走 issue/仲裁处置）。
+   */
+  researchPending?: boolean;
 }
 
 /** 健康汇总（给 A05 GET /quality 的 data 域粒度） */

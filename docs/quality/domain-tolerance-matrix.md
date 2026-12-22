@@ -96,8 +96,9 @@ flowchart LR
 | 场景 | 引擎行为 | researchAllowed | 落库 |
 |---|---|---|---|
 | 同族多源（包装/代理同上游） | 单族一票（族内最后候选为代表） | true（展示层须如实标单源） | 无 conflict 行 |
+| 无候选（覆盖缺口/源全败） | 不可比 verdict（无任何证据） | **false + researchPending:true（裁定选项 A：无证据不作可研究承诺）** | 无 conflict 行 |
 | 多族可比且一致 | 共识值（同值多源返回其一，不取均值） | true | 无 conflict 行 |
-| 多族**不可比**（时间不齐/单位不同/会话不同/复权基准不同） | 记不可比 verdict（`comparable:false` + reason），**等齐或记不可比，不冲突不误报** | **true（现状——见报告观察项 §观察项-1，PM 口径待裁定）** | 无 conflict 行 |
+| 多族**不可比**（时间不齐/单位不同/会话不同/复权基准不同） | 记不可比 verdict（`comparable:false` + reason），**等齐或记不可比，不冲突不误报** | **false + researchPending:true（T05-D 主管裁定选项 A：不可比=未知独立性实质情形，fail-closed；等齐重对账后恢复）** | 无 conflict 行 |
 | 多族可比且超阈 | 冲突三件套：candidates 全集原值并列 + tolerance + delta；不取均值，不删不改旧批次 | **false（冲突字段禁止研究）** | conflict 表（status=open） |
 | 连续 3 次失败 | 熔断 cooldown 60 秒，期间取数走缓存（`cache:hit-degraded`）不打源 | ——（取数侧语义） | 网关恢复状态机（进程内） |
 | 冷却期满 | 单请求试探 → 成功进 probing → 两轮连续质量通过 → active | —— | 恢复=增量补齐→对账→冻结新快照（T06 接口位）→重算依赖→重新验收发布资格 |
@@ -108,3 +109,4 @@ flowchart LR
 
 - 本矩阵随引擎常量变更同步更新；PR 修改 `RECON_THRESHOLDS` 或 `pairComparable` 时必须同步改本文件并在报告中说明。
 - 阈值样本校准（★标记项）由 D04 批次负责：以 ≥20 个交易日双源实样本回放定标，T05-D 不改值。
+- **2026-12-22 修订**：不可比分支 researchAllowed true→false + researchPending（T05-D 主管裁定选项 A，PM 观察项；先红后绿见 `scratch/evidence/t05d-red-ruling-a.log`）。
