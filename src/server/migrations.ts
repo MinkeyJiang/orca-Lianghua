@@ -13,7 +13,7 @@ import type Database from "better-sqlite3";
  */
 
 /** 当前 schema 目标版本（新增迁移时递增，并在 MIGRATIONS 追加对应步骤） */
-export const TARGET_SCHEMA_VERSION = 10;
+export const TARGET_SCHEMA_VERSION = 11;
 
 type MigrationStep = {
   version: number;
@@ -636,8 +636,208 @@ const v10: MigrationStep = {
   },
 };
 
+/**
+ * v11：来源注册与修订链（S1 T05-A 存储层，本批不接线业务读写）。
+ * 对照 07「实体与迁移」v10 行治理部分 + 05「来源注册和运行流程」条款 1-3：
+ * - source_registry：按 provider/upstream_family/domain/asset_class/region/adapter_version 登记，
+ *   写入口径（unit_mapping/unit_raw→unit_std/timezone/expected_update_at/budget_ms/entitlement）。
+ *   purpose 三态落 D04/D05 口径：现有腾讯系/东财系/侧车='explore'（单源仅探索，
+ *   权威单源白名单后续另行决策，本批不建）；tushare/investoday/ifind 未授权='candidate'+'paused'。
+ *   唯一约束 (provider, domain, adapter_version)。
+ * - raw_revision：原始层（响应摘要/采集时刻/请求耗时/许可版本，按许可留原件或摘要）；
+ *   索引 (source_id, instrument_id, domain, event_at) 支撑 B worker 对账查询。
+ * - clean_revision：清洗层（转换版本/标准单位/标准值/业务约束检查结果/异常隔离标记）。
+ * - conflict：冲突候选组（★B 写/A05 读：candidates JSON 含 {sourceId, family, value, unit, eventAt}，
+ *   同 upstream_family 仲裁时只投一票——族票逻辑由 B 实现，本批落库 family 数据）。
+ * - source_check_log：四级健康日志（accessible/parseable/fresh/quality × pass/fail/unknown），
+ *   不能以 HTTP 200 代替后三级（05 条款 2）；★B 四级健康写这里，本批只建表。
+ * - legacy 导入种子（幂等，与 v4/v8/v9 导入同风格，INSERT 前先查重）：
+ *   tencent-tx（daily-kline/factor，同 family='tencent' 显式表达同源疑点）、
+ *   eastmoney-push2（quote/limit-pool，同 family='eastmoney'）、
+ *   akshare-sidecar（calendar/meta，family='akshare-proxy'——侧车是代理不是独立源，
+ *   notes 注明上游仍是 tencent/eastmoney，未证明独立的一组）、
+ *   tushare/investoday/ifind（candidate/paused/unknown，D04：未授权不接，仅登记）。
+ * 事务：本步骤由 runMigrations 统一包在事务内，最后推进 user_version 10→11；
+ * 中途失败整体回滚且不推进版本。种子带 NOT EXISTS 守卫，崩溃重试不重复导入。
+ */
+
+/** v11 legacy 登记种子（唯一来源：任务书 1.6 + 05 条款 1 + 01 E09）。
+ * family 语义：同族只投一票（B worker 仲裁用）；proxy 族=未证明独立的一组。 */
+const V11_SEED: {
+  provider: string;
+  family: string;
+  domain: string;
+  assetClass: string | null;
+  adapterVersion: string;
+  purpose: "production" | "explore" | "candidate";
+  status: "active" | "paused" | "retired";
+  unitMapping: Record<string, string>;
+  expectedUpdateAt: string | null;
+  budgetMs: number | null;
+  notes: string | null;
+}[] = [
+  // 腾讯系（stock-api 腾讯日线 + 侧车腾讯因子）：05 条款 1 点名可能同源，显式同族
+  { provider: "tencent-tx", family: "tencent", domain: "daily-kline", assetClass: "stock", adapterVersion: "v1", purpose: "explore", status: "active", unitMapping: { price: "元", volume: "股", amount: "元" }, expectedUpdateAt: "交易日盘后（15:00-16:00）", budgetMs: 20000, notes: "stock-api 腾讯日线；与侧车腾讯因子可能同源（05 条款 1）" },
+  { provider: "tencent-tx", family: "tencent", domain: "factor", assetClass: "stock", adapterVersion: "v1", purpose: "explore", status: "active", unitMapping: { factor: "正因子" }, expectedUpdateAt: "交易日盘后（15:00-16:00）", budgetMs: 25000, notes: "侧车腾讯因子（akshare 推导）；与 stock-api 腾讯日线可能同源（05 条款 1）" },
+  // 东财系（push2 快照 + 涨停池）：05 条款 1 点名快照与包装结果不互投信任票，显式同族
+  { provider: "eastmoney-push2", family: "eastmoney", domain: "quote", assetClass: "stock", adapterVersion: "v1", purpose: "explore", status: "active", unitMapping: { price: "元", pct: "pct-乘百" }, expectedUpdateAt: "盘中 30 秒刷新目标", budgetMs: 4000, notes: "东财 push2 快照；与包装后的东财结果同源不互投信任票（05 条款 1）" },
+  { provider: "eastmoney-push2", family: "eastmoney", domain: "limit-pool", assetClass: "stock", adapterVersion: "v1", purpose: "explore", status: "active", unitMapping: { amount: "元", ratio: "pct-乘百" }, expectedUpdateAt: "盘中/盘后", budgetMs: 4000, notes: "东财涨停池；与东财快照同源（05 条款 1）" },
+  // 侧车（akshare-sidecar）：代理不是独立源，family 标代理族，notes 说明上游归属
+  { provider: "akshare-sidecar", family: "akshare-proxy", domain: "calendar", assetClass: "stock", adapterVersion: "v1", purpose: "explore", status: "active", unitMapping: {}, expectedUpdateAt: "每日/变更时", budgetMs: 25000, notes: "代理源：上游仍是 tencent/eastmoney（akshare 封装），未证明独立，不投独立信任票（05 条款 1）" },
+  { provider: "akshare-sidecar", family: "akshare-proxy", domain: "meta", assetClass: "stock", adapterVersion: "v1", purpose: "explore", status: "active", unitMapping: {}, expectedUpdateAt: "每日/变更时", budgetMs: 25000, notes: "代理源：上游仍是 tencent/eastmoney（akshare 封装），未证明独立，不投独立信任票（05 条款 1）" },
+  // 未授权候选（D04：无授权不接，仅登记；PM 已确认 tushare/investoday/ifind 只登记不接）
+  { provider: "tushare", family: "tushare", domain: "daily-kline", assetClass: "stock", adapterVersion: "v0-unauthorized", purpose: "candidate", status: "paused", unitMapping: { price: "元", volume: "股", amount: "千元" }, expectedUpdateAt: null, budgetMs: null, notes: "D04：未授权不接，仅登记候选；实际取数仍走现有链路" },
+  { provider: "tushare", family: "tushare", domain: "factor", assetClass: "stock", adapterVersion: "v0-unauthorized", purpose: "candidate", status: "paused", unitMapping: { factor: "正因子" }, expectedUpdateAt: null, budgetMs: null, notes: "D04：未授权不接，仅登记候选" },
+  { provider: "tushare", family: "tushare", domain: "meta", assetClass: "stock", adapterVersion: "v0-unauthorized", purpose: "candidate", status: "paused", unitMapping: {}, expectedUpdateAt: null, budgetMs: null, notes: "D04：未授权不接，仅登记候选" },
+  { provider: "investoday", family: "investoday", domain: "quote", assetClass: "stock", adapterVersion: "v0-unauthorized", purpose: "candidate", status: "paused", unitMapping: { price: "元" }, expectedUpdateAt: null, budgetMs: null, notes: "D04：未授权不接，仅登记候选（公告/研报域后按授权另登记）" },
+  { provider: "investoday", family: "investoday", domain: "meta", assetClass: "stock", adapterVersion: "v0-unauthorized", purpose: "candidate", status: "paused", unitMapping: {}, expectedUpdateAt: null, budgetMs: null, notes: "D04：未授权不接，仅登记候选" },
+  { provider: "ifind", family: "ifind", domain: "limit-pool", assetClass: "stock", adapterVersion: "v0-unauthorized", purpose: "candidate", status: "paused", unitMapping: { amount: "元" }, expectedUpdateAt: null, budgetMs: null, notes: "D04：未授权不接，仅登记候选（盘后急查域）" },
+];
+
+const v11: MigrationStep = {
+  version: 11,
+  name: "source-registry-revision-chain-v11",
+  up: (d) => {
+    d.exec(`
+      -- 来源注册表：★B 按此读；唯一 (provider, domain, adapter_version)
+      CREATE TABLE IF NOT EXISTS source_registry (
+        id                INTEGER PRIMARY KEY AUTOINCREMENT,
+        provider          TEXT    NOT NULL,
+        upstream_family   TEXT    NOT NULL,
+        domain            TEXT    NOT NULL,
+        asset_class       TEXT,
+        region            TEXT    NOT NULL DEFAULT 'CN',
+        adapter_version   TEXT    NOT NULL,
+        unit_mapping      TEXT    NOT NULL DEFAULT '{}',
+        timezone          TEXT    NOT NULL DEFAULT 'Asia/Shanghai',
+        expected_update_at TEXT,
+        budget_ms         INTEGER,
+        entitlement_id    TEXT,
+        entitlement_status TEXT   NOT NULL DEFAULT 'unknown'
+                           CHECK (entitlement_status IN ('granted', 'unknown', 'expired', 'denied')),
+        purpose           TEXT    NOT NULL DEFAULT 'explore'
+                           CHECK (purpose IN ('production', 'explore', 'candidate')),
+        status            TEXT    NOT NULL DEFAULT 'active'
+                           CHECK (status IN ('active', 'paused', 'retired')),
+        notes             TEXT,
+        created_at        TEXT    NOT NULL,
+        updated_at        TEXT    NOT NULL,
+        UNIQUE (provider, domain, adapter_version)
+      );
+      CREATE INDEX IF NOT EXISTS idx_source_registry_family
+        ON source_registry (upstream_family, domain);
+      CREATE INDEX IF NOT EXISTS idx_source_registry_status
+        ON source_registry (status, purpose);
+
+      -- 原始层：★B 对账用；响应摘要/采集时刻/请求耗时/许可版本（05 条款 2 只读适配返回）
+      CREATE TABLE IF NOT EXISTS raw_revision (
+        id              INTEGER PRIMARY KEY AUTOINCREMENT,
+        source_id       INTEGER NOT NULL REFERENCES source_registry(id),
+        instrument_id   TEXT    NOT NULL,
+        domain          TEXT    NOT NULL,
+        event_at        TEXT    NOT NULL,
+        published_at    TEXT,
+        ingested_at     TEXT    NOT NULL,
+        response_digest TEXT,
+        payload         TEXT    NOT NULL,
+        request_ms      INTEGER,
+        license_version TEXT,
+        unit_raw        TEXT
+      );
+      CREATE INDEX IF NOT EXISTS idx_raw_revision_source_instrument
+        ON raw_revision (source_id, instrument_id, domain, event_at);
+      CREATE INDEX IF NOT EXISTS idx_raw_revision_event_at
+        ON raw_revision (domain, event_at);
+
+      -- 清洗层：转换版本/标准单位/标准值/业务约束检查/异常隔离（05 条款 3）
+      CREATE TABLE IF NOT EXISTS clean_revision (
+        id               INTEGER PRIMARY KEY AUTOINCREMENT,
+        raw_id           INTEGER NOT NULL REFERENCES raw_revision(id),
+        transform_version TEXT   NOT NULL,
+        unit_std         TEXT    NOT NULL,
+        payload_std      TEXT    NOT NULL,
+        business_checks  TEXT    NOT NULL DEFAULT '{}',
+        isolated         INTEGER NOT NULL DEFAULT 0 CHECK (isolated IN (0, 1)),
+        isolation_reason TEXT
+      );
+      CREATE INDEX IF NOT EXISTS idx_clean_revision_raw
+        ON clean_revision (raw_id);
+      CREATE INDEX IF NOT EXISTS idx_clean_revision_isolated
+        ON clean_revision (isolated);
+
+      -- 冲突候选组：★B 写/A05 读；同 upstream_family 只投一票（族票逻辑 B 实现）
+      CREATE TABLE IF NOT EXISTS conflict (
+        id            INTEGER PRIMARY KEY AUTOINCREMENT,
+        domain        TEXT    NOT NULL,
+        instrument_id TEXT    NOT NULL,
+        event_at      TEXT    NOT NULL,
+        candidates    TEXT    NOT NULL,
+        tolerance     TEXT    NOT NULL,
+        delta         TEXT,
+        status        TEXT    NOT NULL DEFAULT 'open'
+                      CHECK (status IN ('open', 'resolved', 'waived')),
+        resolution    TEXT,
+        created_at    TEXT    NOT NULL,
+        resolved_at   TEXT
+      );
+      CREATE INDEX IF NOT EXISTS idx_conflict_open
+        ON conflict (status, domain, instrument_id, event_at);
+
+      -- 四级健康日志：★B 四级健康写这里；本批只建表（05 条款 2：不能以 HTTP 200 代替后三级）
+      CREATE TABLE IF NOT EXISTS source_check_log (
+        id         INTEGER PRIMARY KEY AUTOINCREMENT,
+        source_id  INTEGER NOT NULL REFERENCES source_registry(id),
+        checked_at TEXT    NOT NULL,
+        check_type TEXT    NOT NULL CHECK (check_type IN ('accessible', 'parseable', 'fresh', 'quality')),
+        result     TEXT    NOT NULL CHECK (result IN ('pass', 'fail', 'unknown')),
+        detail     TEXT,
+        latency_ms INTEGER
+      );
+      CREATE INDEX IF NOT EXISTS idx_source_check_log_source
+        ON source_check_log (source_id, checked_at DESC);
+    `);
+
+    // ---- legacy 登记种子（幂等）：NOT EXISTS 守卫，崩溃重试不重复导入 ----
+    const already = d.prepare(
+      `SELECT 1 AS x FROM source_registry
+       WHERE provider = ? AND domain = ? AND adapter_version = ? LIMIT 1`,
+    );
+    const insertSeed = d.prepare(
+      `INSERT INTO source_registry
+         (provider, upstream_family, domain, asset_class, region, adapter_version,
+          unit_mapping, timezone, expected_update_at, budget_ms, entitlement_id,
+          entitlement_status, purpose, status, notes, created_at, updated_at)
+       VALUES (?, ?, ?, ?, 'CN', ?,
+               ?, 'Asia/Shanghai', ?, ?, NULL,
+               'unknown', ?, ?, ?, ?, ?)`,
+    );
+    const seededAt = new Date().toISOString();
+    const seedTx = d.transaction(() => {
+      for (const s of V11_SEED) {
+        if (already.get(s.provider, s.domain, s.adapterVersion)) continue;
+        insertSeed.run(
+          s.provider,
+          s.family,
+          s.domain,
+          s.assetClass,
+          s.adapterVersion,
+          JSON.stringify(s.unitMapping),
+          s.expectedUpdateAt,
+          s.budgetMs,
+          s.purpose,
+          s.status,
+          s.notes,
+          seededAt,
+          seededAt,
+        );
+      }
+    });
+    seedTx();
+  },
+};
+
 /** 按版本号升序排列的迁移步骤 */
-const MIGRATIONS: MigrationStep[] = [v1, v2, v3, v4, v5, v6, v7, v8, v9, v10];
+const MIGRATIONS: MigrationStep[] = [v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11];
 
 /**
  * 执行迁移：从 user_version 逐级推进到 TARGET_SCHEMA_VERSION。

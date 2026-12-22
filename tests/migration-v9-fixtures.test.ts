@@ -25,7 +25,7 @@ import {
   stateDigest,
   tableCount,
 } from "./migration-v9-helpers.ts";
-import { runMigrations } from "../src/server/migrations.ts";
+import { runMigrations, TARGET_SCHEMA_VERSION } from "../src/server/migrations.ts";
 
 function scalar(d: Database.Database, sql: string, ...params: unknown[]): number {
   const row = d.prepare(sql).get(...params) as { v: number | null } | undefined;
@@ -33,7 +33,7 @@ function scalar(d: Database.Database, sql: string, ...params: unknown[]): number
 }
 
 function assertV9Invariants(d: Database.Database, kind: string): void {
-  assert.equal(Number(d.pragma("user_version", { simple: true })), 10, `${kind}: user_version=10（T04 批内裁定 9→10）`);
+  assert.equal(Number(d.pragma("user_version", { simple: true })), TARGET_SCHEMA_VERSION, `${kind}: user_version=TARGET（T05-A 演进至 11；历次 9→10 批内裁定在案）`);
   assert.ok(integrityOk(d), `${kind}: integrity_check=ok`);
   assert.deepEqual(foreignKeyViolations(d), [], `${kind}: foreign_key_check 无违规`);
 
@@ -227,7 +227,7 @@ for (const kind of FIXTURE_KINDS) {
         scalar(d, "SELECT COUNT(*) AS v FROM strategy_revision WHERE legacy = 1"),
         legacyBefore,
       );
-      assert.equal(Number(d.pragma("user_version", { simple: true })), 10);
+      assert.equal(Number(d.pragma("user_version", { simple: true })), TARGET_SCHEMA_VERSION);
 
       // 供报告矩阵引用的确定性摘要（不参与断言以外的用途）
       const oldCounts = Object.fromEntries(OLD_TABLES.map((t) => [t, tableCount(d, t)]));

@@ -77,7 +77,7 @@ function writeMetaFixture(metas: StockMeta[]): string {
 
 test("迁移 v8：strategies 新列齐全 + enabled=1→active 语义映射 + seed 注册 platform", () => {
   const db = getDb();
-  assert.equal(TARGET_SCHEMA_VERSION, 10, "T04 批内裁定：schema 版本演进 9→10（主管批准）");
+  assert.equal(TARGET_SCHEMA_VERSION, 11, "T05-A：schema 版本演进 10→11（历次 9→10 主管批准在案，版本只增不减）");
   assert.equal(Number(db.pragma("user_version", { simple: true })), TARGET_SCHEMA_VERSION);
   const cols = (db.prepare("PRAGMA table_info(strategies)").all() as { name: string }[]).map((c) => c.name);
   for (const col of ["name", "enabled", "params_json", "created_at", "updated_at", "version", "display_name", "owner", "required_data", "params_schema", "status", "params_version"]) {

@@ -1,0 +1,20 @@
+=== T05-A 生产库零写入核验（前，v10 表集） 2026-12-22 20:09:14 ===
+user_version: 10
+decision|0
+exit_obligation|0
+job|0
+kline_day|4128
+outbox|0
+positions|3
+push_messages|3
+risk_rules|6
+scan_results|12
+signal_event|0
+signal_tracker|0
+stock_meta|5598
+strategies|2
+strategy_revision|2
+watchlist|3
+v11 表存在性（0=未迁移，符合预期）: 0
+SHA-256: 3c943d05d83c9bf89a395f4181517b818100f7f7b56228bcff286dacb307ec64
+WAL/SHM: 354352 / 32768

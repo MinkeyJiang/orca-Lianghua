@@ -1,0 +1,11 @@
+=== T05-A v11 回退演练（--drill，隔离库） 2026-12-22 20:20:08 ===
+[rollback-v11] checks={"backupUserVersion10":true,"backupIntegrityOk":true,"backupNoFkViolations":true,"v11UserVersion11":true,"v11IntegrityOk":true,"v11NoFkViolations":true,"replayUserVersion11":true,"replayIntegrityOk":true,"replayNoFkViolations":true,"incrementalUserVersion11":true,"incrementalIntegrityOk":true,"incrementalNoFkViolations":true,"oldSchemaEqual":true,"oldCountsEqual":true,"oldContentEqual":true,"replaySchemaEqual":true,"replayContentEqual":true,"incrementalSchemaEqual":true,"incrementalContentEqual":true}
+[rollback-v11] RESULT=PASS
+
+=== 生产库防呆守卫复验 2026-12-22 20:20:08 ===
+[guard-1] 仓库 data/ 布局路径：
+[rollback-v11] ERROR: --v11 不得指向生产库或 data/ 布局：/Users/minkey/orca/workspaces/orca-Lianghua/s1-t05a/data/copy.db
+[guard-2] 生产库绝对路径：
+[rollback-v11] ERROR: --v11 不得指向生产库或 data/ 布局：/Users/minkey/智能体工作空间/orca-Lianghua/data/probe.db
+[guard-3] 同文件：
+[rollback-v11] ERROR: --v11 与 --backup 必须是不同文件

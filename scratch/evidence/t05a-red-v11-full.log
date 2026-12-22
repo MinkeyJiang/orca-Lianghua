@@ -1,0 +1,139 @@
+✖ v11 迁移：目标版本 11，五张新表字段/索引/唯一约束/外键/CHECK 齐全 (6.629792ms)
+✔ v11 迁移：既有 15 表结构（建表 SQL/索引）逐字节不变 (6.793458ms)
+✖ v11 幂等：正常库首跑 → 复跑零变化（表/行/结构/版本全一致） (6.455667ms)
+✖ v11 幂等：v11 对象已存在但 user_version 回拨 10（崩溃重试）→ 登记行/迁移零重复 (5.908333ms)
+✖ v11 legacy 种子：登记行齐全、源族正确、D04 口径（explore/candidate + unknown） (5.87625ms)
+✖ v11 legacy 种子幂等：迁移复跑/崩溃重试不重复插入登记行 (5.675792ms)
+✖ v11 原子回滚：建表中途失败 → user_version 停 10 且新表零残留 (5.81075ms)
+✖ v11 升级：v10 库 → v11，既有表与数据零丢失、新表可用、复跑幂等 (6.539542ms)
+ℹ tests 8
+ℹ suites 0
+ℹ pass 1
+ℹ fail 7
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 104.110375
+
+✖ failing tests:
+
+test at tests/migration-v11.test.ts:79:1
+✖ v11 迁移：目标版本 11，五张新表字段/索引/唯一约束/外键/CHECK 齐全 (6.629792ms)
+  AssertionError [ERR_ASSERTION]: T05-A：TARGET_SCHEMA_VERSION 演进 10→11
+  
+  10 !== 11
+  
+      at <anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s1-t05a/tests/migration-v11.test.ts:84:12)
+      at withTemp (/Users/minkey/orca/workspaces/orca-Lianghua/s1-t05a/tests/migration-v11.test.ts:45:12)
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s1-t05a/tests/migration-v11.test.ts:80:3)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.start (node:internal/test_runner/test:1307:17)
+      at startSubtestAfterBootstrap (node:internal/test_runner/harness:358:17) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 10,
+    expected: 11,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests/migration-v11.test.ts:275:1
+✖ v11 幂等：正常库首跑 → 复跑零变化（表/行/结构/版本全一致） (6.455667ms)
+  Error [SqliteError]: no such table: source_registry
+      at Database.prepare (/Users/minkey/orca/workspaces/orca-Lianghua/s1-t05a/node_modules/.pnpm/better-sqlite3@13.2.0/node_modules/better-sqlite3/lib/methods/wrappers.js:5:21)
+      at tableRows (/Users/minkey/orca/workspaces/orca-Lianghua/s1-t05a/tests/migration-v11-helpers.ts:303:12)
+      at <anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s1-t05a/tests/migration-v11-helpers.ts:320:56)
+      at Array.map (<anonymous>)
+      at fullState (/Users/minkey/orca/workspaces/orca-Lianghua/s1-t05a/tests/migration-v11-helpers.ts:320:41)
+      at <anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s1-t05a/tests/migration-v11.test.ts:281:19)
+      at withTemp (/Users/minkey/orca/workspaces/orca-Lianghua/s1-t05a/tests/migration-v11.test.ts:45:12)
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s1-t05a/tests/migration-v11.test.ts:276:3)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25) {
+    code: 'SQLITE_ERROR'
+  }
+
+test at tests/migration-v11.test.ts:300:1
+✖ v11 幂等：v11 对象已存在但 user_version 回拨 10（崩溃重试）→ 登记行/迁移零重复 (5.908333ms)
+  Error [SqliteError]: no such table: source_registry
+      at Database.prepare (/Users/minkey/orca/workspaces/orca-Lianghua/s1-t05a/node_modules/.pnpm/better-sqlite3@13.2.0/node_modules/better-sqlite3/lib/methods/wrappers.js:5:21)
+      at tableRows (/Users/minkey/orca/workspaces/orca-Lianghua/s1-t05a/tests/migration-v11-helpers.ts:303:12)
+      at <anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s1-t05a/tests/migration-v11-helpers.ts:320:56)
+      at Array.map (<anonymous>)
+      at fullState (/Users/minkey/orca/workspaces/orca-Lianghua/s1-t05a/tests/migration-v11-helpers.ts:320:41)
+      at <anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s1-t05a/tests/migration-v11.test.ts:306:20)
+      at withTemp (/Users/minkey/orca/workspaces/orca-Lianghua/s1-t05a/tests/migration-v11.test.ts:45:12)
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s1-t05a/tests/migration-v11.test.ts:301:3)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25) {
+    code: 'SQLITE_ERROR'
+  }
+
+test at tests/migration-v11.test.ts:324:1
+✖ v11 legacy 种子：登记行齐全、源族正确、D04 口径（explore/candidate + unknown） (5.87625ms)
+  Error [SqliteError]: no such table: source_registry
+      at Database.prepare (/Users/minkey/orca/workspaces/orca-Lianghua/s1-t05a/node_modules/.pnpm/better-sqlite3@13.2.0/node_modules/better-sqlite3/lib/methods/wrappers.js:5:21)
+      at <anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s1-t05a/tests/migration-v11.test.ts:331:8)
+      at withTemp (/Users/minkey/orca/workspaces/orca-Lianghua/s1-t05a/tests/migration-v11.test.ts:45:12)
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s1-t05a/tests/migration-v11.test.ts:325:3)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19)
+      at Test.run (node:internal/test_runner/test:1512:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    code: 'SQLITE_ERROR'
+  }
+
+test at tests/migration-v11.test.ts:419:1
+✖ v11 legacy 种子幂等：迁移复跑/崩溃重试不重复插入登记行 (5.675792ms)
+  Error [SqliteError]: no such table: source_registry
+      at Database.prepare (/Users/minkey/orca/workspaces/orca-Lianghua/s1-t05a/node_modules/.pnpm/better-sqlite3@13.2.0/node_modules/better-sqlite3/lib/methods/wrappers.js:5:21)
+      at tableCount (/Users/minkey/orca/workspaces/orca-Lianghua/s1-t05a/tests/migration-v11-helpers.ts:362:20)
+      at <anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s1-t05a/tests/migration-v11.test.ts:425:19)
+      at withTemp (/Users/minkey/orca/workspaces/orca-Lianghua/s1-t05a/tests/migration-v11.test.ts:45:12)
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s1-t05a/tests/migration-v11.test.ts:420:3)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19)
+      at Test.run (node:internal/test_runner/test:1512:12) {
+    code: 'SQLITE_ERROR'
+  }
+
+test at tests/migration-v11.test.ts:446:1
+✖ v11 原子回滚：建表中途失败 → user_version 停 10 且新表零残留 (5.81075ms)
+  AssertionError [ERR_ASSERTION]: Missing expected exception: 迁移必须在种子阶段失败
+      at <anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s1-t05a/tests/migration-v11.test.ts:466:12)
+      at withTemp (/Users/minkey/orca/workspaces/orca-Lianghua/s1-t05a/tests/migration-v11.test.ts:45:12)
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s1-t05a/tests/migration-v11.test.ts:447:3)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19)
+      at Test.run (node:internal/test_runner/test:1512:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: undefined,
+    expected: /unit_mapping|no such column/i,
+    operator: 'throws',
+    diff: 'simple'
+  }
+
+test at tests/migration-v11.test.ts:499:1
+✖ v11 升级：v10 库 → v11，既有表与数据零丢失、新表可用、复跑幂等 (6.539542ms)
+  Error [SqliteError]: no such table: source_registry
+      at Database.prepare (/Users/minkey/orca/workspaces/orca-Lianghua/s1-t05a/node_modules/.pnpm/better-sqlite3@13.2.0/node_modules/better-sqlite3/lib/methods/wrappers.js:5:21)
+      at insertSource (/Users/minkey/orca/workspaces/orca-Lianghua/s1-t05a/tests/migration-v11.test.ts:54:6)
+      at <anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s1-t05a/tests/migration-v11.test.ts:526:19)
+      at withTemp (/Users/minkey/orca/workspaces/orca-Lianghua/s1-t05a/tests/migration-v11.test.ts:45:12)
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s1-t05a/tests/migration-v11.test.ts:500:3)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19)
+      at Test.run (node:internal/test_runner/test:1512:12) {
+    code: 'SQLITE_ERROR'
+  }
