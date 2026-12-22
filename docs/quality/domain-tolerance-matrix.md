@@ -34,7 +34,7 @@
 
 ## 2. 逐域矩阵：可比条件 → 阈值 → 依赖
 
-`ReconDomain` 七个域的完整口径。「可比」= `pairComparable` 链式检查全过；任一对不可比 → 整体记不可比（`comparable:false`，**不写 conflict、`researchAllowed:true`**，等齐后重对账）。
+`ReconDomain` 七个域的完整口径。「可比」= `pairComparable` 链式检查全过；任一对不可比 → 整体记不可比（`comparable:false`，**不写 conflict、不冲突不误报；`researchAllowed:false` + `researchPending:true`**——不可比=未知独立性实质情形，fail-closed 等齐重对账后恢复。主管裁定选项 A @19be071）。
 
 | 域 | 可比性前置（全部满足） | 对账阈值（量化/容差） | 依赖域/依赖清单 | 换算基线（unit_mapping） |
 |---|---|---|---|---|
