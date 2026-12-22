@@ -60,6 +60,53 @@ export const DEFAULT_STRATEGIES: BacktestStrategy[] = ["ma_cross", "breakout"];
 /** 逐股信号判定窗口：取每股最近 60 根日K（足够覆盖 MA20/突破20 日窗口） */
 const SIGNAL_WINDOW = 60;
 
+// ---------------------------------------------------------------------------
+// T01（R01/C01）历史时点截断：先截日再分窗
+// ---------------------------------------------------------------------------
+// E02 修复定稿：旧实现先取每股最新 N 根再找等于扫描日的行，找不到时回退最后一行
+// ——D 缺柱而 D+1 有柱时拿后一天判定并挂到 D；末行早于 D 时用旧信号；长参数预热不足。
+// 新约定：
+// 1. 查询层先限定 date ≤ D 再取窗口（SQL WHERE date <= D + ROW_NUMBER 分窗），
+//    窗口内精确匹配 D；窗口末日 ≠ D → MISSING_D（该标的不产生候选，不回退旧行）；
+// 2. 预热检查：策略参数所需窗口（如慢线 120）+ 判定日 → 所需最少根数；
+//    窗口不足 → 不判定，计入 warmupInsufficient（degraded 语义，不虚造信号）；
+// 3. 缺交易日历 → 拒绝调度（422 CALENDAR_UNKNOWN 语义），不再退周一至五。
+
+/**
+ * T01 时点截断：扫描窗口 SQL 截点（date ≤ D）。
+ * 独立导出供测试与调用方对齐口径：截点即扫描日本身（含当日）。
+ */
+export function scanWindowCutoff(scanDate: string): string {
+  return scanDate;
+}
+
+/**
+ * T01 预热需求：策略判定所需最少 K 线根数 = max(慢线, lookback) + 1（判定日本身）。
+ * - ma_cross：慢线 slow（默认 20）——MA(slow) 与前一日 MA 都要完整；
+ * - breakout：max(lookback, slow)（突破窗口 + 均线离场参照，取较大者）。
+ * 预热不足 → 不判定（warmupInsufficient 计数），不虚造信号。
+ */
+export function slowWindowOf(
+  strategy: BacktestStrategy,
+  params: StrategyParams | null | undefined,
+): number {
+  // 判定日本身 1 根；窗口元素计入判定日，故需求 = 窗口参数 + 1 根。
+  // breakout：突破窗口 lookback 决定可判定性（i >= lookback 才判定）；
+  // slow 仅影响离场信号（跌破 MA 才离场），不作为入场判定门槛，不参与预热需求。
+  if (strategy === "breakout") {
+    const lookback = Number.isFinite(params?.lookback) ? Number(params?.lookback) : 20;
+    return lookback + 1;
+  }
+  const slow = Number.isFinite(params?.slow) ? Number(params?.slow) : 20;
+  return slow + 1;
+}
+
+/** 单标的时间点判定结果（T01：区分 MISSING_D / WARMUP / OK） */
+export type TimePointVerdict =
+  | { status: "ok"; window: KlineRow[] }
+  | { status: "missing_d"; reason: string }
+  | { status: "warmup_insufficient"; reason: string; have: number; need: number };
+
 /** 单策略生效参数（strategies 表 params_json 解析后，缺字段用默认） */
 export interface StrategyParams {
   fast?: number;
@@ -317,18 +364,23 @@ function hasTargetColumnN(x: { n: number }): boolean {
 
 // ---------- 扫描核心 ----------
 
-/** 每股最近 N 根日K（批量：一次查询取全市场窗口，避免逐股 N 次查询） */
-function loadRecentKlines(db: Database.Database, limitPerCode: number): Map<string, KlineRow[]> {
+/** 每股截至扫描日的最近 N 根日K（批量：一次查询取全市场窗口，避免逐股 N 次查询）。
+ * T01（先截日再分窗）：WHERE date <= asOf 先限定时点，再 ROW_NUMBER 取每股最近 N 根；
+ * 返回行按 code, date ASC。 */
+function loadRecentKlines(db: Database.Database, limitPerCode: number, asOf?: string): Map<string, KlineRow[]> {
+  const cutoffClause = asOf ? "WHERE k.date <= ?" : "";
+  const params: (number | string)[] = asOf ? [asOf, limitPerCode] : [limitPerCode];
   const rows = db
     .prepare(
       `SELECT code, date, open, high, low, close, volume, source, updated_at, adj_factor, qfq_price
        FROM (
          SELECT k.*, ROW_NUMBER() OVER (PARTITION BY code ORDER BY date DESC) AS rn
          FROM kline_day k
+         ${cutoffClause}
        ) WHERE rn <= ?
        ORDER BY code, date ASC`,
     )
-    .all(limitPerCode) as {
+    .all(...params) as {
     code: string;
     date: string;
     open: number;
@@ -362,19 +414,49 @@ function loadRecentKlines(db: Database.Database, limitPerCode: number): Map<stri
   return map;
 }
 
-/** 单股单策略：信号判定（复用 backtest.ts 的 createSignalEvaluator，不重写算法） */
+/**
+ * T01 单标的时间点校验（先截日再分窗的窗口内判定）：
+ * - 窗口已由查询层限定 date ≤ D（loadKlinesUpToDate），升序；
+ * - 窗口末日 ≠ D → MISSING_D（不回退旧行，不拿未来行判定）；
+ * - 窗口根数 < 预热需求（slowWindowOf）→ warmup_insufficient（degraded，不判定）；
+ * - 通过 → ok，返回精确止于 D 的窗口。
+ */
+export function timePointVerdict(
+  window: KlineRow[],
+  scanDate: string,
+  strategy: BacktestStrategy,
+  params: StrategyParams | null | undefined,
+): TimePointVerdict {
+  const last = window[window.length - 1];
+  if (!last || last.date !== scanDate) {
+    // D 缺柱（含末行早于 D / D+1 有柱但被截掉两种情形）：显式 MISSING_D，不回退
+    return { status: "missing_d", reason: `判定日 ${scanDate} 缺K线（窗口止于 ${last?.date ?? "无"}）` };
+  }
+  const need = slowWindowOf(strategy, params);
+  if (window.length < need) {
+    return {
+      status: "warmup_insufficient",
+      reason: `预热不足：需 ${need} 根（参数窗口+判定日），实际 ${window.length} 根`,
+      have: window.length,
+      need,
+    };
+  }
+  return { status: "ok", window };
+}
+
+/**
+ * 单股单策略：信号判定（复用 backtest.ts 的 createSignalEvaluator，不重写算法）。
+ * T01 起必须传入已截日的窗口（date ≤ scanDate，升序），本函数不再自行截断或回退；
+ * 时间点不满足（缺 D / 预热不足）由调用方先经 timePointVerdict 判定并跳过。
+ */
 function evaluateStockSignals(
   rows: KlineRow[],
   strategy: BacktestStrategy,
-  scanDate: string,
+  _scanDate: string,
   params: StrategyParams = {},
 ): (RawStrategySignal & { close: number | null })[] {
-  // 只判定 ≤ scanDate 的窗口（回看窗口完整，但信号日期不越过扫描日）
-  const idx = rows.findIndex((r) => r.date === scanDate);
-  const upto = idx >= 0 ? idx : rows.length - 1;
-  const window = rows.slice(0, upto + 1);
-  // createSignalEvaluator 签名支持 { strategy, fast, slow, lookback }；
-  // params 解析失败/缺字段时 createSignalEvaluator 内部用默认值（5/20/20）。
+  // rows 已保证：升序、全部 ≤ scanDate、且末行 date === scanDate（调用方经 verdict 校验）
+  const window = rows;
   const evaluate = createSignalEvaluator(window, { strategy, ...params });
   const last = window[window.length - 1];
   const raw = last ? evaluate(window.length - 1) : [];
@@ -477,6 +559,14 @@ export interface RunScanOptions {
   log?: boolean;
   /** 风控规则评估开关（默认 true；批3a。false 仅测试隔离用） */
   riskEvaluation?: boolean;
+  /**
+   * T01 交易日历状态注入（缺省读进程内日历缓存）：
+   * - { available: true }：日历可用（生产定时路径先 refreshTradeCalendar）；
+   * - { available: false, reason }：日历不可用 → 拒绝调度（CALENDAR_UNKNOWN 语义），
+   *   不再回退周一至五；
+   * - undefined（缺省）：仅手工显式扫描放行（旧 API 兼容；定时调度必须传 available:true）。
+   */
+  calendar?: { available: boolean; reason?: string };
 }
 
 export interface RunScanAsyncOptions extends RunScanOptions {
@@ -492,6 +582,10 @@ export interface RunScanSummary {
   scanned: number;
   signals: number;
   durationMs: number;
+  /** T01：判定日缺柱被跳过的标的数（degraded 语义，不虚造信号） */
+  missingD?: number;
+  /** T01：预热不足被跳过的（策略×标的）对数（degraded 语义） */
+  warmupInsufficient?: number;
 }
 
 /**
@@ -511,6 +605,17 @@ export function runScan(options: RunScanOptions = {}): RunScanSummary {
   const say = (msg: string) => {
     if (log) console.log(`[scan] ${msg}`);
   };
+
+  // T01（0）交易日历门禁：定时调度路径必须传 calendar:{available:true}；
+  // 显式传入 available:false → 拒绝调度（422 CALENDAR_UNKNOWN 语义，不再退周一至五）；
+  // 未传（手工显式扫描）放行 —— 旧 API/手动重扫兼容，定时调度侧经 shouldTriggerScheduledScan 收紧。
+  if (options.calendar && !options.calendar.available) {
+    const reason = options.calendar.reason ?? "交易日历不可用";
+    const err = new Error(`交易日历不可用，停止调度（CALENDAR_UNKNOWN）：${reason}`) as Error & { code?: string; status?: number };
+    err.code = "CALENDAR_UNKNOWN";
+    err.status = 422;
+    throw err;
+  }
 
   // 0) 风控规则（批3a）：读表一次，买入信号触发上限时降级标注；表缺席/异常自动降级不阻塞
   const riskOn = options.riskEvaluation ?? true;
@@ -540,12 +645,17 @@ export function runScan(options: RunScanOptions = {}): RunScanSummary {
     : scanStrategyRoster(db);
   const strategies = [...plan.full, ...plan.exitOnly];
   const paramTable = options.strategies ? new Map<string, StrategyParams>() : loadStrategyParams(db);
-  const klines = loadRecentKlines(db, options.window ?? SIGNAL_WINDOW);
+  // T01：先截日再分窗 —— SQL 层 WHERE date ≤ D，再每股取最近 window 根
+  const klines = loadRecentKlines(db, options.window ?? SIGNAL_WINDOW, scanWindowCutoff(date));
 
   /** 待写入行：date + strategy + code + signal_json */
   const pending: { date: string; strategy: string; code: string; signal_json: string }[] = [];
   const now = new Date().toISOString();
   const exitOnlySet = new Set(plan.exitOnly);
+
+  // T01 时点计数：missingD（判定日缺柱，按标的去重）与 warmupInsufficient（策略×标的）
+  const missingDCodes = new Set<string>();
+  let warmupInsufficient = 0;
 
   for (const strategy of strategies) {
     for (const meta of tradable) {
@@ -553,7 +663,17 @@ export function runScan(options: RunScanOptions = {}): RunScanSummary {
         const rows = klines.get(meta.code);
         // 停牌股无行情：自然无信号（约束说明，不特判不报错）
         if (!rows || rows.length === 0) continue;
-        const signals = evaluateStockSignals(rows, strategy, date, paramTable.get(strategy) ?? {});
+        // T01：时间点三态判定 —— 缺 D 不判定不回退；预热不足不判定；仅 OK 才评估
+        const verdict = timePointVerdict(rows, date, strategy, paramTable.get(strategy) ?? null);
+        if (verdict.status === "missing_d") {
+          missingDCodes.add(meta.code);
+          continue; // 该标的不产生候选，不回退用最后一行/旧信号
+        }
+        if (verdict.status === "warmup_insufficient") {
+          warmupInsufficient += 1;
+          continue; // degraded 语义：不判定，不虚造信号
+        }
+        const signals = evaluateStockSignals(verdict.window, strategy, date, paramTable.get(strategy) ?? {});
         // P0-2：paused 策略只产出离场信号——buy 丢弃（显式日志，非静默），exit 原样落库留痕
         const visible = exitOnlySet.has(strategy)
           ? signals.filter((s) => {
@@ -611,11 +731,15 @@ export function runScan(options: RunScanOptions = {}): RunScanSummary {
     scanned: tradable.length,
     signals: pending.length,
     durationMs: Date.now() - started,
+    ...(missingDCodes.size > 0 ? { missingD: missingDCodes.size } : {}),
+    ...(warmupInsufficient > 0 ? { warmupInsufficient } : {}),
   };
   say(
     `扫描完成 ${date} 策略=[${summary.strategies.join(",")}] universe=${summary.universe} ` +
       `过滤=${JSON.stringify(summary.filtered)} 扫描=${summary.scanned} 信号=${summary.signals} ` +
-      `${summary.durationMs}ms`,
+      `${summary.durationMs}ms` +
+      (missingDCodes.size > 0 ? ` 缺判定日=${missingDCodes.size}` : "") +
+      (warmupInsufficient > 0 ? ` 预热不足=${warmupInsufficient}` : ""),
   );
   return summary;
 }

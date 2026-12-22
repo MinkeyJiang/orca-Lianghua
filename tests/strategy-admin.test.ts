@@ -223,7 +223,9 @@ test("scan：自定义 params 影响扫描结果（breakout lookback 改 10）",
     assert.equal(getScanResults(T0).filter((r) => r.strategy === "breakout").length, 0);
     // 改 lookback=10：末日收盘 10.5 > 前 10 日最高 10 → 突破买入
     updateStrategyParams("breakout", { lookback: 10 });
-    runScan({ date: T0, log: false });
+    // T01 预热口径：lookback=10 + 判定日 → 需 11 根；13 根 > 11 根 → 正常判定。
+    // 显式传 window=13（与夹具根数一致，覆盖旧版默认 60 窗口下的旧行为）。
+    runScan({ date: T0, log: false, window: 13 });
     const rows = getScanResults(T0).filter((r) => r.strategy === "breakout");
     assert.ok(rows.length >= 1, "lookback=10 后应触发突破买入");
     assert.equal(rows[0]!.signal.type, "buy");
