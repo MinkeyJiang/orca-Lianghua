@@ -1,0 +1,280 @@
+✖ T05-B L1：HTTP 200 但解析失败 → accessible=pass / parseable=fail（200 不替代后三级） (0.419542ms)
+✖ T05-B L2：数值非有限（NaN/Infinity/超界）→ parseable=fail；业务约束违例 → quality=fail (0.109583ms)
+✖ T05-B L3：业务约束 low≤open/close≤high、量额非负 → 违例记 quality=fail（隔离可辨） (0.089375ms)
+✖ T05-B L4：缺源时间不可判新鲜 → fresh=unknown，不虚判（数据不虚造） (0.092167ms)
+✖ T05-B L5：权限失败不重试（entitlement 失败 fetch 仅 1 次调用，不进重试） (0.099834ms)
+✖ T05-B L6：午休/节假日不虚报过期 —— 合法休市用最近应有批次（历不可得=unknown） (0.110625ms)
+✖ T05-B C05-1：两包装同上游（同 family）不同值 → 不产生 conflict，如实标单源 (0.092125ms)
+✖ T05-B C05-2：两独立源收盘差 1 tick → conflict 落库 + 原值并列 + researchAllowed=false (0.092958ms)
+✖ T05-B C05-2b：量额舍入差 ≤ max(1元, 较大绝对额×0.0001) → 舍入差保留原值不冲突 (0.102542ms)
+✖ T05-B C05-2c：单位不同 → 不可比（不冲突不误报）；复权价对原价 → 拒绝对账 (0.115667ms)
+✖ T05-B C05-2d：盘中报价源时间差 ≤3 秒同会话可对账；一跳差异仅供展示禁作成交证据；>3 秒未对齐 (0.096041ms)
+✖ T05-B C05-2e：复权归一相对差 >1e-6 或事件日/拆分方向不一致 → 冲突 (0.077833ms)
+✖ T05-B C05-3a：连续三次失败 → 进入冷却（停 60 秒）；冷却内单请求试探节流生效 (0.093208ms)
+✖ T05-B C05-3b：恢复=重验新批次不改旧批次（503 后恢复，旧批次原样可查） (0.093417ms)
+✖ T05-B A05 API：GET /api/v2/quality 200 降级 / 503 无可用数据；issues 下钻；jobs 202 (0.107417ms)
+ℹ tests 15
+ℹ suites 0
+ℹ pass 0
+ℹ fail 15
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 56.047292
+
+✖ failing tests:
+
+test at tests/t05b-quality.test.ts:49:1
+✖ T05-B L1：HTTP 200 但解析失败 → accessible=pass / parseable=fail（200 不替代后三级） (0.419542ms)
+  Error [ERR_MODULE_NOT_FOUND]: Cannot find module '/Users/minkey/orca/workspaces/orca-Lianghua/s1-t05b/src/server/quality/healthEngine.ts' imported from /Users/minkey/orca/workspaces/orca-Lianghua/s1-t05b/tests/t05b-quality.test.ts
+      at finalizeResolution (node:internal/modules/esm/resolve:241:11)
+      at moduleResolve (node:internal/modules/esm/resolve:846:10)
+      at defaultResolve (node:internal/modules/esm/resolve:973:11)
+      at #cachedDefaultResolve (node:internal/modules/esm/loader:756:20)
+      at #resolveAndMaybeBlockOnLoaderThread (node:internal/modules/esm/loader:776:38)
+      at nextStep (node:internal/modules/customization_hooks:189:26)
+      at resolveBaseSync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t05b/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:11610)
+      at resolveDirectorySync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t05b/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:12916)
+      at resolveTsPathsSync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t05b/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:14123)
+      at resolve (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t05b/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:17350) {
+    code: 'ERR_MODULE_NOT_FOUND',
+    url: 'file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t05b/src/server/quality/healthEngine.ts'
+  }
+
+test at tests/t05b-quality.test.ts:86:1
+✖ T05-B L2：数值非有限（NaN/Infinity/超界）→ parseable=fail；业务约束违例 → quality=fail (0.109583ms)
+  Error [ERR_MODULE_NOT_FOUND]: Cannot find module '/Users/minkey/orca/workspaces/orca-Lianghua/s1-t05b/src/server/quality/healthEngine.ts' imported from /Users/minkey/orca/workspaces/orca-Lianghua/s1-t05b/tests/t05b-quality.test.ts
+      at finalizeResolution (node:internal/modules/esm/resolve:241:11)
+      at moduleResolve (node:internal/modules/esm/resolve:846:10)
+      at defaultResolve (node:internal/modules/esm/resolve:973:11)
+      at #cachedDefaultResolve (node:internal/modules/esm/loader:756:20)
+      at #resolveAndMaybeBlockOnLoaderThread (node:internal/modules/esm/loader:776:38)
+      at nextStep (node:internal/modules/customization_hooks:189:26)
+      at resolveBaseSync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t05b/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:11610)
+      at resolveDirectorySync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t05b/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:12916)
+      at resolveTsPathsSync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t05b/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:14123)
+      at resolve (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t05b/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:17350) {
+    code: 'ERR_MODULE_NOT_FOUND',
+    url: 'file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t05b/src/server/quality/healthEngine.ts'
+  }
+
+test at tests/t05b-quality.test.ts:113:1
+✖ T05-B L3：业务约束 low≤open/close≤high、量额非负 → 违例记 quality=fail（隔离可辨） (0.089375ms)
+  Error [ERR_MODULE_NOT_FOUND]: Cannot find module '/Users/minkey/orca/workspaces/orca-Lianghua/s1-t05b/src/server/quality/healthEngine.ts' imported from /Users/minkey/orca/workspaces/orca-Lianghua/s1-t05b/tests/t05b-quality.test.ts
+      at finalizeResolution (node:internal/modules/esm/resolve:241:11)
+      at moduleResolve (node:internal/modules/esm/resolve:846:10)
+      at defaultResolve (node:internal/modules/esm/resolve:973:11)
+      at #cachedDefaultResolve (node:internal/modules/esm/loader:756:20)
+      at #resolveAndMaybeBlockOnLoaderThread (node:internal/modules/esm/loader:776:38)
+      at nextStep (node:internal/modules/customization_hooks:189:26)
+      at resolveBaseSync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t05b/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:11610)
+      at resolveDirectorySync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t05b/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:12916)
+      at resolveTsPathsSync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t05b/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:14123)
+      at resolve (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t05b/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:17350) {
+    code: 'ERR_MODULE_NOT_FOUND',
+    url: 'file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t05b/src/server/quality/healthEngine.ts'
+  }
+
+test at tests/t05b-quality.test.ts:140:1
+✖ T05-B L4：缺源时间不可判新鲜 → fresh=unknown，不虚判（数据不虚造） (0.092167ms)
+  Error [ERR_MODULE_NOT_FOUND]: Cannot find module '/Users/minkey/orca/workspaces/orca-Lianghua/s1-t05b/src/server/quality/healthEngine.ts' imported from /Users/minkey/orca/workspaces/orca-Lianghua/s1-t05b/tests/t05b-quality.test.ts
+      at finalizeResolution (node:internal/modules/esm/resolve:241:11)
+      at moduleResolve (node:internal/modules/esm/resolve:846:10)
+      at defaultResolve (node:internal/modules/esm/resolve:973:11)
+      at #cachedDefaultResolve (node:internal/modules/esm/loader:756:20)
+      at #resolveAndMaybeBlockOnLoaderThread (node:internal/modules/esm/loader:776:38)
+      at nextStep (node:internal/modules/customization_hooks:189:26)
+      at resolveBaseSync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t05b/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:11610)
+      at resolveDirectorySync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t05b/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:12916)
+      at resolveTsPathsSync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t05b/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:14123)
+      at resolve (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t05b/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:17350) {
+    code: 'ERR_MODULE_NOT_FOUND',
+    url: 'file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t05b/src/server/quality/healthEngine.ts'
+  }
+
+test at tests/t05b-quality.test.ts:167:1
+✖ T05-B L5：权限失败不重试（entitlement 失败 fetch 仅 1 次调用，不进重试） (0.099834ms)
+  Error [ERR_MODULE_NOT_FOUND]: Cannot find module '/Users/minkey/orca/workspaces/orca-Lianghua/s1-t05b/src/server/quality/healthEngine.ts' imported from /Users/minkey/orca/workspaces/orca-Lianghua/s1-t05b/tests/t05b-quality.test.ts
+      at finalizeResolution (node:internal/modules/esm/resolve:241:11)
+      at moduleResolve (node:internal/modules/esm/resolve:846:10)
+      at defaultResolve (node:internal/modules/esm/resolve:973:11)
+      at #cachedDefaultResolve (node:internal/modules/esm/loader:756:20)
+      at #resolveAndMaybeBlockOnLoaderThread (node:internal/modules/esm/loader:776:38)
+      at nextStep (node:internal/modules/customization_hooks:189:26)
+      at resolveBaseSync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t05b/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:11610)
+      at resolveDirectorySync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t05b/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:12916)
+      at resolveTsPathsSync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t05b/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:14123)
+      at resolve (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t05b/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:17350) {
+    code: 'ERR_MODULE_NOT_FOUND',
+    url: 'file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t05b/src/server/quality/healthEngine.ts'
+  }
+
+test at tests/t05b-quality.test.ts:196:1
+✖ T05-B L6：午休/节假日不虚报过期 —— 合法休市用最近应有批次（历不可得=unknown） (0.110625ms)
+  Error [ERR_MODULE_NOT_FOUND]: Cannot find module '/Users/minkey/orca/workspaces/orca-Lianghua/s1-t05b/src/server/quality/healthEngine.ts' imported from /Users/minkey/orca/workspaces/orca-Lianghua/s1-t05b/tests/t05b-quality.test.ts
+      at finalizeResolution (node:internal/modules/esm/resolve:241:11)
+      at moduleResolve (node:internal/modules/esm/resolve:846:10)
+      at defaultResolve (node:internal/modules/esm/resolve:973:11)
+      at #cachedDefaultResolve (node:internal/modules/esm/loader:756:20)
+      at #resolveAndMaybeBlockOnLoaderThread (node:internal/modules/esm/loader:776:38)
+      at nextStep (node:internal/modules/customization_hooks:189:26)
+      at resolveBaseSync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t05b/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:11610)
+      at resolveDirectorySync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t05b/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:12916)
+      at resolveTsPathsSync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t05b/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:14123)
+      at resolve (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t05b/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:17350) {
+    code: 'ERR_MODULE_NOT_FOUND',
+    url: 'file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t05b/src/server/quality/healthEngine.ts'
+  }
+
+test at tests/t05b-quality.test.ts:277:1
+✖ T05-B C05-1：两包装同上游（同 family）不同值 → 不产生 conflict，如实标单源 (0.092125ms)
+  Error [ERR_MODULE_NOT_FOUND]: Cannot find module '/Users/minkey/orca/workspaces/orca-Lianghua/s1-t05b/src/server/quality/reconciliation.ts' imported from /Users/minkey/orca/workspaces/orca-Lianghua/s1-t05b/tests/t05b-quality.test.ts
+      at finalizeResolution (node:internal/modules/esm/resolve:241:11)
+      at moduleResolve (node:internal/modules/esm/resolve:846:10)
+      at defaultResolve (node:internal/modules/esm/resolve:973:11)
+      at #cachedDefaultResolve (node:internal/modules/esm/loader:756:20)
+      at #resolveAndMaybeBlockOnLoaderThread (node:internal/modules/esm/loader:776:38)
+      at nextStep (node:internal/modules/customization_hooks:189:26)
+      at resolveBaseSync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t05b/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:11610)
+      at resolveDirectorySync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t05b/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:12916)
+      at resolveTsPathsSync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t05b/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:14123)
+      at resolve (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t05b/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:17350) {
+    code: 'ERR_MODULE_NOT_FOUND',
+    url: 'file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t05b/src/server/quality/reconciliation.ts'
+  }
+
+test at tests/t05b-quality.test.ts:311:1
+✖ T05-B C05-2：两独立源收盘差 1 tick → conflict 落库 + 原值并列 + researchAllowed=false (0.092958ms)
+  Error [ERR_MODULE_NOT_FOUND]: Cannot find module '/Users/minkey/orca/workspaces/orca-Lianghua/s1-t05b/src/server/quality/reconciliation.ts' imported from /Users/minkey/orca/workspaces/orca-Lianghua/s1-t05b/tests/t05b-quality.test.ts
+      at finalizeResolution (node:internal/modules/esm/resolve:241:11)
+      at moduleResolve (node:internal/modules/esm/resolve:846:10)
+      at defaultResolve (node:internal/modules/esm/resolve:973:11)
+      at #cachedDefaultResolve (node:internal/modules/esm/loader:756:20)
+      at #resolveAndMaybeBlockOnLoaderThread (node:internal/modules/esm/loader:776:38)
+      at nextStep (node:internal/modules/customization_hooks:189:26)
+      at resolveBaseSync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t05b/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:11610)
+      at resolveDirectorySync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t05b/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:12916)
+      at resolveTsPathsSync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t05b/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:14123)
+      at resolve (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t05b/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:17350) {
+    code: 'ERR_MODULE_NOT_FOUND',
+    url: 'file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t05b/src/server/quality/reconciliation.ts'
+  }
+
+test at tests/t05b-quality.test.ts:349:1
+✖ T05-B C05-2b：量额舍入差 ≤ max(1元, 较大绝对额×0.0001) → 舍入差保留原值不冲突 (0.102542ms)
+  Error [ERR_MODULE_NOT_FOUND]: Cannot find module '/Users/minkey/orca/workspaces/orca-Lianghua/s1-t05b/src/server/quality/reconciliation.ts' imported from /Users/minkey/orca/workspaces/orca-Lianghua/s1-t05b/tests/t05b-quality.test.ts
+      at finalizeResolution (node:internal/modules/esm/resolve:241:11)
+      at moduleResolve (node:internal/modules/esm/resolve:846:10)
+      at defaultResolve (node:internal/modules/esm/resolve:973:11)
+      at #cachedDefaultResolve (node:internal/modules/esm/loader:756:20)
+      at #resolveAndMaybeBlockOnLoaderThread (node:internal/modules/esm/loader:776:38)
+      at nextStep (node:internal/modules/customization_hooks:189:26)
+      at resolveBaseSync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t05b/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:11610)
+      at resolveDirectorySync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t05b/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:12916)
+      at resolveTsPathsSync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t05b/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:14123)
+      at resolve (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t05b/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:17350) {
+    code: 'ERR_MODULE_NOT_FOUND',
+    url: 'file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t05b/src/server/quality/reconciliation.ts'
+  }
+
+test at tests/t05b-quality.test.ts:373:1
+✖ T05-B C05-2c：单位不同 → 不可比（不冲突不误报）；复权价对原价 → 拒绝对账 (0.115667ms)
+  Error [ERR_MODULE_NOT_FOUND]: Cannot find module '/Users/minkey/orca/workspaces/orca-Lianghua/s1-t05b/src/server/quality/reconciliation.ts' imported from /Users/minkey/orca/workspaces/orca-Lianghua/s1-t05b/tests/t05b-quality.test.ts
+      at finalizeResolution (node:internal/modules/esm/resolve:241:11)
+      at moduleResolve (node:internal/modules/esm/resolve:846:10)
+      at defaultResolve (node:internal/modules/esm/resolve:973:11)
+      at #cachedDefaultResolve (node:internal/modules/esm/loader:756:20)
+      at #resolveAndMaybeBlockOnLoaderThread (node:internal/modules/esm/loader:776:38)
+      at nextStep (node:internal/modules/customization_hooks:189:26)
+      at resolveBaseSync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t05b/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:11610)
+      at resolveDirectorySync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t05b/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:12916)
+      at resolveTsPathsSync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t05b/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:14123)
+      at resolve (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t05b/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:17350) {
+    code: 'ERR_MODULE_NOT_FOUND',
+    url: 'file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t05b/src/server/quality/reconciliation.ts'
+  }
+
+test at tests/t05b-quality.test.ts:413:1
+✖ T05-B C05-2d：盘中报价源时间差 ≤3 秒同会话可对账；一跳差异仅供展示禁作成交证据；>3 秒未对齐 (0.096041ms)
+  Error [ERR_MODULE_NOT_FOUND]: Cannot find module '/Users/minkey/orca/workspaces/orca-Lianghua/s1-t05b/src/server/quality/reconciliation.ts' imported from /Users/minkey/orca/workspaces/orca-Lianghua/s1-t05b/tests/t05b-quality.test.ts
+      at finalizeResolution (node:internal/modules/esm/resolve:241:11)
+      at moduleResolve (node:internal/modules/esm/resolve:846:10)
+      at defaultResolve (node:internal/modules/esm/resolve:973:11)
+      at #cachedDefaultResolve (node:internal/modules/esm/loader:756:20)
+      at #resolveAndMaybeBlockOnLoaderThread (node:internal/modules/esm/loader:776:38)
+      at nextStep (node:internal/modules/customization_hooks:189:26)
+      at resolveBaseSync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t05b/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:11610)
+      at resolveDirectorySync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t05b/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:12916)
+      at resolveTsPathsSync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t05b/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:14123)
+      at resolve (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t05b/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:17350) {
+    code: 'ERR_MODULE_NOT_FOUND',
+    url: 'file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t05b/src/server/quality/reconciliation.ts'
+  }
+
+test at tests/t05b-quality.test.ts:452:1
+✖ T05-B C05-2e：复权归一相对差 >1e-6 或事件日/拆分方向不一致 → 冲突 (0.077833ms)
+  Error [ERR_MODULE_NOT_FOUND]: Cannot find module '/Users/minkey/orca/workspaces/orca-Lianghua/s1-t05b/src/server/quality/reconciliation.ts' imported from /Users/minkey/orca/workspaces/orca-Lianghua/s1-t05b/tests/t05b-quality.test.ts
+      at finalizeResolution (node:internal/modules/esm/resolve:241:11)
+      at moduleResolve (node:internal/modules/esm/resolve:846:10)
+      at defaultResolve (node:internal/modules/esm/resolve:973:11)
+      at #cachedDefaultResolve (node:internal/modules/esm/loader:756:20)
+      at #resolveAndMaybeBlockOnLoaderThread (node:internal/modules/esm/loader:776:38)
+      at nextStep (node:internal/modules/customization_hooks:189:26)
+      at resolveBaseSync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t05b/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:11610)
+      at resolveDirectorySync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t05b/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:12916)
+      at resolveTsPathsSync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t05b/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:14123)
+      at resolve (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t05b/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:17350) {
+    code: 'ERR_MODULE_NOT_FOUND',
+    url: 'file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t05b/src/server/quality/reconciliation.ts'
+  }
+
+test at tests/t05b-quality.test.ts:479:1
+✖ T05-B C05-3a：连续三次失败 → 进入冷却（停 60 秒）；冷却内单请求试探节流生效 (0.093208ms)
+  Error [ERR_MODULE_NOT_FOUND]: Cannot find module '/Users/minkey/orca/workspaces/orca-Lianghua/s1-t05b/src/server/quality/reconciliation.ts' imported from /Users/minkey/orca/workspaces/orca-Lianghua/s1-t05b/tests/t05b-quality.test.ts
+      at finalizeResolution (node:internal/modules/esm/resolve:241:11)
+      at moduleResolve (node:internal/modules/esm/resolve:846:10)
+      at defaultResolve (node:internal/modules/esm/resolve:973:11)
+      at #cachedDefaultResolve (node:internal/modules/esm/loader:756:20)
+      at #resolveAndMaybeBlockOnLoaderThread (node:internal/modules/esm/loader:776:38)
+      at nextStep (node:internal/modules/customization_hooks:189:26)
+      at resolveBaseSync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t05b/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:11610)
+      at resolveDirectorySync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t05b/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:12916)
+      at resolveTsPathsSync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t05b/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:14123)
+      at resolve (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t05b/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:17350) {
+    code: 'ERR_MODULE_NOT_FOUND',
+    url: 'file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t05b/src/server/quality/reconciliation.ts'
+  }
+
+test at tests/t05b-quality.test.ts:503:1
+✖ T05-B C05-3b：恢复=重验新批次不改旧批次（503 后恢复，旧批次原样可查） (0.093417ms)
+  Error [ERR_MODULE_NOT_FOUND]: Cannot find module '/Users/minkey/orca/workspaces/orca-Lianghua/s1-t05b/src/server/quality/reconciliation.ts' imported from /Users/minkey/orca/workspaces/orca-Lianghua/s1-t05b/tests/t05b-quality.test.ts
+      at finalizeResolution (node:internal/modules/esm/resolve:241:11)
+      at moduleResolve (node:internal/modules/esm/resolve:846:10)
+      at defaultResolve (node:internal/modules/esm/resolve:973:11)
+      at #cachedDefaultResolve (node:internal/modules/esm/loader:756:20)
+      at #resolveAndMaybeBlockOnLoaderThread (node:internal/modules/esm/loader:776:38)
+      at nextStep (node:internal/modules/customization_hooks:189:26)
+      at resolveBaseSync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t05b/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:11610)
+      at resolveDirectorySync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t05b/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:12916)
+      at resolveTsPathsSync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t05b/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:14123)
+      at resolve (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t05b/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:17350) {
+    code: 'ERR_MODULE_NOT_FOUND',
+    url: 'file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t05b/src/server/quality/reconciliation.ts'
+  }
+
+test at tests/t05b-quality.test.ts:557:1
+✖ T05-B A05 API：GET /api/v2/quality 200 降级 / 503 无可用数据；issues 下钻；jobs 202 (0.107417ms)
+  Error [ERR_MODULE_NOT_FOUND]: Cannot find module '/Users/minkey/orca/workspaces/orca-Lianghua/s1-t05b/src/server/quality/routes.ts' imported from /Users/minkey/orca/workspaces/orca-Lianghua/s1-t05b/tests/t05b-quality.test.ts
+      at finalizeResolution (node:internal/modules/esm/resolve:241:11)
+      at moduleResolve (node:internal/modules/esm/resolve:846:10)
+      at defaultResolve (node:internal/modules/esm/resolve:973:11)
+      at #cachedDefaultResolve (node:internal/modules/esm/loader:756:20)
+      at #resolveAndMaybeBlockOnLoaderThread (node:internal/modules/esm/loader:776:38)
+      at nextStep (node:internal/modules/customization_hooks:189:26)
+      at resolveBaseSync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t05b/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:11610)
+      at resolveDirectorySync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t05b/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:12916)
+      at resolveTsPathsSync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t05b/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:14123)
+      at resolve (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t05b/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:17350) {
+    code: 'ERR_MODULE_NOT_FOUND',
+    url: 'file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t05b/src/server/quality/routes.ts'
+  }
