@@ -13,11 +13,9 @@
     "skipLibCheck": true,
     "resolveJsonModule": true,
     "outDir": "dist",
-    "rootDir": ".",
+    "rootDir": "src",
     "declaration": false,
-    "sourceMap": true,
-    "allowImportingTsExtensions": true,
-    "noEmit": true
+    "sourceMap": true
   },
-  "include": ["src/**/*.ts", "tests/t01-timepoint.test.ts"]
+  "include": ["src/**/*.ts"]
 }
