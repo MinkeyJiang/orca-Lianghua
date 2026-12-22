@@ -368,6 +368,7 @@ import { openDb, getDb, closeDb } from './src/server/db.ts';
 openDb({ file: process.env.VERIFY_DB_FILE });
 const db = getDb();
 const today = new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10);
+const now = new Date().toISOString();
 db.prepare("DELETE FROM positions WHERE code = 'SH600001'").run();
 db.prepare("INSERT INTO positions (code, name, quantity, cost_price, buy_date, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
   .run('SH600001', '建议验收股', 100, 10 / 0.91, '2026-01-01', new Date().toISOString(), new Date().toISOString());
@@ -375,7 +376,19 @@ db.prepare("INSERT INTO scan_results (date, strategy, code, signal_json, created
   .run(today, 'ma_cross', 'SH600003', JSON.stringify({ type: 'buy', reason: '均线金叉（MA5 上穿 MA20）', close: 12.3 }), new Date().toISOString());
 db.prepare("INSERT INTO scan_results (date, strategy, code, signal_json, created_at) VALUES (?, ?, ?, ?, ?)")
   .run(today, 'breakout', 'SH600005', JSON.stringify({ type: 'buy', reason: '突破20日新高', close: 8.8 }), new Date().toISOString());
-console.log('seeded-advice', today);
+// T04：出口过 decisionGate——fixture 标的登记有效验证证明（持久通道：decision 表
+// policy_id='validation-registry' 行，与 decisionGate.registerValidation 同构），gate 放行
+// T04-strict（PM 复检）：行业缺失 → gate 拒；放行样例需行业齐备（stock_meta.sector 临时列）
+const hasSectorCol = db.prepare("PRAGMA table_info(stock_meta)").all().some((c) => c.name === 'sector');
+if (!hasSectorCol) db.exec("ALTER TABLE stock_meta ADD COLUMN sector TEXT");
+db.prepare("INSERT INTO stock_meta (code, name, list_date, is_st, sector) VALUES ('SH600003', '建议验收股B', NULL, 0, '食品饮料') ON CONFLICT(code) DO UPDATE SET name = excluded.name, sector = excluded.sector").run();
+db.prepare("INSERT INTO stock_meta (code, name, list_date, is_st, sector) VALUES ('SH600005', '建议验收股C', NULL, 0, '电子') ON CONFLICT(code) DO UPDATE SET name = excluded.name, sector = excluded.sector").run();
+const insVal = db.prepare(
+  "INSERT INTO decision (signal_id, policy_id, validation_id, risk_flags, allowed, reasons, exit_pending, decided_at, trace_id, source) VALUES (NULL, 'validation-registry', ?, '[]', 1, ?, 0, ?, NULL, 'validation')",
+);
+insVal.run('val-SH600003-ma_cross-1', JSON.stringify(['验证证明登记：SH600003 / ma_cross / v1']), now);
+insVal.run('val-SH600005-breakout-2', JSON.stringify(['验证证明登记：SH600005 / breakout / v1']), now);
+console.log('seeded-advice', today, 'validations: SH600003/SH600005');
 closeDb();
 `,
           ],
@@ -898,6 +911,10 @@ const db = getDb();
 const today = new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10);
 const now = new Date().toISOString();
 db.prepare("INSERT OR REPLACE INTO stock_meta (code, name, list_date, is_st) VALUES ('SH600519', '贵州茅台', NULL, 0)").run();
+// T04-strict（PM 复检）：行业缺失 → gate 拒；board 放行样例需行业齐备（stock_meta.sector 临时列）
+const hasSectorColB = db.prepare("PRAGMA table_info(stock_meta)").all().some((c) => c.name === 'sector');
+if (!hasSectorColB) db.exec("ALTER TABLE stock_meta ADD COLUMN sector TEXT");
+db.prepare("UPDATE stock_meta SET sector = '食品饮料' WHERE code = 'SH600519'").run();
 const insScan = db.prepare("INSERT INTO scan_results (date, strategy, code, signal_json, created_at) VALUES (@date, @strategy, @code, @json, @now)");
 const insTrack = db.prepare(
   "INSERT OR IGNORE INTO signal_tracker (code, strategy, signal_date, signal_type, trigger_price, trigger_price_missing, risk_downgraded, status, t1_return, t1_date, t5_return, t5_date, created_at, updated_at) VALUES (@code, @strategy, @date, 'buy', @tp, 0, 0, @status, @t1, @t1d, @t5, @t5d, @now, @now)",
@@ -909,7 +926,13 @@ const tx = db.transaction(() => {
   insTrack.run({ code: 'SH600519', strategy: 'breakout', date: today, tp: 1520.5, status: 'tracking', t1: null, t1d: null, t5: null, t5d: null, now });
 });
 tx();
-console.log('seeded-strategy-board', today);
+// T04：出口过 decisionGate——board fixture 标的登记有效验证证明（持久通道同上）
+const insValB = db.prepare(
+  "INSERT INTO decision (signal_id, policy_id, validation_id, risk_flags, allowed, reasons, exit_pending, decided_at, trace_id, source) VALUES (NULL, 'validation-registry', ?, '[]', 1, ?, 0, ?, NULL, 'validation')",
+);
+insValB.run('val-SH600519-ma_cross-1', JSON.stringify(['验证证明登记：SH600519 / ma_cross / v1']), now);
+insValB.run('val-SH600519-breakout-2', JSON.stringify(['验证证明登记：SH600519 / breakout / v1']), now);
+console.log('seeded-strategy-board', today, 'validations: SH600519');
 closeDb();
 `,
         ],

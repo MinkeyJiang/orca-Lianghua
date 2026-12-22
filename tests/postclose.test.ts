@@ -26,6 +26,7 @@ import {
   resetPushForTest,
 } from "../src/server/postclose.ts";
 import { _pushAnomalyEvent, _resetAnomaly } from "../src/server/anomaly.ts";
+import { registerValidation, resetValidationsForTest } from "../src/server/decisionGate.ts";
 
 // ---------- 工具 ----------
 
@@ -51,6 +52,17 @@ function seedMeta(code: string, name: string): void {
     .run(code, name);
 }
 
+/** T04-strict（PM 复检）：为放行样例补行业数据（stock_meta.sector 列，内存库临时 ALTER）。用 upsert 而非 UPDATE：调用方可先于 seedMeta。 */
+function seedSectorMeta(code: string, sector: string, name = code): void {
+  const db = getDb();
+  const cols = (db.prepare("PRAGMA table_info(stock_meta)").all() as { name: string }[]).map((c) => c.name);
+  if (!cols.includes("sector")) db.exec("ALTER TABLE stock_meta ADD COLUMN sector TEXT");
+  db.prepare(
+    `INSERT INTO stock_meta (code, name, list_date, is_st, sector) VALUES (?, ?, NULL, 0, ?)
+     ON CONFLICT(code) DO UPDATE SET name = excluded.name, sector = excluded.sector`,
+  ).run(code, name, sector);
+}
+
 /** 插入跟踪行（跟踪摘要节） */
 function seedTrackerRow(code: string, signalDate: string, t1Return: number | null): void {
   getDb()
@@ -72,12 +84,12 @@ function seedTrackerRow(code: string, signalDate: string, t1Return: number | nul
 
 // ---------- 迁移 v7 ----------
 
-test("postclose：迁移 v7 建 push_messages 表与索引（幂等；v8 起目标版本 8）", () => {
+test("postclose：迁移 v7 建 push_messages 表与索引（幂等；T04 起目标版本 10）", () => {
   freshDb();
   const db = getDb();
-  // v8（Q2 策略注册）后 TARGET_SCHEMA_VERSION=8：v7 表结构 + push_messages 不受 v8 影响（只增策略列/kline amount/stock_meta 三列）
-  assert.equal(TARGET_SCHEMA_VERSION, 8);
-  assert.equal(Number(db.pragma("user_version", { simple: true })), 8);
+  // v9（T03-D 批次留痕）后 TARGET_SCHEMA_VERSION=9：v7 表结构 + push_messages 不受 v8/v9 影响（只增列/新表）
+  assert.equal(TARGET_SCHEMA_VERSION, 10, "T04 批内裁定：schema 版本演进 9→10（主管批准）");
+  assert.equal(Number(db.pragma("user_version", { simple: true })), TARGET_SCHEMA_VERSION);
   const cols = (db.prepare("PRAGMA table_info(push_messages)").all() as { name: string }[]).map((c) => c.name);
   assert.deepEqual(cols, ["id", "date", "title", "body", "sent_at", "read"]);
   // UNIQUE(date)：同日第二条插入报错
@@ -93,7 +105,7 @@ test("postclose：迁移 v7 建 push_messages 表与索引（幂等；v8 起目�
   assert.deepEqual(idx.map((t) => t.name), ["idx_push_messages_date", "idx_push_messages_read"]);
   // 幂等：重复执行迁移不报错、不重复变更
   runMigrations(db);
-  assert.equal(Number(db.pragma("user_version", { simple: true })), 8);
+  assert.equal(Number(db.pragma("user_version", { simple: true })), TARGET_SCHEMA_VERSION);
   closeDb();
 });
 
@@ -110,7 +122,9 @@ test("postclose：无扫描数据 → 显式「今日无扫描数据」，不编
 
 test("postclose：四档计数 + 强买/卖出明细（名称/理由/风控降级标注）", async () => {
   freshDb();
-  seedMeta("SH600519", "贵州茅台");
+  resetValidationsForTest();
+  registerValidation(getDb(), "SH600519", "ma_cross", "v1", NOW); // T04：有效验证证明 → gate 放行该标的强买
+  seedSectorMeta("SH600519", "食品饮料", "贵州茅台"); // T04-strict：行业齐备（PM 复检口径；含名称，一次成行）
   seedMeta("SZ000001", "平安银行");
   // 强买（含风控降级 + riskFlags）+ 卖出（清仓线：当日 exit 信号触发卖出档，
   // 但非持仓股在 advice 中不产出卖出条目 → 用持仓内 exit 形态校验卖出明细）
@@ -213,6 +227,10 @@ test("postclose：generateAndStorePush 定时去重 skipped / 手动 force 重�
 
 test("postclose：内容物化 —— 快照存库后不随后续数据变化", async () => {
   freshDb();
+  resetValidationsForTest();
+  registerValidation(getDb(), "SH600519", "ma_cross", "v1", NOW); // T04：有效验证证明 → gate 放行（强买明细可见）
+  registerValidation(getDb(), "SZ000001", "breakout", "v1", NOW);
+  seedSectorMeta("SH600519", "食品饮料", "贵州茅台"); // T04-strict：行业齐备（含名称，一次成行；快照物化前必须齐备）
   seedScanRow(T0, "ma_cross", "SH600519", { type: "buy", reason: "均线金叉", close: 10 });
   const r = await generateAndStorePush(T0);
   assert.equal(r.status, "created");
@@ -220,7 +238,9 @@ test("postclose：内容物化 —— 快照存库后不随后续数据变化", 
   assert.match(bodyBefore, /均线金叉/);
   // 数据变化：新增信号 + 改名，快照不变
   seedScanRow(T0, "breakout", "SZ000001", { type: "buy", reason: "突破", close: 9 });
-  seedMeta("SH600519", "贵州茅台");
+  seedSectorMeta("SH600519", "食品饮料", "贵州茅台"); // T04-strict：INSERT OR REPLACE 会抹 sector，重补（否则 force 重建时 gate 拒）
+  seedMeta("SZ000001", "平安银行");
+  seedSectorMeta("SZ000001", "银行", "平安银行"); // T04-strict：force 重建新增标同样需行业齐备，否则 gate 拒（信号 2 条断言前提）
   const bodyAfter = listPushMessages(1)[0].body;
   assert.equal(bodyAfter, bodyBefore, "物化快照不随后续数据变化");
   // 手动 force 重建才会更新

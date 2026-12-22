@@ -1,0 +1,2 @@
+✖ T03-B C03-1b：租约过期后被认领为新 attempt（parent=根 job），旧 worker CAS 失败不可覆盖 (0.625208ms)
+ℹ pass 0

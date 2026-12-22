@@ -1,0 +1,44 @@
+✔ T04 gate：validationId 缺失 → 拒绝（S0 资格口径，设计意图） (11.246375ms)
+✔ T04 gate：validationId 失配 → 拒绝；合法且规则齐备 → allowed=true (1.7555ms)
+✔ T04 gate：风险规则读取失败/为空 → 拒绝（E05 fail-open 修复） (1.324375ms)
+✔ T04 gate：北交所标的 → 拒绝（覆盖每条出口路径，不只 scan 过滤） (1.314542ms)
+✔ T04 gate：离场单列 —— exit 不强制 validationId，不受否决；数据不足离场 exitPending (1.415792ms)
+✔ T04 出口1 advice：风险规则表缺失 → 强买发布数=0，决策待办落库 (500.32125ms)
+✔ T04 出口2 strategy-board：北交所 buy → 推荐列表不展示，决策落库 (20.68125ms)
+✔ T04 出口3 postclose：风险规则表缺失 → 速递无强买明细，决策落库 (4.21775ms)
+✔ T04 出口4 通知+强制刷新：generateAndStorePush 缺依赖 → 发布数=0 不崩 (5.440625ms)
+✔ T04 gate-N2：sector 有值 + weightPercent 缺失 → 放行（权重仅 skip 标注不拒，锁口径防回归） (3.935125ms)
+✔ T04 gate：行业缺失 → 拒绝（PM 复检 strict 口径，先红：当前标注不拒绝） (3.02425ms)
+✔ T04 出口1 advice：行业缺失 → 强买发布数=0，决策待办落库（先红：当前发布） (113.731292ms)
+✔ T04 出口2 strategy-board：行业缺失 → 推荐列表不展示，决策落库（先红：当前展示） (8.35725ms)
+✔ T04 出口3+4 postclose/index：行业缺失 → 速递与强制刷新产物无强买明细，决策落库（先红：当前发布） (6.284583ms)
+✖ T04 API：GET /api/v2/decisions/:id 200/404 + 待办队列可查 (68.3265ms)
+✔ T04 历史：已发布旧推荐只读标原状态（无资格口径），重放不发今天通知 (2.097584ms)
+ℹ tests 16
+ℹ suites 0
+ℹ pass 15
+ℹ fail 1
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 828.44975
+
+✖ failing tests:
+
+test at tests/t04-decision-gate.test.ts:268:1
+✖ T04 API：GET /api/v2/decisions/:id 200/404 + 待办队列可查 (68.3265ms)
+  AssertionError [ERR_ASSERTION]: pending 端点可达（B1 修复：不被 :id 遮蔽）
+  
+  400 !== 200
+  
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s0-t0104/tests/t04-decision-gate.test.ts:287:12)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1454:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 400,
+    expected: 200,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }

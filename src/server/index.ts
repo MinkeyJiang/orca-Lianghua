@@ -2,7 +2,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import express from "express";
 import type { NextFunction, Request, Response } from "express";
-import { openDb, closeDb, dbPath } from "./db.js";
+import { openDb, closeDb, dbPath, getDb } from "./db.js";
 import * as positions from "./positions.js";
 import * as watchlist from "./watchlist.js";
 import { buildPositionsView } from "./portfolio.js";
@@ -24,12 +24,14 @@ import {
   DEFAULT_STRATEGIES,
   type BacktestStrategy,
 } from "./scan.js";
+import { getJob, jobStateForDate } from "./scanJobs.js";
 import { getSpotRank } from "./spot.js";
 import { listAnomalies } from "./anomaly.js";
 import { listRiskRules, updateRiskRule } from "./risk.js";
 import { listTrackerRows, trackerSummary } from "./signal-tracker.js";
 import { latestPushMessage, listPushMessages, markPushRead, generateAndStorePush } from "./postclose.js";
 import { buildStrategyBoard } from "./strategy-board.js";
+import { getDecisionRow, listPendingDecisions } from "./decisionGate.js";
 
 /**
  * 真实日历日校验（D1 修复，批2e）：YYYY-MM-DD 且经 Date.parse 回写比对一致。
@@ -245,12 +247,161 @@ export function createApp(
     }),
   );
 
+  // ---------- T03-B：v2 扫描作业 API（A01/A03） ----------
+  // POST /api/v2/scan-jobs：date、strategies（继承旧 POST）+ scope、expectedVersions → jobId
+  app.post(
+    "/api/v2/scan-jobs",
+    wrap(async (req, res) => {
+      const body = (req.body ?? {}) as { date?: unknown; strategies?: unknown; expectedVersions?: unknown };
+      let date = beijingToday();
+      if (body.date != null && body.date !== "") {
+        const s = String(body.date);
+        if (!isValidCalendarDate(s)) {
+          res.status(400).json({ ok: false, degraded: false, reason: `非法的 date 参数：${String(body.date)}`, code: "INVALID_DATE", data: null });
+          return;
+        }
+        date = s;
+      }
+      // QA 联动 C：expectedVersions 畸形值（非整数/负数/空名/非对象）→ 422 拒绝，不静默丢弃
+      let expectedVersions: Record<string, number> | undefined;
+      if (body.expectedVersions != null) {
+        if (typeof body.expectedVersions !== "object" || Array.isArray(body.expectedVersions)) {
+          res.status(422).json({ ok: false, degraded: false, reason: "expectedVersions 必须为对象（name → 正整数版本）", code: "INVALID_EXPECTED_VERSIONS", data: null });
+          return;
+        }
+        const ev: Record<string, number> = {};
+        for (const [k, v] of Object.entries(body.expectedVersions as Record<string, unknown>)) {
+          if (k.trim() === "") {
+            res.status(422).json({ ok: false, degraded: false, reason: "expectedVersions 含空策略名", code: "INVALID_EXPECTED_VERSIONS", data: null });
+            return;
+          }
+          if (typeof v !== "number" || !Number.isInteger(v) || v <= 0) {
+            res.status(422).json({ ok: false, degraded: false, reason: `expectedVersions[${k}] 必须为正整数，收到：${JSON.stringify(v)}`, code: "INVALID_EXPECTED_VERSIONS", data: null });
+            return;
+          }
+          ev[k] = v;
+        }
+        expectedVersions = Object.keys(ev).length > 0 ? ev : undefined;
+      }
+      let strategies: BacktestStrategy[] | undefined;
+      if (Array.isArray(body.strategies) && body.strategies.length > 0) {
+        strategies = body.strategies.map((s) => String(s)) as BacktestStrategy[];
+      }
+      try {
+        // T02 语义沿器：未知名 422 / retired 409 / VERSION_CHANGED 409 由 resolveEffectiveRoster 报；
+        // T01 语义：日历未知 → 422 CALENDAR_UNKNOWN（calendar 注入口径与旧端点一致）。
+        const summary = await runScanAsync({ date, strategies, expectedVersions, traceId: `v2-${Date.now()}` });
+        res.json({
+          ok: true,
+          degraded: (summary.missingD ?? 0) > 0 || (summary.warmupInsufficient ?? 0) > 0,
+          reason: null,
+          traceId: `v2-${summary.date}`,
+          data: { date: summary.date, jobIds: summary.jobIds ?? [], state: "succeeded" as const, counts: { signals: summary.signals, universe: summary.universe } },
+        });
+      } catch (err) {
+        if (err instanceof HttpError) {
+          res.status(err.status).json({ ok: false, degraded: false, reason: err.message, code: err.status === 409 ? "STATE_CONFLICT" : "ROSTER_REJECTED", data: null });
+          return;
+        }
+        const code = (err as { code?: string }).code;
+        if (code === "CALENDAR_UNKNOWN") {
+          res.status(422).json({ ok: false, degraded: false, reason: (err as Error).message, code: "CALENDAR_UNKNOWN", data: null });
+          return;
+        }
+        res.status(502).json({ ok: false, degraded: true, reason: `扫描失败：${(err as Error).message ?? err}`, code: "SCAN_FAILED", data: null });
+      }
+    }),
+  );
+
+  // GET /api/v2/jobs/:id：state、attempt、parentId、counts、reasons、startedAt、endedAt；404 未登记
+  app.get(
+    "/api/v2/jobs/:id",
+    wrap(async (req, res) => {
+      const id = Number(req.params.id);
+      if (!Number.isInteger(id) || id <= 0) {
+        res.status(400).json({ ok: false, degraded: false, reason: `非法 job id：${req.params.id}`, code: "INVALID_JOB_ID", data: null });
+        return;
+      }
+      const job = getJob(getDb(), id);
+      if (!job) {
+        res.status(404).json({ ok: false, degraded: false, reason: `未登记 job：${id}`, code: "JOB_NOT_FOUND", data: null });
+        return;
+      }
+      res.json({
+        ok: true,
+        degraded: false,
+        reason: null,
+        traceId: job.trace_id,
+        data: {
+          id: job.id,
+          state: job.state,
+          attempt: job.attempt,
+          parentId: job.parent_job_id,
+          marketDate: job.market_date,
+          scope: job.scope,
+          strategyRevisionId: job.strategy_revision_id,
+          counts: {
+            planned: job.count_planned,
+            excluded: job.count_excluded,
+            evaluated: job.count_evaluated,
+            missing: job.count_missing,
+            failed: job.count_failed,
+            signals: job.count_signals,
+            exits: job.count_exits,
+            uniqueSecurities: job.count_unique_securities,
+          },
+          reasons: job.error_class ? [job.error_class] : [],
+          startedAt: job.started_at,
+          endedAt: job.ended_at,
+        },
+      });
+    }),
+  );
+
+  // GET /api/v2/jobs/by-date/:date?strategy=：按日期查；无 job → not_run 视图（裁定⑧）
+  app.get(
+    "/api/v2/jobs/by-date/:date",
+    wrap(async (req, res) => {
+      const date = String(req.params.date ?? "").trim();
+      if (!isValidCalendarDate(date)) {
+        res.status(400).json({ ok: false, degraded: false, reason: "非法的 date 参数（应为真实存在的日期，YYYY-MM-DD）", code: "INVALID_DATE", data: null });
+        return;
+      }
+      const strategyRaw = String(req.query.strategy ?? "").trim() || undefined;
+      const view = jobStateForDate(getDb(), date, strategyRaw);
+      res.json({
+        ok: true,
+        degraded: false,
+        reason: null,
+        traceId: null,
+        data: {
+          date,
+          state: view.state,
+          jobs: view.jobs.map((j) => ({
+            id: j.id,
+            state: j.state,
+            attempt: j.attempt,
+            parentId: j.parent_job_id,
+            strategyRevisionId: j.strategy_revision_id,
+            counts: {
+              planned: j.count_planned,
+              signals: j.count_signals,
+              exits: j.count_exits,
+            },
+            startedAt: j.started_at,
+            endedAt: j.ended_at,
+          })),
+        },
+      });
+    }),
+  );
+
   // ---------- 盘后全市场扫描（v2阶段2批2a） ----------
   // POST /api/scan/run：手动触发（body 可传 date，默认北京时间今天）
   app.post(
     "/api/scan/run",
     wrap(async (req, res) => {
-      const body = (req.body ?? {}) as { date?: unknown; strategies?: unknown };
+      const body = (req.body ?? {}) as { date?: unknown; strategies?: unknown; expectedVersions?: unknown };
       let date = beijingToday();
       if (body.date != null && body.date !== "") {
         const s = String(body.date);
@@ -261,17 +412,32 @@ export function createApp(
         }
         date = s;
       }
-      // strategies 可选覆盖（缺省用 strategies 表 / 内置默认集）；未知名忽略
+      // T02（R02）：显式点名与定时执行走同一 effectiveRoster 解析——不在路由层本地过滤；
+      // 未知名 422、retired 409、版本不符 409 VERSION_CHANGED 由 resolveEffectiveRoster 分类拒绝。
+      // 新增可选 expectedVersions（name → paramsVersion）供调用方声明参数快照；
+      // 不接受调用方自带参数（无参数覆盖入口），参数一律 registry 当前快照装配。
       let strategies: BacktestStrategy[] | undefined;
+      let expectedVersions: Record<string, number> | undefined;
       if (Array.isArray(body.strategies) && body.strategies.length > 0) {
-        const valid = body.strategies
-          .map((s) => String(s))
-          .filter((s): s is BacktestStrategy => (DEFAULT_STRATEGIES as string[]).includes(s));
-        strategies = valid.length > 0 ? valid : undefined;
+        strategies = body.strategies.map((s) => String(s)) as BacktestStrategy[];
+      }
+      if (body.expectedVersions != null && typeof body.expectedVersions === "object" && !Array.isArray(body.expectedVersions)) {
+        const ev: Record<string, number> = {};
+        for (const [k, v] of Object.entries(body.expectedVersions as Record<string, unknown>)) {
+          const n = Number(v);
+          if (Number.isFinite(n) && Number.isInteger(n) && n > 0) ev[k] = n;
+        }
+        if (Object.keys(ev).length > 0) expectedVersions = ev;
       }
       try {
-        res.json(await runScanAsync({ date, strategies }));
+        res.json(await runScanAsync({ date, strategies, expectedVersions }));
       } catch (err) {
+        // T02（R02）：名册分类拒绝（retired 409 / 未知名 422 / VERSION_CHANGED 409）
+        // 原样透传状态码与语义；其余（stock_meta fixture 缺失/损坏等）仍 502。
+        if (err instanceof HttpError) {
+          res.status(err.status).json({ error: err.message });
+          return;
+        }
         // stock_meta fixture 缺失/损坏等：扫描无法进行，返回 502
         res.status(502).json({ error: `扫描失败：${(err as Error).message ?? err}` });
       }
@@ -303,7 +469,7 @@ export function createApp(
         res.status(400).json({ error: "缺少或非法的 date 参数（应为真实存在的日期，YYYY-MM-DD）" });
         return;
       }
-      res.json(buildRecommend(date));
+      res.json(await buildRecommend(date));
     }),
   );
 
@@ -474,6 +640,46 @@ export function createApp(
     "/api/strategy-board",
     wrap(async (_req, res) => {
       res.json(await buildStrategyBoard());
+    }),
+  );
+
+  // GET /api/v2/decisions/pending：被拒待办队列（哪条信号、什么原因被拒；独立离场待办可查）
+  // B1 修复（QA 终验）：pending 字面路由必须注册在 :id 之前——Express 按注册顺序匹配，
+  // 首版 :id 先注册，"pending" 命中 :id 段被 Number() 判非法实返 400（队列端点不可达死代码）。
+  app.get(
+    "/api/v2/decisions/pending",
+    wrap(async (req, res) => {
+      const limitRaw = Number(req.query.limit);
+      const limit = Number.isFinite(limitRaw) && limitRaw > 0 ? Math.min(Math.floor(limitRaw), 200) : 50;
+      const rows = listPendingDecisions(getDb(), limit);
+      res.json({ ok: true, degraded: false, reason: null, traceId: null, data: { count: rows.length, decisions: rows } });
+    }),
+  );
+
+  // GET /api/v2/decisions/:id：决策日志（A04 语义：拒绝也是可读决策，200 allowed=false）；404 未登记
+  // B1 同修：:id 保留原字符串匹配 + 显式 400 INVALID_DECISION_ID——方案选择理由：
+  // (a) Express 5（path-to-regexp 8）不支持 :id(\\d+) 内联约束，收窄需换 RegExp 路由，
+  //     会改变 params 形态且非数字 id 从 400 变 404（两处行为变化）；
+  // (b) 仅调注册顺序（QA 建议一）：字面路由先注册即达唯一目的，对既有行为零破坏。
+  // 故选「调整注册顺序」为主修，不额外收窄；防回归由本批新增的 pending 200 HTTP 断言
+  // + 非数字 id 400 断言锁定（tests/t04-decision-gate.test.ts API 用例）。
+  app.get(
+    "/api/v2/decisions/:id",
+    wrap(async (req, res) => {
+      const raw = String(req.params.id ?? "");
+      // B1 同修：pending 已先注册（字面路由），走到这里的一定是 :id 段——非数字 id 显式
+      // 400 INVALID_DECISION_ID（保留首版对非法 id 的显式语义，QA 断言同步覆盖）。
+      const id = Number(raw);
+      if (!Number.isInteger(id) || id <= 0) {
+        res.status(400).json({ ok: false, degraded: false, reason: `非法 decision id：${raw}`, code: "INVALID_DECISION_ID", data: null });
+        return;
+      }
+      const row = getDecisionRow(getDb(), id);
+      if (!row) {
+        res.status(404).json({ ok: false, degraded: false, reason: `未登记决策：${id}`, code: "DECISION_NOT_FOUND", data: null });
+        return;
+      }
+      res.json({ ok: true, degraded: false, reason: null, traceId: row.traceId, data: row });
     }),
   );
 

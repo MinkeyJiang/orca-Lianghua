@@ -66,7 +66,7 @@ export async function buildPostcloseContent(date: string): Promise<{ title: stri
     return { title, body: lines.join("\n") };
   }
 
-  // ---- 2) 四档建议计数 + 强买/卖出明细（复用 advice.buildAdvice） ----
+  // ---- 2) 四档建议计数 + 强买/卖出明细（复用 advice.buildAdvice；T04 gate 后强买=被放行条目） ----
   lines.push(`【持仓建议】（信号 ${scanCount} 条）`);
   try {
     const advice = await buildAdvice(date);
@@ -147,6 +147,30 @@ function existingPush(date: string): { id: number } | undefined {
   return getDb().prepare("SELECT id FROM push_messages WHERE date = ?").get(date) as
     | { id: number }
     | undefined;
+}
+
+/**
+ * 盘后速递按批次+事件认领（T03-B）：不再「同日有通知就跳过」的粗粒度——
+ * 同日新批次（新 job）新事件可发；同批次（同 jobId 集合）重复认领不重发。
+ * 认领记录用 outbox（topic='scan_signal'，event_id=postclose:<date>:<jobId 集合>）。
+ * 返回 claimed=true 表示本次生成新通知；false 表示已认领过（幂等）。
+ */
+export async function claimPostcloseForJobs(
+  date: string,
+  jobIds: number[],
+): Promise<{ claimed: boolean; eventId: string }> {
+  const db = getDb();
+  const eventId = `postclose:${date}:${[...jobIds].sort((a, b) => a - b).join(",")}`;
+  const existing = db.prepare("SELECT 1 AS x FROM outbox WHERE event_id = ?").get(eventId);
+  if (existing) return { claimed: false, eventId };
+  const now = new Date().toISOString();
+  // 生成并存储推送（同日已有快照则 replaced/created 语义照旧）；outbox 记录认领
+  await generateAndStorePush(date, { force: false });
+  db.prepare(
+    `INSERT INTO outbox (event_id, topic, payload_json, status, created_at, sent_at)
+     VALUES (?, 'scan_signal', ?, 'sent', ?, ?)`,
+  ).run(eventId, JSON.stringify({ date, jobIds }), now, now);
+  return { claimed: true, eventId };
 }
 
 /**

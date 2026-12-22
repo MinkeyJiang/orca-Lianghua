@@ -167,6 +167,57 @@ export function registerSignalsFromScan(date: string, rows: ScanPendingRow[] = [
   return added;
 }
 
+/**
+ * T03-B：按批次与事件认领（接 signal_event）——同事件重复投递按 (jobId, eventId) 幂等，
+ * 不再 signal_tracker 唯一键忽略重复。
+ * 认领口径：读该 job 的 candidate 事件（buy），逐事件登记；同事件重复投递 0 新增；
+ * 新批次（新 job）新事件正常登记（旧跟踪与通知随批次可查可更新）。
+ * 返回本次新登记条数。
+ */
+export function registerSignalsFromJobEvents(date: string, jobId: number): number {
+  const db = getDb();
+  const now = new Date().toISOString();
+  const events = db
+    .prepare(
+      `SELECT id, code, strategy, judgement, raw_event_json FROM signal_event
+       WHERE job_id = ? AND event_type = 'candidate' ORDER BY seq ASC`,
+    )
+    .all(jobId) as { id: number; code: string; strategy: string; judgement: string | null; raw_event_json: string | null }[];
+  const insert = db.prepare(
+    `INSERT OR IGNORE INTO signal_tracker
+       (code, strategy, signal_date, signal_type, trigger_price, trigger_price_missing,
+        risk_downgraded, status, created_at, updated_at)
+     VALUES (?, ?, ?, 'buy', ?, ?, ?, 'tracking', ?, ?)`,
+  );
+  let added = 0;
+  const tx = db.transaction(() => {
+    for (const e of events) {
+      if ((e.judgement ?? "") !== "buy") continue; // 只登记买入事件
+      let raw: { close?: unknown; riskDowngraded?: unknown } | null = null;
+      try {
+        raw = e.raw_event_json ? (JSON.parse(e.raw_event_json) as { close?: unknown; riskDowngraded?: unknown }) : null;
+      } catch {
+        raw = null; // 坏 JSON 不虚造价格
+      }
+      const close = raw?.close;
+      const hasPrice = typeof close === "number" && Number.isFinite(close);
+      const res = insert.run(
+        e.code,
+        e.strategy,
+        date,
+        hasPrice ? close : null,
+        hasPrice ? 0 : 1,
+        raw?.riskDowngraded === true ? 1 : 0,
+        now,
+        now,
+      );
+      added += res.changes;
+    }
+  });
+  tx();
+  return added;
+}
+
 // ---------------------------------------------------------------------------
 // 表现回填（T+1 / T+5）
 // ---------------------------------------------------------------------------

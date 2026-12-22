@@ -214,22 +214,28 @@
           body.innerHTML = `<div class="empty-hint">该日期暂无买入信号（未运行扫描或无信号触发）</div>`;
           return;
         }
+        // T04：无资格（eligible=false）条目只读标「无资格/历史存档」，不再展示为可行动推荐
+        const badge = (s) =>
+          s.eligible === false
+            ? `<td><span style="color:#8a6d3b;background:#fcf8e3;border:1px solid #faebcc;border-radius:4px;padding:1px 6px;font-size:12px">无资格 · 历史存档</span></td>`
+            : `<td><span style="color:#3c763d;background:#dff0d8;border:1px solid #d6e9c6;border-radius:4px;padding:1px 6px;font-size:12px">可行动</span></td>`;
         body.innerHTML = (data.strategies || [])
           .map(
             (g) => `<div class="strategy-group">
               <h3>${strategyLabel(g.strategy)} <span class="count">${g.stocks.length} 只</span></h3>
               <table>
                 <thead>
-                  <tr><th>代码</th><th>名称</th><th>信号理由</th><th>信号价（收盘）</th></tr>
+                  <tr><th>代码</th><th>名称</th><th>信号理由</th><th>信号价（收盘）</th><th>资格</th></tr>
                 </thead>
                 <tbody>
                   ${g.stocks
                     .map(
-                      (s) => `<tr>
-                        <td><a class="code-link" href="/?code=${encodeURIComponent(s.code)}">${esc(s.code)}</a></td>
+                      (s) => `<tr${s.eligible === false ? ' style="opacity:0.55"' : ""}>
+                        <td>${s.eligible === false ? esc(s.code) : `<a class="code-link" href="/?code=${encodeURIComponent(s.code)}">${esc(s.code)}</a>`}</td>
                         <td>${esc(s.name ?? "—")}</td>
                         <td class="muted">${esc(s.reason ?? "—")}</td>
                         <td class="num">${s.close != null ? Number(s.close).toFixed(2) : "—"}</td>
+                        ${badge(s)}
                       </tr>`,
                     )
                     .join("")}

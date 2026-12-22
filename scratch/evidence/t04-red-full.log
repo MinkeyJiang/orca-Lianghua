@@ -1,0 +1,212 @@
+✖ T04 gate：validationId 缺失 → 拒绝（S0 资格口径，设计意图） (3.684708ms)
+✖ T04 gate：validationId 失配 → 拒绝；合法且规则齐备 → allowed=true (1.065208ms)
+✖ T04 gate：风险规则读取失败/为空 → 拒绝（E05 fail-open 修复） (0.946792ms)
+✖ T04 gate：北交所标的 → 拒绝（覆盖每条出口路径，不只 scan 过滤） (0.924125ms)
+✖ T04 gate：离场单列 —— exit 不强制 validationId，不受否决；数据不足离场 exitPending (0.913458ms)
+✖ T04 出口1 advice：风险规则表缺失 → 强买发布数=0，决策待办落库 (422.853625ms)
+✖ T04 出口2 strategy-board：北交所 buy → 推荐列表不展示，决策落库 (5.995709ms)
+✖ T04 出口3 postclose：风险规则表缺失 → 速递无强买明细，决策落库 (5.802666ms)
+✖ T04 出口4 通知+强制刷新：generateAndStorePush 缺依赖 → 发布数=0 不崩 (4.527792ms)
+✖ T04 API：GET /api/v2/decisions/:id 200/404 + 待办队列可查 (3.611375ms)
+✖ T04 历史：已发布旧推荐只读标原状态（无资格口径），重放不发今天通知 (3.189125ms)
+ℹ tests 11
+ℹ suites 0
+ℹ pass 0
+ℹ fail 11
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 519.034708
+
+✖ failing tests:
+
+test at tests/t04-decision-gate.test.ts:50:1
+✖ T04 gate：validationId 缺失 → 拒绝（S0 资格口径，设计意图） (3.684708ms)
+  Error [ERR_MODULE_NOT_FOUND]: Cannot find module '/Users/minkey/orca/workspaces/orca-Lianghua/s0-t0104/src/server/decisionGate.ts' imported from /Users/minkey/orca/workspaces/orca-Lianghua/s0-t0104/tests/t04-decision-gate.test.ts
+      at finalizeResolution (node:internal/modules/esm/resolve:241:11)
+      at moduleResolve (node:internal/modules/esm/resolve:846:10)
+      at defaultResolve (node:internal/modules/esm/resolve:973:11)
+      at #cachedDefaultResolve (node:internal/modules/esm/loader:756:20)
+      at #resolveAndMaybeBlockOnLoaderThread (node:internal/modules/esm/loader:776:38)
+      at nextStep (node:internal/modules/customization_hooks:189:26)
+      at resolveBaseSync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s0-t0104/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:11610)
+      at resolveDirectorySync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s0-t0104/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:12916)
+      at resolveTsPathsSync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s0-t0104/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:14123)
+      at resolve (file:///Users/minkey/orca/workspaces/orca-Lianghua/s0-t0104/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:17350) {
+    code: 'ERR_MODULE_NOT_FOUND',
+    url: 'file:///Users/minkey/orca/workspaces/orca-Lianghua/s0-t0104/src/server/decisionGate.ts'
+  }
+
+test at tests/t04-decision-gate.test.ts:63:1
+✖ T04 gate：validationId 失配 → 拒绝；合法且规则齐备 → allowed=true (1.065208ms)
+  Error [ERR_MODULE_NOT_FOUND]: Cannot find module '/Users/minkey/orca/workspaces/orca-Lianghua/s0-t0104/src/server/decisionGate.ts' imported from /Users/minkey/orca/workspaces/orca-Lianghua/s0-t0104/tests/t04-decision-gate.test.ts
+      at finalizeResolution (node:internal/modules/esm/resolve:241:11)
+      at moduleResolve (node:internal/modules/esm/resolve:846:10)
+      at defaultResolve (node:internal/modules/esm/resolve:973:11)
+      at #cachedDefaultResolve (node:internal/modules/esm/loader:756:20)
+      at #resolveAndMaybeBlockOnLoaderThread (node:internal/modules/esm/loader:776:38)
+      at nextStep (node:internal/modules/customization_hooks:189:26)
+      at resolveBaseSync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s0-t0104/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:11610)
+      at resolveDirectorySync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s0-t0104/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:12916)
+      at resolveTsPathsSync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s0-t0104/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:14123)
+      at resolve (file:///Users/minkey/orca/workspaces/orca-Lianghua/s0-t0104/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:17350) {
+    code: 'ERR_MODULE_NOT_FOUND',
+    url: 'file:///Users/minkey/orca/workspaces/orca-Lianghua/s0-t0104/src/server/decisionGate.ts'
+  }
+
+test at tests/t04-decision-gate.test.ts:77:1
+✖ T04 gate：风险规则读取失败/为空 → 拒绝（E05 fail-open 修复） (0.946792ms)
+  Error [ERR_MODULE_NOT_FOUND]: Cannot find module '/Users/minkey/orca/workspaces/orca-Lianghua/s0-t0104/src/server/decisionGate.ts' imported from /Users/minkey/orca/workspaces/orca-Lianghua/s0-t0104/tests/t04-decision-gate.test.ts
+      at finalizeResolution (node:internal/modules/esm/resolve:241:11)
+      at moduleResolve (node:internal/modules/esm/resolve:846:10)
+      at defaultResolve (node:internal/modules/esm/resolve:973:11)
+      at #cachedDefaultResolve (node:internal/modules/esm/loader:756:20)
+      at #resolveAndMaybeBlockOnLoaderThread (node:internal/modules/esm/loader:776:38)
+      at nextStep (node:internal/modules/customization_hooks:189:26)
+      at resolveBaseSync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s0-t0104/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:11610)
+      at resolveDirectorySync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s0-t0104/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:12916)
+      at resolveTsPathsSync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s0-t0104/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:14123)
+      at resolve (file:///Users/minkey/orca/workspaces/orca-Lianghua/s0-t0104/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:17350) {
+    code: 'ERR_MODULE_NOT_FOUND',
+    url: 'file:///Users/minkey/orca/workspaces/orca-Lianghua/s0-t0104/src/server/decisionGate.ts'
+  }
+
+test at tests/t04-decision-gate.test.ts:88:1
+✖ T04 gate：北交所标的 → 拒绝（覆盖每条出口路径，不只 scan 过滤） (0.924125ms)
+  Error [ERR_MODULE_NOT_FOUND]: Cannot find module '/Users/minkey/orca/workspaces/orca-Lianghua/s0-t0104/src/server/decisionGate.ts' imported from /Users/minkey/orca/workspaces/orca-Lianghua/s0-t0104/tests/t04-decision-gate.test.ts
+      at finalizeResolution (node:internal/modules/esm/resolve:241:11)
+      at moduleResolve (node:internal/modules/esm/resolve:846:10)
+      at defaultResolve (node:internal/modules/esm/resolve:973:11)
+      at #cachedDefaultResolve (node:internal/modules/esm/loader:756:20)
+      at #resolveAndMaybeBlockOnLoaderThread (node:internal/modules/esm/loader:776:38)
+      at nextStep (node:internal/modules/customization_hooks:189:26)
+      at resolveBaseSync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s0-t0104/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:11610)
+      at resolveDirectorySync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s0-t0104/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:12916)
+      at resolveTsPathsSync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s0-t0104/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:14123)
+      at resolve (file:///Users/minkey/orca/workspaces/orca-Lianghua/s0-t0104/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:17350) {
+    code: 'ERR_MODULE_NOT_FOUND',
+    url: 'file:///Users/minkey/orca/workspaces/orca-Lianghua/s0-t0104/src/server/decisionGate.ts'
+  }
+
+test at tests/t04-decision-gate.test.ts:98:1
+✖ T04 gate：离场单列 —— exit 不强制 validationId，不受否决；数据不足离场 exitPending (0.913458ms)
+  Error [ERR_MODULE_NOT_FOUND]: Cannot find module '/Users/minkey/orca/workspaces/orca-Lianghua/s0-t0104/src/server/decisionGate.ts' imported from /Users/minkey/orca/workspaces/orca-Lianghua/s0-t0104/tests/t04-decision-gate.test.ts
+      at finalizeResolution (node:internal/modules/esm/resolve:241:11)
+      at moduleResolve (node:internal/modules/esm/resolve:846:10)
+      at defaultResolve (node:internal/modules/esm/resolve:973:11)
+      at #cachedDefaultResolve (node:internal/modules/esm/loader:756:20)
+      at #resolveAndMaybeBlockOnLoaderThread (node:internal/modules/esm/loader:776:38)
+      at nextStep (node:internal/modules/customization_hooks:189:26)
+      at resolveBaseSync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s0-t0104/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:11610)
+      at resolveDirectorySync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s0-t0104/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:12916)
+      at resolveTsPathsSync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s0-t0104/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:14123)
+      at resolve (file:///Users/minkey/orca/workspaces/orca-Lianghua/s0-t0104/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:17350) {
+    code: 'ERR_MODULE_NOT_FOUND',
+    url: 'file:///Users/minkey/orca/workspaces/orca-Lianghua/s0-t0104/src/server/decisionGate.ts'
+  }
+
+test at tests/t04-decision-gate.test.ts:113:1
+✖ T04 出口1 advice：风险规则表缺失 → 强买发布数=0，决策待办落库 (422.853625ms)
+  AssertionError [ERR_ASSERTION]: 强买被 gate 否决不发布
+  + actual - expected
+  
+  + {
+  +   advice: '强买',
+  +   code: 'SH600003',
+  +   name: 'SH600003',
+  +   reasons: [
+  +     '均线金叉'
+  +   ],
+  +   riskNote: '⚠ 市场风险：股价受宏观、政策、流动性与情绪影响波动剧烈，历史表现不代表未来。策略风险：量化信号基于历史规律统计，存在失效可能，信号非买卖依据，请结合自身风险承受能力独立决策。'
+  + }
+  - undefined
+  
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s0-t0104/tests/t04-decision-gate.test.ts:121:10)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1454:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: { code: 'SH600003', name: 'SH600003', advice: '强买', reasons: [ '均线金叉' ], riskNote: '⚠ 市场风险：股价受宏观、政策、流动性与情绪影响波动剧烈，历史表现不代表未来。策略风险：量化信号基于历史规律统计，存在失效可能，信号非买卖依据，请结合自身风险承受能力独立决策。' },
+    expected: undefined,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests/t04-decision-gate.test.ts:128:1
+✖ T04 出口2 strategy-board：北交所 buy → 推荐列表不展示，决策落库 (5.995709ms)
+  Error [SqliteError]: UNIQUE constraint failed: strategies.name
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s0-t0104/tests/t04-decision-gate.test.ts:132:133)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19)
+      at Test.run (node:internal/test_runner/test:1512:12)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    code: 'SQLITE_CONSTRAINT_PRIMARYKEY'
+  }
+
+test at tests/t04-decision-gate.test.ts:144:1
+✖ T04 出口3 postclose：风险规则表缺失 → 速递无强买明细，决策落库 (5.802666ms)
+  AssertionError [ERR_ASSERTION]: 强买明细不发布（gate 否决）
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s0-t0104/tests/t04-decision-gate.test.ts:151:10)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1454:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }
+
+test at tests/t04-decision-gate.test.ts:158:1
+✖ T04 出口4 通知+强制刷新：generateAndStorePush 缺依赖 → 发布数=0 不崩 (4.527792ms)
+  AssertionError [ERR_ASSERTION]: 强制刷新产物同样无强买明细（gate 唯一裁判）：1
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s0-t0104/tests/t04-decision-gate.test.ts:169:12)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1454:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }
+
+test at tests/t04-decision-gate.test.ts:180:1
+✖ T04 API：GET /api/v2/decisions/:id 200/404 + 待办队列可查 (3.611375ms)
+  Error [ERR_MODULE_NOT_FOUND]: Cannot find module '/Users/minkey/orca/workspaces/orca-Lianghua/s0-t0104/src/server/decisionGate.ts' imported from /Users/minkey/orca/workspaces/orca-Lianghua/s0-t0104/tests/t04-decision-gate.test.ts
+      at finalizeResolution (node:internal/modules/esm/resolve:241:11)
+      at moduleResolve (node:internal/modules/esm/resolve:846:10)
+      at defaultResolve (node:internal/modules/esm/resolve:973:11)
+      at #cachedDefaultResolve (node:internal/modules/esm/loader:756:20)
+      at #resolveAndMaybeBlockOnLoaderThread (node:internal/modules/esm/loader:776:38)
+      at nextStep (node:internal/modules/customization_hooks:189:26)
+      at resolveBaseSync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s0-t0104/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:11610)
+      at resolveDirectorySync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s0-t0104/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:12916)
+      at resolveTsPathsSync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s0-t0104/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:14123)
+      at resolve (file:///Users/minkey/orca/workspaces/orca-Lianghua/s0-t0104/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:17350) {
+    code: 'ERR_MODULE_NOT_FOUND',
+    url: 'file:///Users/minkey/orca/workspaces/orca-Lianghua/s0-t0104/src/server/decisionGate.ts'
+  }
+
+test at tests/t04-decision-gate.test.ts:203:1
+✖ T04 历史：已发布旧推荐只读标原状态（无资格口径），重放不发今天通知 (3.189125ms)
+  Error [ERR_MODULE_NOT_FOUND]: Cannot find module '/Users/minkey/orca/workspaces/orca-Lianghua/s0-t0104/src/server/decisionGate.ts' imported from /Users/minkey/orca/workspaces/orca-Lianghua/s0-t0104/tests/t04-decision-gate.test.ts
+      at finalizeResolution (node:internal/modules/esm/resolve:241:11)
+      at moduleResolve (node:internal/modules/esm/resolve:846:10)
+      at defaultResolve (node:internal/modules/esm/resolve:973:11)
+      at #cachedDefaultResolve (node:internal/modules/esm/loader:756:20)
+      at #resolveAndMaybeBlockOnLoaderThread (node:internal/modules/esm/loader:776:38)
+      at nextStep (node:internal/modules/customization_hooks:189:26)
+      at resolveBaseSync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s0-t0104/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:11610)
+      at resolveDirectorySync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s0-t0104/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:12916)
+      at resolveTsPathsSync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s0-t0104/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:14123)
+      at resolve (file:///Users/minkey/orca/workspaces/orca-Lianghua/s0-t0104/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:17350) {
+    code: 'ERR_MODULE_NOT_FOUND',
+    url: 'file:///Users/minkey/orca/workspaces/orca-Lianghua/s0-t0104/src/server/decisionGate.ts'
+  }

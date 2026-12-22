@@ -29,6 +29,15 @@ import type { StockMetaRecord, FetchTradeDates } from "./akshare.js";
 import { loadEnabledRiskParams, rulesFromParams, evaluateRiskRules, triggeredRuleNames } from "./risk.js";
 import type { RiskEvalContext, RiskRuleEvalInput } from "./risk.js";
 import { registerSignalsFromScan, maybeBackfillTracker } from "./signal-tracker.js";
+import {
+  ensureJobsForRun,
+  claimJob,
+  commitJobEvents,
+  markLegacyScanResults,
+  appendScanResults,
+  type JobRow,
+} from "./scanJobs.js";
+import { HttpError } from "../shared/codes.js";
 
 export type { BacktestStrategy };
 import type { KlineRow } from "../shared/types.js";
@@ -59,6 +68,53 @@ export const DEFAULT_STRATEGIES: BacktestStrategy[] = ["ma_cross", "breakout"];
 
 /** 逐股信号判定窗口：取每股最近 60 根日K（足够覆盖 MA20/突破20 日窗口） */
 const SIGNAL_WINDOW = 60;
+
+// ---------------------------------------------------------------------------
+// T01（R01/C01）历史时点截断：先截日再分窗
+// ---------------------------------------------------------------------------
+// E02 修复定稿：旧实现先取每股最新 N 根再找等于扫描日的行，找不到时回退最后一行
+// ——D 缺柱而 D+1 有柱时拿后一天判定并挂到 D；末行早于 D 时用旧信号；长参数预热不足。
+// 新约定：
+// 1. 查询层先限定 date ≤ D 再取窗口（SQL WHERE date <= D + ROW_NUMBER 分窗），
+//    窗口内精确匹配 D；窗口末日 ≠ D → MISSING_D（该标的不产生候选，不回退旧行）；
+// 2. 预热检查：策略参数所需窗口（如慢线 120）+ 判定日 → 所需最少根数；
+//    窗口不足 → 不判定，计入 warmupInsufficient（degraded 语义，不虚造信号）；
+// 3. 缺交易日历 → 拒绝调度（422 CALENDAR_UNKNOWN 语义），不再退周一至五。
+
+/**
+ * T01 时点截断：扫描窗口 SQL 截点（date ≤ D）。
+ * 独立导出供测试与调用方对齐口径：截点即扫描日本身（含当日）。
+ */
+export function scanWindowCutoff(scanDate: string): string {
+  return scanDate;
+}
+
+/**
+ * T01 预热需求：策略判定所需最少 K 线根数 = max(慢线, lookback) + 1（判定日本身）。
+ * - ma_cross：慢线 slow（默认 20）——MA(slow) 与前一日 MA 都要完整；
+ * - breakout：max(lookback, slow)（突破窗口 + 均线离场参照，取较大者）。
+ * 预热不足 → 不判定（warmupInsufficient 计数），不虚造信号。
+ */
+export function slowWindowOf(
+  strategy: BacktestStrategy,
+  params: StrategyParams | null | undefined,
+): number {
+  // 判定日本身 1 根；窗口元素计入判定日，故需求 = 窗口参数 + 1 根。
+  // breakout：突破窗口 lookback 决定可判定性（i >= lookback 才判定）；
+  // slow 仅影响离场信号（跌破 MA 才离场），不作为入场判定门槛，不参与预热需求。
+  if (strategy === "breakout") {
+    const lookback = Number.isFinite(params?.lookback) ? Number(params?.lookback) : 20;
+    return lookback + 1;
+  }
+  const slow = Number.isFinite(params?.slow) ? Number(params?.slow) : 20;
+  return slow + 1;
+}
+
+/** 单标的时间点判定结果（T01：区分 MISSING_D / WARMUP / OK） */
+export type TimePointVerdict =
+  | { status: "ok"; window: KlineRow[] }
+  | { status: "missing_d"; reason: string }
+  | { status: "warmup_insufficient"; reason: string; have: number; need: number };
 
 /** 单策略生效参数（strategies 表 params_json 解析后，缺字段用默认） */
 export interface StrategyParams {
@@ -246,7 +302,63 @@ export interface ScanStrategyPlan {
 }
 
 export function scanStrategyRoster(db: Database.Database): ScanStrategyPlan {
-  let rows: { name: string; status: string | null; enabled: number }[];
+  const roster = resolveEffectiveRoster(db, undefined);
+  return { full: roster.full, exitOnly: roster.exitOnly };
+}
+
+// ---------------------------------------------------------------------------
+// T02（R02）：统一策略入口 —— 显式点名与定时执行同一 effectiveRoster 解析
+// ---------------------------------------------------------------------------
+
+/** strategies 表一行（名册解析视角） */
+interface RosterDbRow {
+  name: string;
+  status: string | null;
+  enabled: number;
+  params_version: number | null;
+}
+
+/**
+ * 统一名册解析结果（显式点名与定时执行共用）。
+ * - full：本次全量产出（buy/exit）的 active 策略；
+ * - exitOnly：只产出离场信号（buy 丢弃、exit 带 pausedExit 标记）的 paused 策略；
+ *   任何点名组合下离场义务不丢失（Q2 定稿：暂停只停新入场，离场照走）；
+ * - fallbackDefault：strategies 表不存在/无行时回退内置默认集（旧行为延续）；
+ *   表有行但全 retired 时为 false（不回填默认策略，零执行即空）。
+ */
+export interface EffectiveRoster {
+  full: BacktestStrategy[];
+  exitOnly: BacktestStrategy[];
+  fallbackDefault: boolean;
+}
+
+/**
+ * T02 核心函数：显式点名与定时执行走同一名册解析。
+ *
+ * 行为（R02 定稿）：
+ * - 无点名（定时/默认）：读 strategies 全表 → active 进 full、paused 进 exitOnly、
+ *   retired 不参与；表不存在/无行回退内置默认集（全 retired 不回填，R2 P1 定稿）。
+ * - 显式点名：请求名与可执行名册求交——
+ *   · 名册内 active → full（行为与定时口径一致）；
+ *   · 名册内 paused → exitOnly（点名只可缩小范围，不得把 paused 升级为全量——
+ *     新增保护「显式选择不扩大权限」）；
+ *   · 名册内 retired → HttpError 409（不可复活）；
+ *   · 未注册名 → HttpError 422（不静默忽略，不回退全量）；
+ *   · 请求名带 expectedVersions 且与 registry 当前 paramsVersion 不符 → 409
+ *     VERSION_CHANGED（参数快照已变，调用方须先重读 registry）；
+ *   · 点名交集为空 → HttpError 422（显式点名必须至少命中一个可执行名，不得静默
+ *     回退全量——旧实现 valid.length===0 → undefined → 全量扫描的缺陷已修）。
+ * - 参数不在此函数装配（调用方一律用 loadStrategyParams 读 registry 当前
+ *   params_json 快照），调用方自带参数不参与运行（无参数覆盖入口）。
+ *
+ * 旧库（无 status 列）回退 enabled=1 语义；表不存在回退默认集。
+ */
+export function resolveEffectiveRoster(
+  db: Database.Database,
+  requested?: string[],
+  expectedVersions?: Record<string, number>,
+): EffectiveRoster {
+  let rows: RosterDbRow[];
   let tableMissing = false;
   try {
     const hasStatus = db
@@ -254,26 +366,77 @@ export function scanStrategyRoster(db: Database.Database): ScanStrategyPlan {
       .get() as { n: number };
     rows =
       hasTargetColumn(db) && hasTargetColumnN(hasStatus)
-        ? (db.prepare("SELECT name, status, enabled FROM strategies").all() as { name: string; status: string | null; enabled: number }[])
-        : (db.prepare("SELECT name, NULL AS status, enabled FROM strategies").all() as { name: string; status: string | null; enabled: number }[]);
+        ? (db.prepare("SELECT name, status, enabled, params_version FROM strategies").all() as RosterDbRow[])
+        : (db.prepare("SELECT name, NULL AS status, enabled, NULL AS params_version FROM strategies").all() as RosterDbRow[]);
   } catch {
     rows = [];
     tableMissing = true; // strategies 表不存在（迁移版本更早的库）：回退默认
   }
-  const isKnown = (n: string): n is BacktestStrategy => n === "ma_cross" || n === "breakout";
-  // R2 P1 定稿：回退条件 = 表不存在或无行；表有行但全部 retired 时不回退——
-  // 已全部 retired 的策略不得被默认集重新扫描（结果为空即空，不虚造调度）。
-  if (tableMissing || rows.length === 0) return { full: [...DEFAULT_STRATEGIES], exitOnly: [] };
+
+  const statusOf = (r: RosterDbRow): string => r.status ?? (r.enabled === 1 ? "active" : "paused");
+
+  // 定时口径（无点名）：名册 = 全表分类；表不存在/无行回退默认集。
+  if (requested == null) {
+    if (tableMissing || rows.length === 0) {
+      return { full: [...DEFAULT_STRATEGIES], exitOnly: [], fallbackDefault: true };
+    }
+    const full: BacktestStrategy[] = [];
+    const exitOnly: BacktestStrategy[] = [];
+    for (const r of rows) {
+      if (!isKnownRosterName(r.name)) continue; // 表内未知策略名忽略（登记成功≠可执行）
+      const status = statusOf(r);
+      if (status === "active") full.push(r.name);
+      else if (status === "paused") exitOnly.push(r.name);
+      // retired：不参与调度（历史保留）
+    }
+    // R2 P1 定稿：表有行但全 retired（或全非可执行）时不回退默认集
+    return { full, exitOnly, fallbackDefault: false };
+  }
+
+  // 显式点名：请求名 ∩ 名册（交集），并逐名校验——手动选择只可缩小运行范围，
+  // 不得越过暂停/退役/参数版本（新增保护：显式选择不扩大权限）。
+  const requestedList = Array.isArray(requested) ? requested.map((n) => String(n).trim()) : [];
+  if (requestedList.length === 0) {
+    throw new HttpError(422, "显式点名 strategies 必须为非空数组（未知名或空列表拒绝，不回退全量）");
+  }
+  const byName = new Map(rows.map((r) => [r.name, r]));
   const full: BacktestStrategy[] = [];
   const exitOnly: BacktestStrategy[] = [];
-  for (const r of rows) {
-    if (!isKnown(r.name)) continue; // 表内未知策略名忽略
-    const status = r.status ?? (r.enabled === 1 ? "active" : "paused"); // 旧库语义映射
-    if (status === "active") full.push(r.name);
-    else if (status === "paused") exitOnly.push(r.name);
-    // retired：不参与调度（历史保留）
+  for (const name of requestedList) {
+    const row = byName.get(name);
+    if (!row) {
+      // 未注册名：422 拒绝（不静默忽略——注册成功不代表可执行，E03）
+      throw new HttpError(422, `未知名拒绝：strategies 含未注册/不可执行策略「${row0Name(name)}」（R02：自定义名称登记成功不代表可执行）`);
+    }
+    if (!isKnownRosterName(name)) {
+      // 已注册（strategies 表有行）但不是内置可执行适配器名：422（普通路径只识别两个内置策略）
+      throw new HttpError(422, `未知名拒绝：「${name}」已登记但无内置可执行适配器（内置：${DEFAULT_STRATEGIES.join("/")}）`);
+    }
+    const status = statusOf(row!);
+    if (status === "retired") {
+      throw new HttpError(409, `RETIRED：策略 ${name} 已退役，不可复活、不可点名执行（历史数据保留）`);
+    }
+    // paramsVersion 校验（调用方声明 expectedVersions 时才校验；快照 v8 参数以 registry 当前值为准）
+    const expected = expectedVersions?.[name];
+    if (expected != null && Number(expected) !== (Number(row.params_version) || 1)) {
+      throw new HttpError(
+        409,
+        `VERSION_CHANGED：策略 ${name} 参数版本已变化（请求期望 ${expected}，registry 当前 ${Number(row.params_version) || 1}）——请重新读取 /api/strategies 后重试`,
+      );
+    }
+    if (status === "active") full.push(name);
+    else exitOnly.push(name); // paused：只停新入场，离场照走（exit-only）
   }
-  return { full, exitOnly };
+  return { full, exitOnly, fallbackDefault: false };
+}
+
+function row0Name(name: string): string {
+  // 未注册名（表无行）的错误信息里不回显 row（rows 为空 Map），直接用请求名
+  return name;
+}
+
+function isKnownRosterName(n: string): n is BacktestStrategy {
+  return n === "ma_cross" || n === "breakout";
 }
 
 /**
@@ -317,18 +480,23 @@ function hasTargetColumnN(x: { n: number }): boolean {
 
 // ---------- 扫描核心 ----------
 
-/** 每股最近 N 根日K（批量：一次查询取全市场窗口，避免逐股 N 次查询） */
-function loadRecentKlines(db: Database.Database, limitPerCode: number): Map<string, KlineRow[]> {
+/** 每股截至扫描日的最近 N 根日K（批量：一次查询取全市场窗口，避免逐股 N 次查询）。
+ * T01（先截日再分窗）：WHERE date <= asOf 先限定时点，再 ROW_NUMBER 取每股最近 N 根；
+ * 返回行按 code, date ASC。 */
+function loadRecentKlines(db: Database.Database, limitPerCode: number, asOf?: string): Map<string, KlineRow[]> {
+  const cutoffClause = asOf ? "WHERE k.date <= ?" : "";
+  const params: (number | string)[] = asOf ? [asOf, limitPerCode] : [limitPerCode];
   const rows = db
     .prepare(
       `SELECT code, date, open, high, low, close, volume, source, updated_at, adj_factor, qfq_price
        FROM (
          SELECT k.*, ROW_NUMBER() OVER (PARTITION BY code ORDER BY date DESC) AS rn
          FROM kline_day k
+         ${cutoffClause}
        ) WHERE rn <= ?
        ORDER BY code, date ASC`,
     )
-    .all(limitPerCode) as {
+    .all(...params) as {
     code: string;
     date: string;
     open: number;
@@ -362,19 +530,61 @@ function loadRecentKlines(db: Database.Database, limitPerCode: number): Map<stri
   return map;
 }
 
-/** 单股单策略：信号判定（复用 backtest.ts 的 createSignalEvaluator，不重写算法） */
+/**
+ * T01 联动（T03-B）：实际扫描窗口 = max(调用方 window, 该策略预热需求 slowWindowOf)。
+ * 长参数（slow/lookback > 59）不再恒 warmup_insufficient；仍受 T01 时点截断约束。
+ */
+export function effectiveWindowOf(
+  requested: number | undefined,
+  strategy: BacktestStrategy,
+  params: StrategyParams | null | undefined,
+): number {
+  return Math.max(requested ?? SIGNAL_WINDOW, slowWindowOf(strategy, params));
+}
+
+/**
+ * T01 单标的时间点校验（先截日再分窗的窗口内判定）：
+ * - 窗口已由查询层限定 date ≤ D（loadKlinesUpToDate），升序；
+ * - 窗口末日 ≠ D → MISSING_D（不回退旧行，不拿未来行判定）；
+ * - 窗口根数 < 预热需求（slowWindowOf）→ warmup_insufficient（degraded，不判定）；
+ * - 通过 → ok，返回精确止于 D 的窗口。
+ */
+export function timePointVerdict(
+  window: KlineRow[],
+  scanDate: string,
+  strategy: BacktestStrategy,
+  params: StrategyParams | null | undefined,
+): TimePointVerdict {
+  const last = window[window.length - 1];
+  if (!last || last.date !== scanDate) {
+    // D 缺柱（含末行早于 D / D+1 有柱但被截掉两种情形）：显式 MISSING_D，不回退
+    return { status: "missing_d", reason: `判定日 ${scanDate} 缺K线（窗口止于 ${last?.date ?? "无"}）` };
+  }
+  const need = slowWindowOf(strategy, params);
+  if (window.length < need) {
+    return {
+      status: "warmup_insufficient",
+      reason: `预热不足：需 ${need} 根（参数窗口+判定日），实际 ${window.length} 根`,
+      have: window.length,
+      need,
+    };
+  }
+  return { status: "ok", window };
+}
+
+/**
+ * 单股单策略：信号判定（复用 backtest.ts 的 createSignalEvaluator，不重写算法）。
+ * T01 起必须传入已截日的窗口（date ≤ scanDate，升序），本函数不再自行截断或回退；
+ * 时间点不满足（缺 D / 预热不足）由调用方先经 timePointVerdict 判定并跳过。
+ */
 function evaluateStockSignals(
   rows: KlineRow[],
   strategy: BacktestStrategy,
-  scanDate: string,
+  _scanDate: string,
   params: StrategyParams = {},
 ): (RawStrategySignal & { close: number | null })[] {
-  // 只判定 ≤ scanDate 的窗口（回看窗口完整，但信号日期不越过扫描日）
-  const idx = rows.findIndex((r) => r.date === scanDate);
-  const upto = idx >= 0 ? idx : rows.length - 1;
-  const window = rows.slice(0, upto + 1);
-  // createSignalEvaluator 签名支持 { strategy, fast, slow, lookback }；
-  // params 解析失败/缺字段时 createSignalEvaluator 内部用默认值（5/20/20）。
+  // rows 已保证：升序、全部 ≤ scanDate、且末行 date === scanDate（调用方经 verdict 校验）
+  const window = rows;
   const evaluate = createSignalEvaluator(window, { strategy, ...params });
   const last = window[window.length - 1];
   const raw = last ? evaluate(window.length - 1) : [];
@@ -471,12 +681,29 @@ export interface RunScanOptions {
   date?: string;
   /** 启用策略覆盖（默认 strategies 表 / 内置默认集） */
   strategies?: BacktestStrategy[];
+  /**
+   * T02（R02）：调用方声明的参数版本快照（name → paramsVersion）。
+   * 与 registry 当前 paramsVersion 不符 → HttpError 409 VERSION_CHANGED；
+   * 仅在显式点名时逐名校验。参数本身一律用 registry 当前 params_json 装配，
+   * 不接受调用方自带参数覆盖运行。
+   */
+  expectedVersions?: Record<string, number>;
   /** 逐股K线窗口大小（默认 60，测试可调小） */
   window?: number;
   /** 日志开关（测试静默） */
   log?: boolean;
   /** 风控规则评估开关（默认 true；批3a。false 仅测试隔离用） */
   riskEvaluation?: boolean;
+  /** T03-B：追踪 traceId（透传到 job.trace_id） */
+  traceId?: string;
+  /**
+   * T01 交易日历状态注入（缺省读进程内日历缓存）：
+   * - { available: true }：日历可用（生产定时路径先 refreshTradeCalendar）；
+   * - { available: false, reason }：日历不可用 → 拒绝调度（CALENDAR_UNKNOWN 语义），
+   *   不再回退周一至五；
+   * - undefined（缺省）：仅手工显式扫描放行（旧 API 兼容；定时调度必须传 available:true）。
+   */
+  calendar?: { available: boolean; reason?: string };
 }
 
 export interface RunScanAsyncOptions extends RunScanOptions {
@@ -487,11 +714,21 @@ export interface RunScanAsyncOptions extends RunScanOptions {
 export interface RunScanSummary {
   date: string;
   strategies: string[];
+  /** T02：exit-only（paused）策略清单 —— 任何点名组合下离场义务可见可审计 */
+  exitOnly: string[];
   universe: number;
   filtered: Record<string, number>;
   scanned: number;
   signals: number;
   durationMs: number;
+  /** T01：判定日缺柱被跳过的标的数（degraded 语义，不虚造信号） */
+  missingD?: number;
+  /** T01：预热不足被跳过的（策略×标的）对数（degraded 语义） */
+  warmupInsufficient?: number;
+  /** T03-B：本次运行的 jobId 清单（一策略一 job） */
+  jobIds?: number[];
+  /** T03-B：追踪 traceId（透传到 job.trace_id） */
+  traceId?: string;
 }
 
 /**
@@ -511,6 +748,17 @@ export function runScan(options: RunScanOptions = {}): RunScanSummary {
   const say = (msg: string) => {
     if (log) console.log(`[scan] ${msg}`);
   };
+
+  // T01（0）交易日历门禁：定时调度路径必须传 calendar:{available:true}；
+  // 显式传入 available:false → 拒绝调度（422 CALENDAR_UNKNOWN 语义，不再退周一至五）；
+  // 未传（手工显式扫描）放行 —— 旧 API/手动重扫兼容，定时调度侧经 shouldTriggerScheduledScan 收紧。
+  if (options.calendar && !options.calendar.available) {
+    const reason = options.calendar.reason ?? "交易日历不可用";
+    const err = new Error(`交易日历不可用，停止调度（CALENDAR_UNKNOWN）：${reason}`) as Error & { code?: string; status?: number };
+    err.code = "CALENDAR_UNKNOWN";
+    err.status = 422;
+    throw err;
+  }
 
   // 0) 风控规则（批3a）：读表一次，买入信号触发上限时降级标注；表缺席/异常自动降级不阻塞
   const riskOn = options.riskEvaluation ?? true;
@@ -532,28 +780,95 @@ export function runScan(options: RunScanOptions = {}): RunScanSummary {
     }
   }
 
-  // 3) 逐策略 × 逐股信号判定（params 来自 strategies 表，缺省用默认值）
+  // 3) 逐策略 × 逐股信号判定（params 一律来自 strategies 表 registry 当前快照）
   // P0-2 定稿：paused 策略仍参与扫描但只产出 exit/sell 信号（存量持仓离场义务，buy 丢弃、
   // 落库正常留痕）；active 全量产出不变；retired 不参与调度。
-  const plan = options.strategies
-    ? { full: options.strategies, exitOnly: [] as BacktestStrategy[] }
-    : scanStrategyRoster(db);
+  // T02（R02）：显式点名与定时执行走同一 effectiveRoster 解析——点名只可缩小范围，
+  // 不得越过暂停/退役/参数版本；retired 409、未知名 422、版本不符 409 VERSION_CHANGED。
+  // 参数一律 loadStrategyParams 读 registry 当前 params_json（旧实现显式点名时给空参数表的缺陷已修）。
+  const plan = resolveEffectiveRoster(db, options.strategies, options.expectedVersions);
   const strategies = [...plan.full, ...plan.exitOnly];
-  const paramTable = options.strategies ? new Map<string, StrategyParams>() : loadStrategyParams(db);
-  const klines = loadRecentKlines(db, options.window ?? SIGNAL_WINDOW);
+  const paramTable = loadStrategyParams(db);
+  // T03-B：调度依据切 job 表 —— 事务内建 job（一策略一 job，裁定①），同 runKey 幂等；
+  // E04：不再以 scan_results 行数判未跑。job 建立失败（如修订不可定位）不虚造扫描。
+  // legacy 库（strategies 表不存在，回退 DEFAULT 扫描的旧契约）→ job 台账不可归属，
+  // 降级为仅扫描写结果（不虚造 job）；其余异常照常上抛。
+  let jobMap = new Map<string, JobRow>();
+  if (strategies.length > 0) {
+    try {
+      jobMap = ensureJobsForRun(db, date, strategies, { traceId: options.traceId });
+    } catch (err) {
+      const msg = String((err as Error).message ?? err);
+      if (!/no such table: strategies/i.test(msg)) throw err;
+      say(`job 台账不可用（strategies 表缺失，legacy 库），降级为仅扫描：${msg}`);
+    }
+  }
+  // T01 联动（T03-B）：窗口 = max(调用方 window, 各策略预热需求)——长参数不再恒 warmup_insufficient；
+  // 仍受 T01 时点截断约束（先截日再分窗）。
+  const maxWindow = Math.max(
+    options.window ?? SIGNAL_WINDOW,
+    ...strategies.map((s) => slowWindowOf(s, paramTable.get(s) ?? null)),
+  );
+  const klines = loadRecentKlines(db, maxWindow, scanWindowCutoff(date));
 
   /** 待写入行：date + strategy + code + signal_json */
   const pending: { date: string; strategy: string; code: string; signal_json: string }[] = [];
   const now = new Date().toISOString();
   const exitOnlySet = new Set(plan.exitOnly);
 
+  // T01 时点计数：missingD（判定日缺柱，按标的去重）与 warmupInsufficient（策略×标的）
+  const missingDCodes = new Set<string>();
+  let warmupInsufficient = 0;
+
+  // T03-B：按策略归组事件与 pending 行（一策略一 job 一事务提交，裁定①）
+  const eventsByStrategy = new Map<string, {
+    events: { code: string; eventType: "evaluation" | "candidate" | "exit" | "blocked"; outcome: "excluded" | "evaluated" | "missing" | "failed"; judgement: string | null; reason: string | null; rawEventJson: string | null }[];
+    pending: { date: string; strategy: string; code: string; signal_json: string }[];
+    excluded: number; evaluated: number; missing: number; failed: number;
+  }>();
+  const groupOf = (strategy: string) => {
+    let g = eventsByStrategy.get(strategy);
+    if (!g) {
+      g = { events: [], pending: [], excluded: 0, evaluated: 0, missing: 0, failed: 0 };
+      eventsByStrategy.set(strategy, g);
+    }
+    return g;
+  };
+
   for (const strategy of strategies) {
     for (const meta of tradable) {
       try {
         const rows = klines.get(meta.code);
-        // 停牌股无行情：自然无信号（约束说明，不特判不报错）
-        if (!rows || rows.length === 0) continue;
-        const signals = evaluateStockSignals(rows, strategy, date, paramTable.get(strategy) ?? {});
+        // 停牌股无行情：数据缺失语义（missing）留痕——不判定不虚造信号，且计入对账基数
+        if (!rows || rows.length === 0) {
+          groupOf(strategy).events.push({ code: meta.code, eventType: "evaluation", outcome: "missing", judgement: null, reason: "无行情数据（停牌或窗口内无 K 线）", rawEventJson: null });
+          groupOf(strategy).missing += 1;
+          continue;
+        }
+        // T01：时间点三态判定 —— 缺 D 不判定不回退；预热不足不判定；仅 OK 才评估
+        const verdict = timePointVerdict(rows, date, strategy, paramTable.get(strategy) ?? null);
+        if (verdict.status === "missing_d") {
+          missingDCodes.add(meta.code);
+          groupOf(strategy).events.push({ code: meta.code, eventType: "evaluation", outcome: "missing", judgement: null, reason: verdict.reason, rawEventJson: null });
+          groupOf(strategy).missing += 1;
+          continue; // 该标的不产生候选，不回退用最后一行/旧信号
+        }
+        if (verdict.status === "warmup_insufficient") {
+          warmupInsufficient += 1;
+          groupOf(strategy).events.push({ code: meta.code, eventType: "blocked", outcome: "missing", judgement: null, reason: verdict.reason, rawEventJson: null });
+          groupOf(strategy).missing += 1; // 预热不足同属数据缺失，计入对账（planned=excluded+evaluated+missing+failed）
+          continue; // degraded 语义：不判定，不虚造信号
+        }
+        groupOf(strategy).events.push({
+          code: meta.code,
+          eventType: "evaluation",
+          outcome: "evaluated",
+          judgement: "ok",
+          reason: null,
+          rawEventJson: null,
+        });
+        groupOf(strategy).evaluated += 1;
+        const signals = evaluateStockSignals(verdict.window, strategy, date, paramTable.get(strategy) ?? {});
         // P0-2：paused 策略只产出离场信号——buy 丢弃（显式日志，非静默），exit 原样落库留痕
         const visible = exitOnlySet.has(strategy)
           ? signals.filter((s) => {
@@ -575,23 +890,67 @@ export function runScan(options: RunScanOptions = {}): RunScanSummary {
             code: meta.code,
             signal_json: signalJson,
           });
+          groupOf(strategy).events.push({
+            code: meta.code,
+            eventType: sig.type === "exit" ? "exit" : "candidate",
+            outcome: "evaluated",
+            judgement: sig.type,
+            reason: sig.reason ?? null,
+            rawEventJson: signalJson,
+          });
         }
       } catch (err) {
         // 单策略（×单股）执行失败不中断整体扫描：记 error 继续下一个
         console.error(`[scan] 策略 ${strategy} 对 ${meta.code} 信号判定失败：`, (err as Error).message ?? err);
+        groupOf(strategy).events.push({ code: meta.code, eventType: "blocked", outcome: "failed", judgement: null, reason: String((err as Error).message ?? err), rawEventJson: null });
+        groupOf(strategy).failed += 1;
       }
     }
   }
 
-  // 4) 幂等写库：同 date 先删后插（单事务；无论是否有新信号都执行，保证重跑清空旧结果）
-  const insert = db.prepare(
-    `INSERT INTO scan_results (date, strategy, code, signal_json, created_at) VALUES (?, ?, ?, ?, ?)`,
-  );
-  const tx = db.transaction(() => {
-    db.prepare("DELETE FROM scan_results WHERE date = ?").run(date);
-    for (const row of pending) insert.run(row.date, row.strategy, row.code, row.signal_json, now);
-  });
-  tx();
+  // 4) T03-B 写库：scan_results 按 job 追加（E04：日期整批删插退役）+ v8 存量行 legacy 标注
+  try {
+    markLegacyScanResults(db); // 幂等：旧行（无 signal_event）→ legacy=1「旧批次不可验证」
+  } catch (err) {
+    console.error("[scan] v8 存量行 legacy 标注失败（不影响扫描）：", (err as Error).message ?? err);
+  }
+  const nowIso = new Date().toISOString();
+  const workerId = `node-${process.pid}`;
+  const jobIds: number[] = [];
+  for (const strategy of strategies) {
+    const job = jobMap.get(strategy);
+    if (!job) continue; // ensureJobsForRun 已在事务内建 job；此处防御
+    // 认领（queued → running；他方持有效租约则跳过提交——两进程同键只有一份提交）
+    const claimed = claimJob(db, job.id, workerId, nowIso);
+    if (!claimed) {
+      say(`job ${job.id}（${strategy}）已被其他 worker 认领，本次跳过提交`);
+      continue;
+    }
+    const g = groupOf(strategy);
+    // 过滤链计数：universe − tradable = excluded（按策略同口径）
+    const excludedCount = universe.length - tradable.length;
+    const planned = tradable.length; // 证券×策略对的入选评估基数
+    try {
+      const { events: evCount, job: finalJob } = commitJobEvents(
+        db,
+        claimed,
+        workerId,
+        g.events,
+        { planned: planned + excludedCount, excluded: excludedCount, evaluated: g.evaluated, missing: g.missing, failed: g.failed },
+        { now: nowIso },
+      );
+      jobIds.push(finalJob.id);
+      say(`job ${finalJob.id}（${strategy}）attempt=${finalJob.attempt} state=${finalJob.state} events=${evCount}`);
+    } catch (err) {
+      console.error(`[scan] job ${job.id}（${strategy}）提交失败：`, (err as Error).message ?? err);
+    }
+  }
+  // scan_results 追加写入（不再删插；同批次幂等）
+  try {
+    appendScanResults(db, pending, nowIso);
+  } catch (err) {
+    console.error("[scan] scan_results 追加写入失败（不影响事件已提交）：", (err as Error).message ?? err);
+  }
 
   // 4b) 信号跟踪登记（批3b M9）：scan_results 当日买入信号 → signal_tracker（含风控降级信号，
   // risk_downgraded 区分标注）。INSERT OR IGNORE 幂等（同 code+date+strategy 不重复登记）；
@@ -606,16 +965,23 @@ export function runScan(options: RunScanOptions = {}): RunScanSummary {
   const summary: RunScanSummary = {
     date,
     strategies: [...strategies],
+    exitOnly: [...plan.exitOnly],
     universe: universe.length,
     filtered,
     scanned: tradable.length,
     signals: pending.length,
     durationMs: Date.now() - started,
+    ...(missingDCodes.size > 0 ? { missingD: missingDCodes.size } : {}),
+    ...(warmupInsufficient > 0 ? { warmupInsufficient } : {}),
+    ...(jobIds.length > 0 ? { jobIds } : {}),
   };
   say(
-    `扫描完成 ${date} 策略=[${summary.strategies.join(",")}] universe=${summary.universe} ` +
+    `扫描完成 ${date} 策略=[${summary.strategies.join(",")}] exitOnly=[${summary.exitOnly.join(",")}] ` +
+      `universe=${summary.universe} ` +
       `过滤=${JSON.stringify(summary.filtered)} 扫描=${summary.scanned} 信号=${summary.signals} ` +
-      `${summary.durationMs}ms`,
+      `${summary.durationMs}ms` +
+      (missingDCodes.size > 0 ? ` 缺判定日=${missingDCodes.size}` : "") +
+      (warmupInsufficient > 0 ? ` 预热不足=${warmupInsufficient}` : ""),
   );
   return summary;
 }

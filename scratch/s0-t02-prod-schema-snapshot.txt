@@ -1,0 +1,12 @@
+CREATE TABLE strategies (
+        name        TEXT PRIMARY KEY,
+        enabled     INTEGER NOT NULL DEFAULT 1,
+        params_json TEXT,
+        created_at  TEXT    NOT NULL,
+        updated_at  TEXT    NOT NULL
+      , version TEXT NOT NULL DEFAULT 'v1', display_name TEXT, owner TEXT NOT NULL DEFAULT 'platform' CHECK (owner IN ('quant_team', 'platform')), required_data TEXT, params_schema TEXT, status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'paused', 'retired')), params_version INTEGER NOT NULL DEFAULT 1);
+## 生产库只读快照 2026-12-22 16:27:50 +0800
+db: /Users/minkey/智能体工作空间/orca-Lianghua/data/dashboard.db (mode=ro 打开)
+user_version: 8
+tables: kline_day, positions, push_messages, risk_rules, scan_results, signal_tracker, sqlite_sequence, stock_meta, strategies, watchlist
+row_counts: kline_day=4128 positions=3 push_messages=3 risk_rules=6 scan_results=12 signal_tracker=0 stock_meta=5598 strategies=2 watchlist=3

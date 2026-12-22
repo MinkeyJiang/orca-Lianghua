@@ -442,6 +442,17 @@ test("signal-tracker：runScan 后自动登记 buy 信号（含幂等重扫）",
 
 test("N1：advice 非持仓强买条目透传当日扫描 riskFlags/riskDowngraded", async () => {
   freshDb();
+  { const { registerValidation, resetValidationsForTest } = await import("../src/server/decisionGate.ts");
+    resetValidationsForTest();
+    registerValidation(getDb(), "SH600519", "ma_cross", "v1", "2026-12-16T00:00:00Z");
+    registerValidation(getDb(), "SZ000001", "ma_cross", "v1", "2026-12-16T00:00:00Z"); } // T04：有效验证 → gate 放行强买条目
+  { // T04-strict（PM 复检）：行业齐备（stock_meta.sector 临时列），否则 gate 拒强买条目
+    const db = getDb();
+    const cols = (db.prepare("PRAGMA table_info(stock_meta)").all() as { name: string }[]).map((c) => c.name);
+    if (!cols.includes("sector")) db.exec("ALTER TABLE stock_meta ADD COLUMN sector TEXT");
+    db.prepare(`INSERT INTO stock_meta (code, name, list_date, is_st, sector) VALUES ('SH600519', '贵州茅台', NULL, 0, '食品饮料') ON CONFLICT(code) DO UPDATE SET name = excluded.name, sector = excluded.sector`).run();
+    db.prepare(`INSERT INTO stock_meta (code, name, list_date, is_st, sector) VALUES ('SZ000001', '平安银行', NULL, 0, '银行') ON CONFLICT(code) DO UPDATE SET name = excluded.name, sector = excluded.sector`).run();
+  }
   seedScanRow(T0, "ma_cross", "SH600519", {
     type: "buy",
     reason: "金叉",

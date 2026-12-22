@@ -1,0 +1,101 @@
+✔ T04 gate：validationId 缺失 → 拒绝（S0 资格口径，设计意图） (6.98475ms)
+✔ T04 gate：validationId 失配 → 拒绝；合法且规则齐备 → allowed=true (1.598542ms)
+✔ T04 gate：风险规则读取失败/为空 → 拒绝（E05 fail-open 修复） (1.25175ms)
+✔ T04 gate：北交所标的 → 拒绝（覆盖每条出口路径，不只 scan 过滤） (1.238666ms)
+✔ T04 gate：离场单列 —— exit 不强制 validationId，不受否决；数据不足离场 exitPending (1.202291ms)
+✔ T04 出口1 advice：风险规则表缺失 → 强买发布数=0，决策待办落库 (506.296042ms)
+✔ T04 出口2 strategy-board：北交所 buy → 推荐列表不展示，决策落库 (15.749125ms)
+✔ T04 出口3 postclose：风险规则表缺失 → 速递无强买明细，决策落库 (4.716583ms)
+✔ T04 出口4 通知+强制刷新：generateAndStorePush 缺依赖 → 发布数=0 不崩 (4.315167ms)
+✖ T04 gate：行业缺失 → 拒绝（PM 复检 strict 口径，先红：当前标注不拒绝） (3.848916ms)
+✖ T04 出口1 advice：行业缺失 → 强买发布数=0，决策待办落库（先红：当前发布） (123.84775ms)
+✖ T04 出口2 strategy-board：行业缺失 → 推荐列表不展示，决策落库（先红：当前展示） (8.348209ms)
+✖ T04 出口3+4 postclose/index：行业缺失 → 速递与强制刷新产物无强买明细，决策落库（先红：当前发布） (5.370709ms)
+✔ T04 API：GET /api/v2/decisions/:id 200/404 + 待办队列可查 (56.664584ms)
+✔ T04 历史：已发布旧推荐只读标原状态（无资格口径），重放不发今天通知 (1.998209ms)
+ℹ tests 15
+ℹ suites 0
+ℹ pass 11
+ℹ fail 4
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 816.533
+
+✖ failing tests:
+
+test at tests/t04-decision-gate.test.ts:181:1
+✖ T04 gate：行业缺失 → 拒绝（PM 复检 strict 口径，先红：当前标注不拒绝） (3.848916ms)
+  AssertionError [ERR_ASSERTION]: 行业缺失/上下文不完整 → 拒绝（PM 复检 strict）
+  
+  true !== false
+  
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s0-t0104/tests/t04-decision-gate.test.ts:187:10)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1454:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: true,
+    expected: false,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests/t04-decision-gate.test.ts:197:1
+✖ T04 出口1 advice：行业缺失 → 强买发布数=0，决策待办落库（先红：当前发布） (123.84775ms)
+  AssertionError [ERR_ASSERTION]: 行业缺失强买被 gate 否决不发布（当前实现放行，先红）
+  + actual - expected
+  
+  + {
+  +   advice: '强买',
+  +   code: 'SH600003',
+  +   name: 'SH600003',
+  +   reasons: [
+  +     '均线金叉'
+  +   ],
+  +   riskNote: '⚠ 市场风险：股价受宏观、政策、流动性与情绪影响波动剧烈，历史表现不代表未来。策略风险：量化信号基于历史规律统计，存在失效可能，信号非买卖依据，请结合自身风险承受能力独立决策。'
+  + }
+  - undefined
+  
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s0-t0104/tests/t04-decision-gate.test.ts:206:10)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1454:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: { code: 'SH600003', name: 'SH600003', advice: '强买', reasons: [ '均线金叉' ], riskNote: '⚠ 市场风险：股价受宏观、政策、流动性与情绪影响波动剧烈，历史表现不代表未来。策略风险：量化信号基于历史规律统计，存在失效可能，信号非买卖依据，请结合自身风险承受能力独立决策。' },
+    expected: undefined,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests/t04-decision-gate.test.ts:213:1
+✖ T04 出口2 strategy-board：行业缺失 → 推荐列表不展示，决策落库（先红：当前展示） (8.348209ms)
+  AssertionError [ERR_ASSERTION]: 行业缺失 buy 不进推荐（当前实现展示，先红）
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s0-t0104/tests/t04-decision-gate.test.ts:223:10)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1454:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }
+
+test at tests/t04-decision-gate.test.ts:229:1
+✖ T04 出口3+4 postclose/index：行业缺失 → 速递与强制刷新产物无强买明细，决策落库（先红：当前发布） (5.370709ms)
+  AssertionError [ERR_ASSERTION]: 速递强买明细不发布（当前实现发布，先红）
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s0-t0104/tests/t04-decision-gate.test.ts:237:10)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1454:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }
