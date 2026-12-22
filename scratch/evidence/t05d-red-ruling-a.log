@@ -1,0 +1,97 @@
+✔ T05-B L1：HTTP 200 但解析失败 → accessible=pass / parseable=fail（200 不替代后三级） (2.645542ms)
+✔ T05-B L2：数值非有限（NaN/Infinity/超界）→ parseable=fail；业务约束违例 → quality=fail (0.364292ms)
+✔ T05-B L3：业务约束 low≤open/close≤high、量额非负 → 违例记 quality=fail（隔离可辨） (0.662334ms)
+✔ T05-B L4：缺源时间不可判新鲜 → fresh=unknown，不虚判（数据不虚造） (0.226375ms)
+✔ T05-B L5：权限失败不重试（entitlement 失败 fetch 仅 1 次调用，不进重试） (0.219ms)
+✔ T05-B L6：午休/节假日不虚报过期 —— 合法休市用最近应有批次（历不可得=unknown） (0.596125ms)
+✔ T05-B C05-1：两包装同上游（同 family）不同值 → 不产生 conflict，如实标单源 (0.766917ms)
+✔ T05-B C05-2：两独立源收盘差 1 tick → conflict 落库 + 原值并列 + researchAllowed=false (0.340459ms)
+✔ T05-B C05-2b：量额舍入差 ≤ max(1元, 较大绝对额×0.0001) → 舍入差保留原值不冲突 (0.177375ms)
+✖ T05-B C05-2c：单位不同 → 不可比（不冲突不误报）；复权价对原价 → 拒绝对账 (0.491ms)
+✖ T05-B C05-2d：盘中报价源时间差 ≤3 秒同会话可对账；一跳差异仅供展示禁作成交证据；>3 秒未对齐 (0.196ms)
+✔ T05-B C05-2e：复权归一相对差 >1e-6 或事件日/拆分方向不一致 → 冲突 (0.180042ms)
+✔ T05-B C05-3a：连续三次失败 → 进入冷却（停 60 秒）；冷却内单请求试探节流生效 (0.129583ms)
+✔ T05-B C05-3b：恢复=重验新批次不改旧批次（503 后恢复，旧批次原样可查） (0.360666ms)
+✔ T05-B A05 API：GET /api/v2/quality 200 降级 / 503 无可用数据；issues 下钻；jobs 202 (45.606166ms)
+✖ T05-D 裁定A-1：无候选 → researchAllowed=false + researchPending=true（无证据不作可研究承诺） (0.274333ms)
+✖ T05-D 裁定A-2：多族不可比（单位不同）→ researchAllowed=false + researchPending=true；等齐重对账后恢复 true (0.218958ms)
+ℹ tests 17
+ℹ suites 0
+ℹ pass 13
+ℹ fail 4
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 130.416708
+
+✖ failing tests:
+
+test at tests/t05b-quality.test.ts:373:1
+✖ T05-B C05-2c：单位不同 → 不可比（不冲突不误报）；复权价对原价 → 拒绝对账 (0.491ms)
+  AssertionError [ERR_ASSERTION]: 不可比=未知独立性 → 禁止研究（fail-closed，主管裁定选项 A）
+  
+  true !== false
+  
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s1-t05a/tests/t05b-quality.test.ts:396:10)
+      at async Test.run (node:internal/test_runner/test:1454:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: true,
+    expected: false,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests/t05b-quality.test.ts:418:1
+✖ T05-B C05-2d：盘中报价源时间差 ≤3 秒同会话可对账；一跳差异仅供展示禁作成交证据；>3 秒未对齐 (0.196ms)
+  AssertionError [ERR_ASSERTION]: 源时间未对齐=未知独立性 → 禁止研究（主管裁定选项 A）
+  
+  true !== false
+  
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s1-t05a/tests/t05b-quality.test.ts:454:10)
+      at async Test.run (node:internal/test_runner/test:1454:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: true,
+    expected: false,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests/t05b-quality.test.ts:641:1
+✖ T05-D 裁定A-1：无候选 → researchAllowed=false + researchPending=true（无证据不作可研究承诺） (0.274333ms)
+  AssertionError [ERR_ASSERTION]: 无候选=未知独立性 → 禁止研究（fail-closed，主管裁定选项 A）
+  
+  true !== false
+  
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s1-t05a/tests/t05b-quality.test.ts:655:10)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1454:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: true,
+    expected: false,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests/t05b-quality.test.ts:660:1
+✖ T05-D 裁定A-2：多族不可比（单位不同）→ researchAllowed=false + researchPending=true；等齐重对账后恢复 true (0.218958ms)
+  AssertionError [ERR_ASSERTION]: 不可比=未知独立性 → 禁止研究（主管裁定选项 A）
+  
+  true !== false
+  
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s1-t05a/tests/t05b-quality.test.ts:681:10)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1454:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: true,
+    expected: false,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }

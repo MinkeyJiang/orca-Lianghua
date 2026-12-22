@@ -8,6 +8,8 @@
  * - 阈值表（本文件 RECON_THRESHOLDS 常量，可调；★初始阈值待样本校准）；
  * - 冲突处理：原值并列展示，不取均值，不删不改旧批次；写 conflict
  *   （candidates 全集+tolerance+delta）；冲突字段 researchAllowed=false；创建 issue。
+ * - 不可比=未知独立性实质情形 → researchAllowed=false + researchPending=true
+ *   （T05-D 主管裁定选项 A：fail-closed 等齐重对账后恢复；不冲突不误报不变）。
  * - 恢复（05）：连续三次失败→停 60 秒→单请求试探→两轮连续质量通过→恢复；
  *   恢复=增量补齐→对账→冻结新快照（T06 只留接口位）→重算依赖→重新验收发布资格。
  *
@@ -189,7 +191,10 @@ export async function reconcileDomain(input: {
 }): Promise<ReconVerdict[]> {
   const { db, domain, instrumentId, eventAt, candidates, now, tick } = input;
   if (candidates.length === 0) {
-    return [{ domain, instrumentId, eventAt, comparable: false, notComparableReason: "无候选", independentFamilies: 0, consensus: null, researchAllowed: true }];
+    // T05-D 主管裁定（选项 A，PM 观察项）：无候选=未知独立性实质情形（无任何证据）
+    // → fail-closed 禁止研究（原 true 违 05「冲突或未知独立性→禁止研究」）；
+    // researchPending=true 标注待补候选重对账；comparable:false 不冲突不误报不变。
+    return [{ domain, instrumentId, eventAt, comparable: false, notComparableReason: "无候选", independentFamilies: 0, consensus: null, researchAllowed: false, researchPending: true }];
   }
 
   // ---- 单源族一票：同 upstream_family 只取一票（按登记顺序取最后写入的候选） ----
@@ -210,7 +215,12 @@ export async function reconcileDomain(input: {
   for (let i = 1; i < votes.length; i++) {
     const cmp = pairComparable(domain, votes[0]!, votes[i]!);
     if (!cmp.comparable) {
-      return [{ domain, instrumentId, eventAt, comparable: false, notComparableReason: cmp.reason, independentFamilies, consensus: null, researchAllowed: true }];
+      // T05-D 主管裁定（选项 A，PM 观察项）：不可比=未知独立性实质情形（两源各说
+      // 各话真值未知——既不能证明一致也不能证明冲突）→ fail-closed 禁止研究
+      // （05「冲突或未知独立性→禁止研究」；原 true 被下游读作「该字段当前可研究」，
+      // 与实际状态不符）；researchPending=true 标注等齐重对账后恢复；
+      // comparable:false 不冲突不误报（不写 conflict 不误报）语义不变。
+      return [{ domain, instrumentId, eventAt, comparable: false, notComparableReason: cmp.reason, independentFamilies, consensus: null, researchAllowed: false, researchPending: true }];
     }
   }
 

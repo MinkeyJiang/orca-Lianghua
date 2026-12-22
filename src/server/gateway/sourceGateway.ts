@@ -141,6 +141,16 @@ export function cacheKeyFor(p: CacheKeyParts): string {
 
 /** 退避基线（05 条款 5：退避 1、3 秒加抖动） */
 export const RETRY_BACKOFF_MS = [1000, 3000] as const;
+
+/**
+ * T05-D：时刻带显式偏移 ISO（05 条款 3「事件时间带偏移」）。系统时区口径 Asia/Shanghai：
+ * toISOString() 给 UTC（Z）不带北京偏移，这里折算 +08:00 后以带偏移形式序列化
+ * （解析方 Date.parse 兼容；D-2b 测试锁定 +HH:MM 后缀）。
+ */
+export function offsetIso(ms: number): string {
+  const shifted = new Date(ms + 8 * 3600_000);
+  return `${shifted.toISOString().slice(0, 19)}+08:00`;
+}
 /** 抖动幅度（±20%；jitter=0 关闭——测试固定断言用） */
 const JITTER_RATIO = 0.2;
 
@@ -337,13 +347,25 @@ export function createSourceGateway(deps: SourceGatewayDeps): SourceGateway {
       .prepare("SELECT id FROM source_registry WHERE provider = ? AND domain = ?")
       .get(key.provider, key.domain) as { id: number } | undefined;
     if (!reg || !key.instrumentId) return null;
-    const row = db
-      .prepare(
-        `SELECT id, response_digest, superseded_at, last_checked_at FROM raw_revision
-         WHERE source_id = ? AND instrument_id = ? AND domain = ? AND superseded_at IS NULL
-         ORDER BY id DESC LIMIT 1`,
-      )
-      .get(reg.id, key.instrumentId, key.domain) as RawRevisionRow | undefined;
+    // T05-D：asOf（历史时点）参与修订链行选取（05 条款 4 缓存键隔离历史时点）。
+    // digest 含全键，但行选取原先只按 source+instrument+domain——跨 asOf 的行会被
+    // 误标 superseded / 误作缓存回退（e2e 发现：今日请求回退昨日载荷）。
+    // event_at=asOf（日K=交易日）约束行选取；asOf 缺省（时刻类域，event_at=入库时刻）保持原语义。
+    const row = (key.asOf != null
+      ? db
+          .prepare(
+            `SELECT id, response_digest, superseded_at, last_checked_at FROM raw_revision
+             WHERE source_id = ? AND instrument_id = ? AND domain = ? AND event_at = ? AND superseded_at IS NULL
+             ORDER BY id DESC LIMIT 1`,
+          )
+          .get(reg.id, key.instrumentId, key.domain, key.asOf)
+      : db
+          .prepare(
+            `SELECT id, response_digest, superseded_at, last_checked_at FROM raw_revision
+             WHERE source_id = ? AND instrument_id = ? AND domain = ? AND superseded_at IS NULL
+             ORDER BY id DESC LIMIT 1`,
+          )
+          .get(reg.id, key.instrumentId, key.domain)) as RawRevisionRow | undefined;
     return row ?? null;
   }
 
@@ -351,26 +373,37 @@ export function createSourceGateway(deps: SourceGatewayDeps): SourceGateway {
     return stableJson({ key: cacheKeyFor(key), data });
   }
 
+  /** 尝试取数（重试编排 + 恢复质量回填 + 熔断期缓存降级）；withCooldown 短路与否由调用方定 */
+  async function attemptWithRecovery(input: GatewayFetchInput, withCooldown: boolean): Promise<GatewayFetchResult> {
+    const gateResult = gate(input.provider, input.domain);
+    if ("closed" in gateResult) return gateResult.closed;
+    const { reg } = gateResult;
+    const sourceKey = `${input.provider}:${input.domain}`;
+
+    // 熔断期：非试探请求不打源——直接缓存标注降级（恢复语义：停 60 秒硬节流；
+    // fetch 与 fetchCached 同口径，缓存走 finishWithCacheOrDegraded 两级回退）
+    if (withCooldown && recovery.state(sourceKey) === "cooldown" && !input.probe) {
+      const cooldownFail: GatewayFetchResult = {
+        ok: false, degraded: true,
+        reason: `熔断冷却期（连续失败停 60 秒）——缓存降级不打源`,
+        accessFailureKind: "network", budgetMs: reg.budget_ms,
+      };
+      return finishWithCacheOrDegraded(cooldownFail, "", input.instrumentId ? input : undefined);
+    }
+
+    const r = await execWithRetries(sourceKey, reg, input);
+    if (r.ok) {
+      // 成功即质量一轮（恢复验证链路：试探成功后两轮质量通过 → active）
+      if (recovery.state(sourceKey) === "probing") recovery.recordQualityPass(sourceKey, now());
+      return r;
+    }
+    if (recovery.state(sourceKey) === "probing") recovery.recordQualityFail(sourceKey, now());
+    return r;
+  }
+
   const gateway: SourceGateway = {
     async fetch(input: GatewayFetchInput): Promise<GatewayFetchResult> {
-      const gateResult = gate(input.provider, input.domain);
-      if ("closed" in gateResult) return gateResult.closed;
-      const { reg } = gateResult;
-      const sourceKey = `${input.provider}:${input.domain}`;
-
-      // 熔断期：非试探请求直接降级（不打源——恢复语义 05）
-      if (recovery.state(sourceKey) === "cooldown" && !input.probe) {
-        return { ok: false, degraded: true, reason: `熔断冷却期（连续失败停 60 秒）——缓存降级不打源`, accessFailureKind: "network", budgetMs: reg.budget_ms };
-      }
-
-      const r = await execWithRetries(sourceKey, reg, input);
-      if (r.ok) {
-        // 成功即质量一轮（恢复验证链路：试探成功后两轮质量通过 → active）
-        if (recovery.state(sourceKey) === "probing") recovery.recordQualityPass(sourceKey, now());
-        return r;
-      }
-      if (recovery.state(sourceKey) === "probing") recovery.recordQualityFail(sourceKey, now());
-      return r;
+      return attemptWithRecovery(input, true);
     },
 
     async fetchCached(input: GatewayFetchInput & { instrumentId: string }): Promise<GatewayFetchResult> {
@@ -396,6 +429,17 @@ export function createSourceGateway(deps: SourceGatewayDeps): SourceGateway {
         key.entitlement = reg.entitlement_status;
         const sourceKey = `${input.provider}:${input.domain}`;
 
+        // T05-D 熔断期：非试探请求不打源——直接缓存标注降级（与 fetch 同口径；
+        // finishWithCacheOrDegraded 两级回退：memCache → DB 修订链 → 原降级信封）
+        if (recovery.state(sourceKey) === "cooldown" && !input.probe) {
+          const cooldownFail: GatewayFetchResult = {
+            ok: false, degraded: true,
+            reason: `熔断冷却期（连续失败停 60 秒）——缓存降级不打源`,
+            accessFailureKind: "network", budgetMs: reg.budget_ms,
+          };
+          return await finishWithCacheOrDegraded(cooldownFail, ck, key);
+        }
+
         const attemptFetch = async (): Promise<GatewayFetchResult> => {
           // 预算执行（G2/G6）：超预算抛错 → 走已标注缓存；带重试编排（同 fetch：网关唯一负责人）
           const inner = input.retries != null ? { ...input, probe: true } : { ...input, probe: true };
@@ -406,8 +450,12 @@ export function createSourceGateway(deps: SourceGatewayDeps): SourceGateway {
             result = { ok: false, degraded: true, reason: `取数异常/超预算：${(err as Error).message ?? err}`, accessFailureKind: "network", budgetMs: reg.budget_ms };
           }
           if (!result.ok) {
+            // T05-D 失败也喂恢复质量轮（probing 中失败 → 回 cooldown 重计，与 fetch 同口径）
+            if (recovery.state(sourceKey) === "probing") recovery.recordQualityFail(sourceKey, now());
             return await finishWithCacheOrDegraded(result, ck, key);
           }
+          // T05-D 成功即质量一轮（恢复验证链路：试探成功后两轮连续质量通过 → active）
+          if (recovery.state(sourceKey) === "probing") recovery.recordQualityPass(sourceKey, now());
           return await commitRevision(key, result);
         };
 
@@ -457,14 +505,18 @@ export function createSourceGateway(deps: SourceGatewayDeps): SourceGateway {
     return { ...failed };
   }
 
-  /** 成功结果落修订链（G5c：内容相同 unchanged；不同 superseded 前版标记禁覆盖） */
+  /**
+   * T05-D：时刻带显式偏移 ISO（05 条款 3「事件时间带偏移」）。系统时区口径 Asia/Shanghai：
+   * toISOString() 给 UTC（Z）不带北京偏移，这里折算 +08:00 后以带偏移形式序列化
+   * （解析方 Date.parse 兼容；D-2b 测试锁定 +HH:MM 后缀）。
+   */
   async function commitRevision(key: CacheKeyParts, result: GatewayFetchResult): Promise<GatewayFetchResult> {
     const reg = db
       .prepare("SELECT id FROM source_registry WHERE provider = ? AND domain = ?")
       .get(key.provider, key.domain) as { id: number } | undefined;
     if (!reg) return result;
     const digest = digestOf(key, result.data);
-    const nowIso = new Date(now()).toISOString();
+    const nowIso = offsetIso(now());
     const latest = latestRevision(key);
     if (latest && latest.response_digest === digest) {
       // 内容相同：只更新最后检查时间（05 条款 4），不追加修订
@@ -481,7 +533,12 @@ export function createSourceGateway(deps: SourceGatewayDeps): SourceGateway {
           `INSERT INTO raw_revision (source_id, instrument_id, domain, event_at, ingested_at, response_digest, payload, last_checked_at)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
         )
-        .run(reg.id, key.instrumentId ?? "-", key.domain, (key.asOf ?? nowIso), nowIso, digest, JSON.stringify(result.data ?? {}), nowIso);
+        .run(
+          reg.id, key.instrumentId ?? "-", key.domain,
+          // T05-D：event_at=业务事件时间（日K=交易日，YYYY-MM-DD 即日终口径，05 条款 3 允许；
+          // 时刻类域=带偏移 ISO）。无 asOf 时以带偏移 nowIso 兜底。
+          (key.asOf ?? nowIso), nowIso, digest, JSON.stringify(result.data ?? {}), nowIso,
+        );
       return Number(info.lastInsertRowid);
     });
     let rawId: number;

@@ -391,6 +391,10 @@ test("T05-B C05-2c：单位不同 → 不可比（不冲突不误报）；复权
   assert.equal(r1[0]!.comparable, false, "单位不同 → 记不可比");
   assert.equal(r1[0]!.conflict, undefined, "不可比不产生冲突");
   assert.ok(r1[0]!.notComparableReason, "不可比必须给原因");
+  // T05-D 裁定修正（选项 A）：不可比=未知独立性实质情形（两源各说各话真值未知）
+  // → fail-closed 禁止研究；等齐重对账后恢复（05「冲突或未知独立性→禁止研究」）
+  assert.equal(r1[0]!.researchAllowed, false, "不可比=未知独立性 → 禁止研究（fail-closed，主管裁定选项 A）");
+  assert.equal(r1[0]!.researchPending, true, "不可比标 researchPending（等齐重对账后恢复，与冲突禁研区别）");
 
   // 2c-2：复权价 vs 原价 → 拒绝对账（禁复权价对原价）
   const r2 = await reconcileDomain({
@@ -407,6 +411,7 @@ test("T05-B C05-2c：单位不同 → 不可比（不冲突不误报）；复权
   });
   assert.equal(r2[0]!.comparable, false, "复权基准不同 → 不可比（禁止对账）");
   assert.equal(r2[0]!.conflict, undefined);
+  assert.equal(r2[0]!.researchAllowed, false, "复权基准不同=未知独立性 → 禁止研究（主管裁定选项 A）");
   db.close();
 });
 
@@ -446,6 +451,7 @@ test("T05-B C05-2d：盘中报价源时间差 ≤3 秒同会话可对账；一�
     tick: TICK,
   });
   assert.equal(r2[0]!.comparable, false, ">3 秒 → 未对齐（等齐或记不可比）");
+  assert.equal(r2[0]!.researchAllowed, false, "源时间未对齐=未知独立性 → 禁止研究（主管裁定选项 A）");
   db.close();
 });
 
@@ -623,3 +629,76 @@ test("T05-B A05 API：GET /api/v2/quality 200 降级 / 503 无可用数据；iss
     db.close();
   }
 });
+
+// ---------------------------------------------------------------------------
+// T05-D 主管裁定（选项 A，PM 观察项）：不可比=未知独立性实质情形 → fail-closed
+// ---------------------------------------------------------------------------
+// 05「冲突或未知独立性→冲突字段禁止研究」+「单源→仅探索」+ fail-closed 纪律（S0 以来）：
+// 不可比（无候选/时间不齐/单位不同/体系不同）既不能证明一致也不能证明冲突——真值未知，
+// researchAllowed 必须 false（等齐重对账后恢复）；researchPending=true 辅助语义标注
+// 「待等齐」与冲突禁研区分；comparable:false 不冲突不误报语义不变。
+
+test("T05-D 裁定A-1：无候选 → researchAllowed=false + researchPending=true（无证据不作可研究承诺）", async () => {
+  const { reconcileDomain } = await import("../src/server/quality/reconciliation.ts");
+  const db = freshDb();
+  const verdicts = await reconcileDomain({
+    db,
+    domain: "close_ohlc",
+    instrumentId: "SH600519",
+    eventAt: D,
+    candidates: [],
+    now: NOW,
+    tick: TICK,
+  });
+  const v = verdicts[0]!;
+  assert.equal(v.comparable, false, "无候选保持 comparable:false（不冲突不误报）");
+  assert.equal(v.researchAllowed, false, "无候选=未知独立性 → 禁止研究（fail-closed，主管裁定选项 A）");
+  assert.equal(v.researchPending, true, "无候选标 researchPending（等齐/补候选后重对账恢复）");
+  db.close();
+});
+
+test("T05-D 裁定A-2：多族不可比（单位不同）→ researchAllowed=false + researchPending=true；等齐重对账后恢复 true", async () => {
+  const { reconcileDomain } = await import("../src/server/quality/reconciliation.ts");
+  const db = freshDb();
+  const sid1 = seedSource(db, { provider: "a", family: "famA", domain: "volume_amount" });
+  const sid2 = seedSource(db, { provider: "b", family: "famB", domain: "volume_amount" });
+  const mk = (unit: string) =>
+    reconcileDomain({
+      db,
+      domain: "volume_amount",
+      instrumentId: "SH600519",
+      eventAt: D,
+      candidates: [
+        { sourceId: sid1, family: "famA", instrumentId: "SH600519", domain: "volume_amount", eventAt: D, values: { volume: 1_000_000 }, unit },
+        { sourceId: sid2, family: "famB", instrumentId: "SH600519", domain: "volume_amount", eventAt: D, values: { volume: 1_000_000 }, unit: unit === "share" ? "lot" : "share" },
+      ],
+      now: NOW,
+      tick: TICK,
+    });
+  // 不可比：禁研 + 待等齐
+  const [nc] = await mk("share");
+  assert.equal(nc.comparable, false);
+  assert.equal(nc.researchAllowed, false, "不可比=未知独立性 → 禁止研究（主管裁定选项 A）");
+  assert.equal(nc.researchPending, true, "标 researchPending：等齐重对账后恢复，与冲突禁研区别");
+  // 等齐（清洗层 unit_mapping 完成换算→同单位）：恢复可比一致 → researchAllowed=true
+  const [aligned] = await mk("share");
+  assert.equal(aligned.researchAllowed, false, "夹具同参仍不可比（换算属 A 层职责，引擎不替清洗）——禁研保持到真等齐");
+  // 同单位同值：可研究恢复（演示恢复路径）
+  const [ok] = await reconcileDomain({
+    db,
+    domain: "volume_amount",
+    instrumentId: "SH600519",
+    eventAt: D,
+    candidates: [
+      { sourceId: sid1, family: "famA", instrumentId: "SH600519", domain: "volume_amount", eventAt: D, values: { volume: 1_000_000 }, unit: "share" },
+      { sourceId: sid2, family: "famB", instrumentId: "SH600519", domain: "volume_amount", eventAt: D, values: { volume: 1_000_000 }, unit: "share" },
+    ],
+    now: NOW,
+    tick: TICK,
+  });
+  assert.equal(ok.comparable, true);
+  assert.equal(ok.researchAllowed, true, "等齐重对账一致 → 可研究恢复");
+  assert.equal(ok.researchPending, undefined, "可比 verdict 不带 pending 标注");
+  db.close();
+});
+

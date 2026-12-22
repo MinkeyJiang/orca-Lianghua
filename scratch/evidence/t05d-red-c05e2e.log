@@ -1,0 +1,30 @@
+✔ T05-D C05-E2E-1：两包装同上游（同 family 两登记行）经网关取数 → 单族一票不冲突，如实标单源 (10.438291ms)
+✔ T05-D C05-E2E-2：两独立源收盘差一跳（10.20 vs 10.21）经网关取数 → conflict 三件套 + researchAllowed=false + 修订链零改动 (2.219458ms)
+✖ T05-D C05-E2E-3：503×3 → 熔断不打源走缓存标注降级 → 单请求试探+两轮质量通过恢复 → 新批次重验追加修订，旧批次零改动 (2.383042ms)
+ℹ tests 3
+ℹ suites 0
+ℹ pass 2
+ℹ fail 1
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 119.264542
+
+✖ failing tests:
+
+test at tests/t05d-c05-e2e.test.ts:190:1
+✖ T05-D C05-E2E-3：503×3 → 熔断不打源走缓存标注降级 → 单请求试探+两轮质量通过恢复 → 新批次重验追加修订，旧批次零改动 (2.383042ms)
+  AssertionError [ERR_ASSERTION]: 熔断期 fetchCached 不得打源（恢复语义：停 60 秒硬节流）
+  
+  12 !== 9
+  
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s1-t05a/tests/t05d-c05-e2e.test.ts:234:10)
+      at async Test.run (node:internal/test_runner/test:1454:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 12,
+    expected: 9,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
