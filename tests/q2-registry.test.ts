@@ -77,8 +77,8 @@ function writeMetaFixture(metas: StockMeta[]): string {
 
 test("迁移 v8：strategies 新列齐全 + enabled=1→active 语义映射 + seed 注册 platform", () => {
   const db = getDb();
-  assert.equal(TARGET_SCHEMA_VERSION, 8);
-  assert.equal(Number(db.pragma("user_version", { simple: true })), 8);
+  assert.equal(TARGET_SCHEMA_VERSION, 9);
+  assert.equal(Number(db.pragma("user_version", { simple: true })), 9);
   const cols = (db.prepare("PRAGMA table_info(strategies)").all() as { name: string }[]).map((c) => c.name);
   for (const col of ["name", "enabled", "params_json", "created_at", "updated_at", "version", "display_name", "owner", "required_data", "params_schema", "status", "params_version"]) {
     assert.ok(cols.includes(col), `strategies 应有列 ${col}`);

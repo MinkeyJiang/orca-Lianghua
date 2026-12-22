@@ -6,12 +6,14 @@ import type Database from "better-sqlite3";
  * 设计约定：
  * - 每个迁移步骤一个编号，从小到大依次执行；
  * - user_version 记录已应用到的最新版本号，低于目标版本才执行对应步骤；
+ * - 每个步骤（DDL + 数据搬迁 + user_version 推进）在同一事务内执行：
+ *   中途失败原子回滚，不残留半建表，也不推进版本号；
  * - 所有语句使用 IF NOT EXISTS / 幂等写法，重复执行（服务重启、多开）不报错、不重复变更；
  * - 迁移在 openDb() 内自动执行，调用方无感。
  */
 
 /** 当前 schema 目标版本（新增迁移时递增，并在 MIGRATIONS 追加对应步骤） */
-export const TARGET_SCHEMA_VERSION = 8;
+export const TARGET_SCHEMA_VERSION = 9;
 
 type MigrationStep = {
   version: number;
@@ -362,18 +364,267 @@ const v8: MigrationStep = {
   },
 };
 
+/** v4 seed 的默认参数（唯一来源）：旧行 params_json 与之一致才可定位到 params_version=1 */
+const SEED_PARAMS: Record<string, unknown> = {
+  ma_cross: { fast: 5, slow: 20 },
+  breakout: { lookback: 20, slow: 20 },
+};
+
+/** 递归按键排序的稳定 JSON 表示（对象键顺序不同不视为参数变化） */
+function canonicalJson(value: unknown): string {
+  if (value === null || typeof value !== "object") return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
+  const obj = value as Record<string, unknown>;
+  return `{${Object.keys(obj)
+    .sort()
+    .map((k) => `${JSON.stringify(k)}:${canonicalJson(obj[k])}`)
+    .join(",")}}`;
+}
+
+/**
+ * legacy 旧行参数版本定位：
+ * - 仅内置策略的 v4 seed 默认参数可定位（=种子参数版本 1）；
+ * - 用户改参、自定义策略、NULL/坏 JSON 一律 NULL（不虚造历史修订）。
+ */
+function locateSeedParamsVersion(name: string, paramsJson: string | null): number | null {
+  const seed = SEED_PARAMS[name];
+  if (seed === undefined || paramsJson == null) return null;
+  try {
+    return canonicalJson(JSON.parse(paramsJson)) === canonicalJson(seed) ? 1 : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * v9：S0 批次留痕数据/迁移基础（T03-D，纯存储层，本批不接线）。
+ * 对照 07「实体与迁移」v9 行 + 09 T03-D「job/attempt、旧行来源」：
+ * - strategy_revision：唯一(name, params_version)；legacy 旧行导入带 legacy 标识，
+ *   可定位种子参数版本=1，否则 NULL；另加部分唯一索引保证每策略最多一条 legacy 行；
+ * - job：唯一(run_key, attempt)；runKey 组成字段建齐（市场日/类型/范围/策略修订/
+ *   冻结快照/规则摘要），本模块不接线；含租约、状态、父任务与对账计数；
+ *   对账 CHECK：planned = excluded + evaluated + missing + failed；
+ * - signal_event：job 1:N；承接判定、原因、原始事件；计数按证券×策略对，
+ *   job 另存去重证券数（count_unique_securities）；
+ * - decision：事件 1:N；signalId/policyId/validationId/riskFlags/allowed/reasons/
+ *   exitPending（对应 07 A04，T04 集成时使用）；
+ * - exit_obligation：关联原始策略修订（暂停/退役后离场义务仍可追溯原版本）；
+ * - outbox：唯一 event_id（同事务提交、发送前重读资格由后续 B 任务接线）。
+ * 事务：本步骤由 runMigrations 统一包在事务内，最后推进 user_version 8→9；
+ * 中途失败整体回滚且不推进版本。legacy 导入带 NOT EXISTS 守卫，崩溃重试不重复导入。
+ */
+const v9: MigrationStep = {
+  version: 9,
+  name: "s0-job-ledger-v9",
+  up: (d) => {
+    d.exec(`
+      -- 策略修订：唯一(name, params_version)；legacy 行 params_version 可为 NULL
+      CREATE TABLE IF NOT EXISTS strategy_revision (
+        id               INTEGER PRIMARY KEY AUTOINCREMENT,
+        name             TEXT    NOT NULL,
+        strategy_version TEXT    NOT NULL DEFAULT 'v1',
+        params_version   INTEGER,
+        params_json      TEXT,
+        status           TEXT    NOT NULL DEFAULT 'active'
+                         CHECK (status IN ('active', 'paused', 'retired')),
+        source           TEXT    NOT NULL DEFAULT 'legacy'
+                         CHECK (source IN ('legacy', 'registry', 'manual')),
+        legacy           INTEGER NOT NULL DEFAULT 0 CHECK (legacy IN (0, 1)),
+        created_at       TEXT    NOT NULL,
+        imported_at      TEXT    NOT NULL,
+        UNIQUE (name, params_version)
+      );
+      CREATE INDEX IF NOT EXISTS idx_strategy_revision_strategy
+        ON strategy_revision (name);
+      -- SQLite 的 UNIQUE 对 NULL 不去重：legacy 行必须每策略最多一条，防重试重复导入
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_strategy_revision_legacy_unique
+        ON strategy_revision (name) WHERE legacy = 1;
+
+      -- 作业：唯一(run_key, attempt)；runKey 六要素字段齐全（本批不接线）
+      CREATE TABLE IF NOT EXISTS job (
+        id                      INTEGER PRIMARY KEY AUTOINCREMENT,
+        run_key                 TEXT    NOT NULL,
+        attempt                 INTEGER NOT NULL DEFAULT 0 CHECK (attempt >= 0),
+        state                   TEXT    NOT NULL DEFAULT 'queued'
+                                CHECK (state IN ('queued', 'running', 'succeeded', 'partial',
+                                                 'failed', 'cancelled', 'blocked', 'interrupted')),
+        parent_job_id           INTEGER REFERENCES job(id),
+        market_date             TEXT    NOT NULL,   -- runKey 1：市场日 YYYY-MM-DD
+        job_type                TEXT    NOT NULL,   -- runKey 2：scan/backtest/tracking...
+        scope                   TEXT    NOT NULL,   -- runKey 3：范围
+        strategy_revision_id    INTEGER NOT NULL REFERENCES strategy_revision(id), -- runKey 4
+        snapshot_id             TEXT    NOT NULL,   -- runKey 5：冻结快照
+        rule_digest             TEXT    NOT NULL,   -- runKey 6：规则摘要
+        lease_owner             TEXT,
+        lease_expires_at        TEXT,
+        heartbeat_at            TEXT,
+        state_revision          INTEGER NOT NULL DEFAULT 0 CHECK (state_revision >= 0),
+        trace_id                TEXT,
+        count_planned           INTEGER NOT NULL DEFAULT 0 CHECK (count_planned >= 0),
+        count_excluded          INTEGER NOT NULL DEFAULT 0 CHECK (count_excluded >= 0),
+        count_evaluated         INTEGER NOT NULL DEFAULT 0 CHECK (count_evaluated >= 0),
+        count_missing           INTEGER NOT NULL DEFAULT 0 CHECK (count_missing >= 0),
+        count_failed            INTEGER NOT NULL DEFAULT 0 CHECK (count_failed >= 0),
+        count_signals           INTEGER NOT NULL DEFAULT 0 CHECK (count_signals >= 0),
+        count_exits             INTEGER NOT NULL DEFAULT 0 CHECK (count_exits >= 0),
+        count_unique_securities INTEGER NOT NULL DEFAULT 0 CHECK (count_unique_securities >= 0),
+        created_at              TEXT    NOT NULL,
+        started_at              TEXT,
+        ended_at                TEXT,
+        error_class             TEXT,
+        UNIQUE (run_key, attempt),
+        -- 07 单次执行第 3 条：预定数 = 排除数 + 入选评估数 + 缺失/失败数（按证券×策略对）
+        CHECK (count_planned = count_excluded + count_evaluated + count_missing + count_failed),
+        CHECK (count_unique_securities <= count_planned)
+      );
+      CREATE INDEX IF NOT EXISTS idx_job_market_date ON job (market_date DESC);
+      CREATE INDEX IF NOT EXISTS idx_job_state ON job (state);
+      CREATE INDEX IF NOT EXISTS idx_job_parent ON job (parent_job_id);
+
+      -- 信号事件：job 1:N；每评估对象保留判定、原因与原始事件（一对象可多事件）
+      CREATE TABLE IF NOT EXISTS signal_event (
+        id             INTEGER PRIMARY KEY AUTOINCREMENT,
+        job_id         INTEGER NOT NULL REFERENCES job(id),
+        seq            INTEGER NOT NULL CHECK (seq >= 0),
+        code           TEXT    NOT NULL,
+        strategy       TEXT    NOT NULL,
+        revision_id    INTEGER REFERENCES strategy_revision(id),
+        event_type     TEXT    NOT NULL
+                       CHECK (event_type IN ('evaluation', 'candidate', 'exit', 'blocked')),
+        outcome        TEXT    NOT NULL DEFAULT 'evaluated'
+                       CHECK (outcome IN ('excluded', 'evaluated', 'missing', 'failed')),
+        judgement      TEXT,
+        reason         TEXT,
+        raw_event_json TEXT,
+        created_at     TEXT    NOT NULL,
+        UNIQUE (job_id, seq)
+      );
+      CREATE INDEX IF NOT EXISTS idx_signal_event_job_pair
+        ON signal_event (job_id, code, strategy);
+      CREATE INDEX IF NOT EXISTS idx_signal_event_job_type
+        ON signal_event (job_id, event_type);
+      CREATE INDEX IF NOT EXISTS idx_signal_event_revision
+        ON signal_event (revision_id);
+
+      -- 决策：事件 1:N；字段对应 07 A04（拒绝也是可读决策）
+      CREATE TABLE IF NOT EXISTS decision (
+        id            INTEGER PRIMARY KEY AUTOINCREMENT,
+        signal_id     INTEGER NOT NULL REFERENCES signal_event(id),
+        policy_id     TEXT    NOT NULL,
+        validation_id TEXT,
+        risk_flags    TEXT    NOT NULL DEFAULT '[]',
+        allowed       INTEGER NOT NULL CHECK (allowed IN (0, 1)),
+        reasons       TEXT    NOT NULL DEFAULT '[]',
+        exit_pending  INTEGER NOT NULL DEFAULT 0 CHECK (exit_pending IN (0, 1)),
+        decided_at    TEXT    NOT NULL,
+        trace_id      TEXT
+      );
+      CREATE INDEX IF NOT EXISTS idx_decision_signal ON decision (signal_id);
+
+      -- 离场义务：关联原始策略修订版本（暂停不取消离场）
+      CREATE TABLE IF NOT EXISTS exit_obligation (
+        id                   INTEGER PRIMARY KEY AUTOINCREMENT,
+        signal_id            INTEGER REFERENCES signal_event(id),
+        strategy_revision_id INTEGER NOT NULL REFERENCES strategy_revision(id),
+        job_id               INTEGER REFERENCES job(id),
+        code                 TEXT    NOT NULL,
+        strategy             TEXT    NOT NULL,
+        status               TEXT    NOT NULL DEFAULT 'pending'
+                             CHECK (status IN ('pending', 'done', 'cancelled')),
+        reason               TEXT,
+        created_at           TEXT    NOT NULL,
+        resolved_at          TEXT
+      );
+      CREATE INDEX IF NOT EXISTS idx_exit_obligation_status
+        ON exit_obligation (status);
+      CREATE INDEX IF NOT EXISTS idx_exit_obligation_revision
+        ON exit_obligation (strategy_revision_id);
+
+      -- 发件箱：唯一 event_id；发送前重读资格由后续任务接线
+      CREATE TABLE IF NOT EXISTS outbox (
+        id           INTEGER PRIMARY KEY AUTOINCREMENT,
+        event_id     TEXT    NOT NULL UNIQUE,
+        topic        TEXT    NOT NULL,
+        payload_json TEXT    NOT NULL,
+        status       TEXT    NOT NULL DEFAULT 'pending'
+                     CHECK (status IN ('pending', 'sent', 'failed', 'blocked')),
+        attempts     INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+        created_at   TEXT    NOT NULL,
+        sent_at      TEXT,
+        last_error   TEXT
+      );
+      CREATE INDEX IF NOT EXISTS idx_outbox_status ON outbox (status, created_at);
+    `);
+
+    // ---- 旧行导入（legacy）：每条 v8 strategies 行恰一条修订；重试不重复 ----
+    const strategies = d
+      .prepare(
+        `SELECT name, version, params_json, status, created_at
+         FROM strategies ORDER BY name`,
+      )
+      .all() as {
+      name: string;
+      version: string | null;
+      params_json: string | null;
+      status: string | null;
+      created_at: string;
+    }[];
+    const alreadyImported = d.prepare(
+      `SELECT 1 AS x FROM strategy_revision WHERE name = ? AND legacy = 1 LIMIT 1`,
+    );
+    const insertLegacy = d.prepare(
+      `INSERT INTO strategy_revision
+         (name, strategy_version, params_version, params_json, status,
+          source, legacy, created_at, imported_at)
+       VALUES (?, ?, ?, ?, ?, 'legacy', 1, ?, ?)`,
+    );
+    // imported_at 是迁移事实时间（非业务时间）；created_at 保留旧行原始值
+    const importedAt = new Date().toISOString();
+    for (const s of strategies) {
+      if (alreadyImported.get(s.name)) continue;
+      insertLegacy.run(
+        s.name,
+        s.version ?? "v1",
+        locateSeedParamsVersion(s.name, s.params_json),
+        s.params_json ?? null,
+        s.status ?? "active",
+        s.created_at,
+        importedAt,
+      );
+    }
+  },
+};
+
 /** 按版本号升序排列的迁移步骤 */
-const MIGRATIONS: MigrationStep[] = [v1, v2, v3, v4, v5, v6, v7, v8];
+const MIGRATIONS: MigrationStep[] = [v1, v2, v3, v4, v5, v6, v7, v8, v9];
 
 /**
  * 执行迁移：从 user_version 逐级推进到 TARGET_SCHEMA_VERSION。
  * 幂等：重复调用（重复启动）时 user_version 已达目标，直接跳过，不报错不重复变更。
+ * 每一步（DDL + 数据搬迁 + user_version 推进）包在事务里：中途失败原子回滚。
  */
-export function runMigrations(d: Database.Database): void {
-  const current = Number(d.pragma("user_version", { simple: true }) ?? 0);
+export type RunMigrationsOptions = {
+  /**
+   * 只推进到指定版本（缺省=最新）。仅供迁移夹具构造旧版本库使用；
+   * 高于 TARGET_SCHEMA_VERSION 自动收敛到目标版本，低于 0 视为 0。
+   */
+  targetVersion?: number;
+};
+
+export function runMigrations(d: Database.Database, opts: RunMigrationsOptions = {}): void {
+  const requested = opts.targetVersion ?? TARGET_SCHEMA_VERSION;
+  const target = Math.min(Math.max(0, Math.floor(requested)), TARGET_SCHEMA_VERSION);
+  let current = Number(d.pragma("user_version", { simple: true }) ?? 0);
+  if (current >= target) return;
   for (const step of MIGRATIONS) {
+    if (step.version > target) break;
     if (current >= step.version) continue;
-    step.up(d);
-    d.pragma(`user_version = ${step.version}`);
+    const apply = d.transaction(() => {
+      step.up(d);
+      // 同一事务内最后推进版本号：失败时随 DDL/数据一起回滚
+      d.pragma(`user_version = ${step.version}`);
+    });
+    apply();
+    current = step.version;
   }
 }
