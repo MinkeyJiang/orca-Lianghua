@@ -28,6 +28,7 @@ import { getJob, jobStateForDate } from "./scanJobs.js";
 import { getSpotRank } from "./spot.js";
 import { listAnomalies } from "./anomaly.js";
 import { listRiskRules, updateRiskRule } from "./risk.js";
+import { createQualityRouter } from "./quality/routes.js";
 import { listTrackerRows, trackerSummary } from "./signal-tracker.js";
 import { latestPushMessage, listPushMessages, markPushRead, generateAndStorePush } from "./postclose.js";
 import { buildStrategyBoard } from "./strategy-board.js";
@@ -67,6 +68,9 @@ export function createApp(
   const app = express();
   app.use(express.json());
   app.use(express.static(PUB));
+
+  // T05（A05）：数据健康质量端点——B 引擎 router 挂载（集成补齐：任务书遗留主管职责）
+  app.use(createQualityRouter({ db: getDb() }));
 
   const wrap =
     (fn: (req: Request, res: Response) => Promise<unknown>) =>
