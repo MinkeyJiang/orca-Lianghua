@@ -1,0 +1,225 @@
+✖ T02：paused 策略显式点名重扫 —— buy=0 + exit 带 pausedExit 标记落库（离场义务完整） (4.381667ms)
+✖ T02：retired 策略显式点名 → 409 RETIRED 拒绝，不可复活，零执行 (1.231125ms)
+✖ T02：未知名显式点名 → 422 拒绝（不静默忽略，不回退全量） (0.962917ms)
+✖ T02：expectedVersions 与 registry 不符 → 409 VERSION_CHANGED；一致 → 正常执行 (1.134625ms)
+✖ T02：显式点名不得扩大权限 —— 点名只能从名册中缩小范围（active 名单交集） (0.8175ms)
+✖ T02：显式点名时参数仍用 registry 装配（不接受空参数表/调用方覆盖） (0.856333ms)
+✖ T02：全退役后显式点名 → 零执行且不回填默认策略 (0.931417ms)
+✖ T02：resolveEffectiveRoster —— 定时与显式同一解析；未知/退役/版本冲突分类拒绝 (0.651667ms)
+✔ T02 保护①：参数更新递增版本（updateParams） (0.758792ms)
+✔ T02 保护②：参数更新不改变启停（paused 改参后仍 paused） (0.714125ms)
+✖ T02 保护③：暂停后离场仍落库（paused 显式重扫 exit+pausedExit） (0.990084ms)
+✖ T02 保护④：全退役不启用默认策略（定时口径零执行） (0.655833ms)
+✔ T02 保护⑤：不可复活（retired enable 409） (0.7495ms)
+✔ T02 保护⑥：启用二次检查 —— required_data 不可得 → 422 DEPENDENCY (0.908834ms)
+✖ T02 保护⑦：显式选择不扩大权限（paused 点名不得产出 buy；retired 点名拒绝） (0.908375ms)
+[scan] 信号跟踪登记 1 条（date=2026-12-16）
+[scan] 扫描完成 2026-12-16 策略=[breakout] universe=1 过滤={} 扫描=1 信号=1 0ms
+✖ T02 API：POST /api/scan/run 显式点名 retired → 409；未知 → 422；版本不符 → 409 VERSION_CHANGED (42.96225ms)
+ℹ tests 16
+ℹ suites 0
+ℹ pass 4
+ℹ fail 12
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 122.790541
+
+✖ failing tests:
+
+test at tests/t02-roster.test.ts:98:1
+✖ T02：paused 策略显式点名重扫 —— buy=0 + exit 带 pausedExit 标记落库（离场义务完整） (4.381667ms)
+  AssertionError [ERR_ASSERTION]: paused 显式点名不得产出 buy 信号（旧实现 strategies=[ma_cross] 走 full 组）
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s0-t02/tests/t02-roster.test.ts:109:12)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.start (node:internal/test_runner/test:1307:17)
+      at startSubtestAfterBootstrap (node:internal/test_runner/harness:358:17) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }
+
+test at tests/t02-roster.test.ts:127:1
+✖ T02：retired 策略显式点名 → 409 RETIRED 拒绝，不可复活，零执行 (1.231125ms)
+  AssertionError [ERR_ASSERTION]: Missing expected exception: retired 显式点名必须 409（旧实现可能当全量策略执行）
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s0-t02/tests/t02-roster.test.ts:136:12)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19)
+      at Test.run (node:internal/test_runner/test:1512:12)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:358:3) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: undefined,
+    operator: 'throws',
+    diff: 'simple'
+  }
+
+test at tests/t02-roster.test.ts:154:1
+✖ T02：未知名显式点名 → 422 拒绝（不静默忽略，不回退全量） (0.962917ms)
+  AssertionError [ERR_ASSERTION]: Missing expected exception: 未知名必须 422（旧实现静默忽略未知名甚至回退 undefined→全量）
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s0-t02/tests/t02-roster.test.ts:161:12)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19)
+      at Test.run (node:internal/test_runner/test:1512:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: undefined,
+    operator: 'throws',
+    diff: 'simple'
+  }
+
+test at tests/t02-roster.test.ts:177:1
+✖ T02：expectedVersions 与 registry 不符 → 409 VERSION_CHANGED；一致 → 正常执行 (1.134625ms)
+  AssertionError [ERR_ASSERTION]: Missing expected exception: expectedVersions 不符必须 409 VERSION_CHANGED
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s0-t02/tests/t02-roster.test.ts:185:12)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19)
+      at Test.run (node:internal/test_runner/test:1512:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: undefined,
+    operator: 'throws',
+    diff: 'simple'
+  }
+
+test at tests/t02-roster.test.ts:211:1
+✖ T02：显式点名不得扩大权限 —— 点名只能从名册中缩小范围（active 名单交集） (0.8175ms)
+  Error: resolveEffectiveRoster 未实现（T02 先红）
+      at resolveEffectiveRoster (/Users/minkey/orca/workspaces/orca-Lianghua/s0-t02/tests/t02-roster.test.ts:55:9)
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s0-t02/tests/t02-roster.test.ts:220:20)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19)
+      at Test.run (node:internal/test_runner/test:1512:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7)
+
+test at tests/t02-roster.test.ts:236:1
+✖ T02：显式点名时参数仍用 registry 装配（不接受空参数表/调用方覆盖） (0.856333ms)
+  AssertionError [ERR_ASSERTION]: 显式点名必须使用 registry 已存参数（lookback=10 应触发突破）
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s0-t02/tests/t02-roster.test.ts:250:12)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19)
+      at Test.run (node:internal/test_runner/test:1512:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }
+
+test at tests/t02-roster.test.ts:259:1
+✖ T02：全退役后显式点名 → 零执行且不回填默认策略 (0.931417ms)
+  AssertionError [ERR_ASSERTION]: Missing expected exception.
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s0-t02/tests/t02-roster.test.ts:269:12)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19)
+      at Test.run (node:internal/test_runner/test:1512:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: undefined,
+    operator: 'throws',
+    diff: 'simple'
+  }
+
+test at tests/t02-roster.test.ts:284:1
+✖ T02：resolveEffectiveRoster —— 定时与显式同一解析；未知/退役/版本冲突分类拒绝 (0.651667ms)
+  Error: resolveEffectiveRoster 未实现（T02 先红）
+      at resolveEffectiveRoster (/Users/minkey/orca/workspaces/orca-Lianghua/s0-t02/tests/t02-roster.test.ts:55:9)
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s0-t02/tests/t02-roster.test.ts:290:16)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19)
+      at Test.run (node:internal/test_runner/test:1512:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7)
+
+test at tests/t02-roster.test.ts:344:1
+✖ T02 保护③：暂停后离场仍落库（paused 显式重扫 exit+pausedExit） (0.990084ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  + actual - expected
+  
+  + undefined
+  - true
+  
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s0-t02/tests/t02-roster.test.ts:359:14)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19)
+      at Test.run (node:internal/test_runner/test:1512:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: undefined,
+    expected: true,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests/t02-roster.test.ts:367:1
+✖ T02 保护④：全退役不启用默认策略（定时口径零执行） (0.655833ms)
+  Error: resolveEffectiveRoster 未实现（T02 先红）
+      at resolveEffectiveRoster (/Users/minkey/orca/workspaces/orca-Lianghua/s0-t02/tests/t02-roster.test.ts:55:9)
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s0-t02/tests/t02-roster.test.ts:372:20)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19)
+      at Test.run (node:internal/test_runner/test:1512:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7)
+
+test at tests/t02-roster.test.ts:407:1
+✖ T02 保护⑦：显式选择不扩大权限（paused 点名不得产出 buy；retired 点名拒绝） (0.908375ms)
+  AssertionError [ERR_ASSERTION]: 显式点名 paused 不得出现 buy
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s0-t02/tests/t02-roster.test.ts:418:12)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19)
+      at Test.run (node:internal/test_runner/test:1512:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }
+
+test at tests/t02-roster.test.ts:430:1
+✖ T02 API：POST /api/scan/run 显式点名 retired → 409；未知 → 422；版本不符 → 409 VERSION_CHANGED (42.96225ms)
+  AssertionError [ERR_ASSERTION]: retired 显式点名 API 必须 409
+  
+  200 !== 409
+  
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s0-t02/tests/t02-roster.test.ts:450:14)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1454:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 200,
+    expected: 409,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }

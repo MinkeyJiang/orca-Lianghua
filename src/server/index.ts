@@ -250,7 +250,7 @@ export function createApp(
   app.post(
     "/api/scan/run",
     wrap(async (req, res) => {
-      const body = (req.body ?? {}) as { date?: unknown; strategies?: unknown };
+      const body = (req.body ?? {}) as { date?: unknown; strategies?: unknown; expectedVersions?: unknown };
       let date = beijingToday();
       if (body.date != null && body.date !== "") {
         const s = String(body.date);
@@ -261,17 +261,32 @@ export function createApp(
         }
         date = s;
       }
-      // strategies 可选覆盖（缺省用 strategies 表 / 内置默认集）；未知名忽略
+      // T02（R02）：显式点名与定时执行走同一 effectiveRoster 解析——不在路由层本地过滤；
+      // 未知名 422、retired 409、版本不符 409 VERSION_CHANGED 由 resolveEffectiveRoster 分类拒绝。
+      // 新增可选 expectedVersions（name → paramsVersion）供调用方声明参数快照；
+      // 不接受调用方自带参数（无参数覆盖入口），参数一律 registry 当前快照装配。
       let strategies: BacktestStrategy[] | undefined;
+      let expectedVersions: Record<string, number> | undefined;
       if (Array.isArray(body.strategies) && body.strategies.length > 0) {
-        const valid = body.strategies
-          .map((s) => String(s))
-          .filter((s): s is BacktestStrategy => (DEFAULT_STRATEGIES as string[]).includes(s));
-        strategies = valid.length > 0 ? valid : undefined;
+        strategies = body.strategies.map((s) => String(s)) as BacktestStrategy[];
+      }
+      if (body.expectedVersions != null && typeof body.expectedVersions === "object" && !Array.isArray(body.expectedVersions)) {
+        const ev: Record<string, number> = {};
+        for (const [k, v] of Object.entries(body.expectedVersions as Record<string, unknown>)) {
+          const n = Number(v);
+          if (Number.isFinite(n) && Number.isInteger(n) && n > 0) ev[k] = n;
+        }
+        if (Object.keys(ev).length > 0) expectedVersions = ev;
       }
       try {
-        res.json(await runScanAsync({ date, strategies }));
+        res.json(await runScanAsync({ date, strategies, expectedVersions }));
       } catch (err) {
+        // T02（R02）：名册分类拒绝（retired 409 / 未知名 422 / VERSION_CHANGED 409）
+        // 原样透传状态码与语义；其余（stock_meta fixture 缺失/损坏等）仍 502。
+        if (err instanceof HttpError) {
+          res.status(err.status).json({ error: err.message });
+          return;
+        }
         // stock_meta fixture 缺失/损坏等：扫描无法进行，返回 502
         res.status(502).json({ error: `扫描失败：${(err as Error).message ?? err}` });
       }
