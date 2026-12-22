@@ -1,0 +1,9 @@
+file: /Users/minkey/智能体工作空间/orca-Lianghua/data/dashboard.db
+sha256: 3c943d05d83c9bf89a395f4181517b818100f7f7b56228bcff286dacb307ec64
+bytes: 1187840
+user_version: 10
+tables(15): decision,exit_obligation,job,kline_day,outbox,positions,push_messages,risk_rules,scan_results,signal_event,signal_tracker,stock_meta,strategies,strategy_revision,watchlist
+raw_revision cols: 
+v12 superseded_at present: false
+v12 last_checked_at present: false
+checkedAt: 2026-12-22T14:17:23.534Z

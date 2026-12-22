@@ -1,0 +1,52 @@
+✔ T05-D C05-E2E-1：两包装同上游（同 family 两登记行）经网关取数 → 单族一票不冲突，如实标单源 (4.639125ms)
+✔ T05-D C05-E2E-2：两独立源收盘差一跳（10.20 vs 10.21）经网关取数 → conflict 三件套 + researchAllowed=false + 修订链零改动 (2.40225ms)
+✖ T05-D C05-E2E-3：成功批次→503×3 熔断→缓存标注降级→单请求试探+两轮质量通过恢复→新批次重验落修订，旧批次零改动 (2.168542ms)
+✖ T05-D G5d：不同 asOf 修订互不覆盖——今日落修订不得标记昨日行为前版；失败缓存回退不得跨 asOf 回昨日载荷 (1.742375ms)
+ℹ tests 4
+ℹ suites 0
+ℹ pass 2
+ℹ fail 2
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 68.055167
+
+✖ failing tests:
+
+test at tests/t05d-c05-e2e.test.ts:190:1
+✖ T05-D C05-E2E-3：成功批次→503×3 熔断→缓存标注降级→单请求试探+两轮质量通过恢复→新批次重验落修订，旧批次零改动 (2.168542ms)
+  AssertionError [ERR_ASSERTION]: 成功批次落修订
+  + actual - expected
+  
+  + 'superseded'
+  - 'inserted'
+  
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s1-t05a/tests/t05d-c05-e2e.test.ts:219:10)
+      at async Test.run (node:internal/test_runner/test:1454:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 'superseded',
+    expected: 'inserted',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests/t05d-c05-e2e.test.ts:288:1
+✖ T05-D G5d：不同 asOf 修订互不覆盖——今日落修订不得标记昨日行为前版；失败缓存回退不得跨 asOf 回昨日载荷 (1.742375ms)
+  AssertionError [ERR_ASSERTION]: 新 asOf 首取是 inserted（不得因昨日行存在而误标 superseded）
+  + actual - expected
+  
+  + 'superseded'
+  - 'inserted'
+  
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s1-t05a/tests/t05d-c05-e2e.test.ts:297:10)
+      at async Test.run (node:internal/test_runner/test:1454:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 'superseded',
+    expected: 'inserted',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
