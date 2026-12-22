@@ -51,6 +51,16 @@ function seedPosition(code: string, pnlPercent: number, name = "测试股"): voi
     .run(code, name, 100, cost, "2026-01-01", "2026-01-01T00:00:00Z", "2026-01-01T00:00:00Z");
 }
 
+/** T04-strict（PM 复检）：为放行样例补行业数据（stock_meta.sector 列，内存库临时 ALTER） */
+function seedSectorMeta(code: string, name: string, sector: string): void {
+  const db = getDb();
+  const cols = (db.prepare("PRAGMA table_info(stock_meta)").all() as { name: string }[]).map((c) => c.name);
+  if (!cols.includes("sector")) db.exec("ALTER TABLE stock_meta ADD COLUMN sector TEXT");
+  db.prepare(
+    "INSERT INTO stock_meta (code, name, list_date, is_st, sector) VALUES (?, ?, NULL, 0, ?) ON CONFLICT(code) DO UPDATE SET name = excluded.name, sector = excluded.sector",
+  ).run(code, name, sector);
+}
+
 // ---------- 四档判定纯函数 ----------
 
 test("advice：清仓线判定 —— -8% 与 +15% 为卖出", () => {
@@ -112,6 +122,7 @@ test("advice：端到端 —— 持仓浮亏+当日exit信号 → 卖出；非�
   freshDb();
   resetValidationsForTest();
   registerValidation(getDb(), "SH600003", "ma_cross", "v1", "2026-12-16T00:00:00Z"); // T04：有效验证 → gate 放行强买
+  seedSectorMeta("SH600003", "测试股", "食品饮料"); // T04-strict：行业数据齐备（PM 复检口径）
   try {
     const D = "2026-12-16";
     seedPosition("SH600001", -9, "深证测试"); // -9% → 卖出（-8%清仓线）
@@ -207,6 +218,8 @@ test("API：GET /api/advice 与 /api/scan/summary", async () => {
   resetValidationsForTest();
   registerValidation(getDb(), "SH600003", "ma_cross", "v1", "2026-12-16T00:00:00Z");
   registerValidation(getDb(), "SH600005", "breakout", "v1", "2026-12-16T00:00:00Z");
+  seedSectorMeta("SH600003", "测试股", "食品饮料"); // T04-strict：行业齐备
+  seedSectorMeta("SH600005", "测试突破", "电子");
   try {
     const D = "2026-12-16";
     seedPosition("SH600001", -9, "深证测试");

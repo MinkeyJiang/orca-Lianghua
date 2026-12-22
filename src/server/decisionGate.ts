@@ -6,7 +6,7 @@
  *
  * fail-closed 硬规则（违反任一 → allowed=false + reasons，只落待办不发布）：
  * 1) 风险规则读取失败/为空（E05 fail-open 修复：不再返回空数组放行）；
- * 2) 行业缺失/风险上下文不完整（riskFlags 含 skipped+missingData 或 sector 缺失）；
+ * 2) 行业缺失/风险上下文不完整 → 拒绝（strict 口径，PM 复检裁定）；
  * 3) 北交所标的（黑名单覆盖每条出口路径，不只 scan 过滤）；
  * 4) validationId 缺失/失配（S0 资格口径：无有效验证证明的新入场通知一律拒绝——设计意图；
  *    D02 四门槛完整版留后续阶段）。
@@ -144,6 +144,24 @@ function validationValid(
   return false;
 }
 
+/**
+ * 行业可得性（S0）：stock_meta 若已接入 sector 列（真实数据源落地后的列）则读取，
+ * 否则返回 null（无行业源）。不虚造：列缺失/值为空都是「缺失」，由调用方 strict 处理
+ * （PM 复检裁定：行业缺失 → 拒绝发布，保守安全）。列接入前的迁移不纳入本批（v10 冻结）。
+ */
+function lookupSectorForGate(db: import("better-sqlite3").Database, code: string): string | null {
+  try {
+    const cols = db.prepare("PRAGMA table_info(stock_meta)").all() as { name: string }[];
+    if (!cols.some((c) => c.name === "sector")) return null;
+    const row = db.prepare("SELECT sector FROM stock_meta WHERE code = ?").get(code) as
+      | { sector: string | null }
+      | undefined;
+    return row?.sector ?? null;
+  } catch {
+    return null;
+  }
+}
+
 /** 持久登记 id 归属校验：val-<code>-<strategy>-<n> 中 code 段与标的一致 */
 function idMatchesCode(id: string, code: string): boolean {
   const m = /^val-(.+)-([a-z_]+)-\d+$/i.exec(id);
@@ -251,17 +269,18 @@ export function decideEntry(input: EntryContextInput): Decision {
     reasons.push(`${input.code} 属于北交所标的，按纪律黑名单拒绝新入场通知（出口层覆盖，不只 scan 过滤）`);
   }
 
-  // ---- 硬规则 2：行业缺失/风险上下文不完整 ----
-  // S0 出口现实：advice/board 的强买条目无持仓权重（非持仓股）、行业无源（stock_meta 无列）——
-  // 若按「缺失即拒」，所有强买恒拒，validationId 注入也无意义。S0 口径收敛：上下文缺失
-  // 单独不构成拒绝（缺失事实记入 riskFlags.missingData 显式标注，不虚造），拒绝与否由
-  // 硬规则 1/3/4 决定；持仓内建议（有权重）照常评估单票仓位规则。
-  const contextIncomplete = input.sector == null || input.weightPercent == null;
-  if (contextIncomplete) {
-    const missing: string[] = [];
-    if (input.sector == null) missing.push("行业(sector)");
-    if (input.weightPercent == null) missing.push("仓位权重(weightPercent)");
-    flags.push({ rule: "risk-context", status: "skipped", message: `风险上下文不完整：缺 ${missing.join("、")}（显式标注，不虚造）`, missingData: missing.join(",") });
+  // ---- 硬规则 2：行业缺失 → 拒绝（strict 口径，PM 复检裁定） ----
+  // 12 号文档 C04：行业缺失与缺风险表/北交所/失配证明列为一致否决；没有行业源时
+  // 更应拒绝而不是放行（保守安全）。sector 解析顺序：调用方显式传入 > stock_meta.sector
+  // 列（数据源接入后）→ 都无即缺失，拒绝。weightPercent 对非持仓候选不可得（不虚造），
+  // 仅由单票/板块规则评估时 skip 标注（missingData），不构成拒绝——若拒绝则强买链路
+  // 永不可发布，与 PM「夹具补行业数据即可放行」的指令一致。
+  const sector = input.sector ?? lookupSectorForGate(db, input.code);
+  if (sector == null) {
+    reasons.push("行业缺失：行业(sector)不可得，风险上下文不完整（fail-closed 拒绝发布，不虚造）");
+    flags.push({ rule: "risk-context", status: "skipped", message: "风险上下文不完整：缺 行业(sector)", missingData: "行业(sector)" });
+  } else if (input.weightPercent == null) {
+    flags.push({ rule: "risk-context", status: "skipped", message: "仓位权重不可得（非持仓候选，不虚造）：单票/板块规则 skip 标注", missingData: "仓位权重(weightPercent)" });
   }
 
   // ---- 规则评估（规则可用时；触发即加 flags 与 reasons） ----
@@ -270,7 +289,7 @@ export function decideEntry(input: EntryContextInput): Decision {
     policyId = `risk-rules:${riskRulesDigest(db)}`;
     try {
       const rctx: RiskEvalContext = {
-        positions: [{ code: input.code, sector: input.sector ?? null, weightPercent: input.weightPercent ?? null }],
+        positions: [{ code: input.code, sector: sector ?? null, weightPercent: input.weightPercent ?? null }],
         monthlyTrades: input.monthlyTrades ?? null,
       };
       const results = evaluateRiskRules(rr.rules, rctx);

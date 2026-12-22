@@ -30,12 +30,14 @@
 - 统一否决验证：t04-decision-gate.test.ts 出口 1-4 用例（四类出口注入缺依赖 → 发布数=0 且 decision 表 allowed=0 行 ≥1）。
 - **待办落库可查**：decision 表（allowed=0）+ `GET /api/v2/decisions/pending`（index.ts:666，被拒候选含 reasons/exitPending/source）；单条 `GET /api/v2/decisions/:id`（index.ts:648，200 allowed=false / 404 DECISION_NOT_FOUND）。
 
-## 3. fail-closed 四硬规则（decisionGate.ts:177 decideEntry）
+## 3. fail-closed 四硬规则（decisionGate.ts decideEntry）—— strict 口径（PM 复检版）
 
-1. **风险规则读取失败/为空**（:184，readRiskRulesForGate :105）：拒绝 + reason。
-2. **行业缺失/风险上下文不完整**（:203）：S0 收敛口径——缺失事实记 riskFlags（rule=risk-context, status=skipped, missingData 显式），**单独不构成拒绝**（否则 advice/board 出口非持仓股恒拒，validationId 注入无意义）；与规则评估联动（规则评估走 missingData 分支）。
-3. **北交所标的**（:199，isForbiddenBoard + BJ 前缀双保险）：拒绝，覆盖每条出口路径（不只 scan 过滤）。
-4. **validationId 缺失/失配**（:190）：拒绝（S0 资格口径=设计意图：无有效验证证明的新入场通知一律拒绝；D02 四门槛完整版留后续）。验证登记协议：`registerValidation`（内存，S0 测试/回测引擎接线用）+ `lookupValidationFor`（出口按标的定位）。
+> **修订记录（2026-12-22 PM 复检退回）**：本节硬规则 2 首版为「标注不拒绝」收敛，PM 复检裁定不通过：12 号文档 C04 明确把行业缺失与缺风险表/北交所/失配证明列为一致否决；没有行业源时更应拒绝而不是放行（保守安全）。已撤销收敛、恢复字面 strict，并补四出口行业缺失先红测试（§6-b）。首版口径仅存于本节历史说明。
+
+1. **风险规则读取失败/为空**（readRiskRulesForGate）：拒绝 + reason。
+2. **行业缺失 → 拒绝（strict）**（decideEntry 硬规则 2 段）：sector 解析顺序 = 调用方显式传入 > `stock_meta.sector` 列（真实行业源落地后的列，`lookupSectorForGate` 动态探测，列缺失/值为空/表异常都算缺失）→ 都无即缺失，`reasons.push("行业缺失：行业(sector)不可得…fail-closed 拒绝发布，不虚造")`；缺失事实同时记 riskFlags（missingData）。**weightPercent（仓位权重）对非持仓候选不可得，不虚造也不单独构成拒绝**（若拒则强买链路永不可发布，与 PM「夹具补行业数据即可放行」的指令一致）；权重缺失仅由单票/板块规则评估时 skip 标注。PM 认可的连带影响：夹具里无行业数据的非持仓股会因此恒拒（S0 保守安全），放行样例需补行业数据（tests/*/seedSectorMeta、verify-playwright 夹具同此口径）。
+3. **北交所标的**（isForbiddenBoard + BJ 前缀双保险）：拒绝，覆盖每条出口路径（不只 scan 过滤）。
+4. **validationId 缺失/失配**：拒绝（S0 资格口径=设计意图：无有效验证证明的新入场通知一律拒绝；D02 四门槛完整版留后续）。验证登记协议：`registerValidation`（内存+decision 表持久双通道）+ `lookupValidationFor`（出口按标的定位）。
 
 ## 4. 离场单列（decideExit，decisionGate.ts:266）
 
@@ -87,22 +89,24 @@
 | C04 条目 | 验证方式与结果 | 证据 |
 |---|---|---|
 | 规则读取失败或旧报告失配 → 四类出口发布数均为零 | t04-decision-gate.test.ts 出口 1-4：DROP TABLE risk_rules 后 advice 强买 0 条/board 无该股推荐/速递无强买明细且计数强买=0/force 刷新产物逐条无强买；validation 失配独立用例 gate 拒绝 | t04-green-full.log（11/11） |
+| **行业缺失 → 四类出口一致否决（PM 复检 strict）** | t04-decision-gate.test.ts 出口行业缺失用例（2b 段 4 例）：sector=null + 验证有效 + 规则齐备 → advice 强买不发布（离场保留）/board 无该股推荐/速递无强买明细且计数=0/index+force 刷新产物无强买；全部 decision 表 allowed=0 落库可查 | t04-strict-green-full.log（行业缺失 4 例绿） |
 | 仍显示可判定离场或数据待办 | 出口 1：卖出档（SH600001 -9%）不受否决保留；离场用例：hasData=true allowed=true、hasData=false exitPending=1 落库；pending API 可查 | 同上 |
 | 被拒候选落待办（哪条信号、什么原因） | decision 表 allowed=0 行含 reasons JSON（validationId 缺失/规则不可用等逐条）+ source（哪个出口拒的）；GET /api/v2/decisions/pending 输出 | API 用例断言 200+404 |
 | gate 唯一裁判（含强制刷新/缓存/手动重跑/旧页面） | force=true 走同链路（postclose.ts:181 generateAndStorePush→buildPostcloseContent→buildAdvice→gate）；旧页面历史条目标无资格不作为可行动推荐 | 出口 4 用例 + recommend.html 改动 |
-| 六条旧约束+两条新增保护回归 | 全量回归 352=347+5 绿（q2-registry/strategy-admin/scan/signal-tracker 系列含参数递增版本/启停不改/暂停离场落库/全退役不回退/不可复活/二次检查断言原样通过） | 全量绿日志 |
+| 六条旧约束+两条新增保护回归 | 全量回归 356=351+5 绿（q2-registry/strategy-admin/scan/signal-tracker 系列含参数递增版本/启停不改/暂停离场落库/全退役不回退/不可复活/二次检查断言原样通过） | 全量绿日志 |
 
 ## 9. 全量数字
 
 | 项 | 基线 | 交付 | 结论 |
 |---|---|---|---|
 | tsc --noEmit | 0 错 | 0 错 | ✅ |
-| Node 全量 | 340=335+5 | **352=347 pass + 0 fail + 5 skip**（新增 t04 11 用例 + v10 升级 1 用例；版本字面量断言更新随裁定） | ✅ 只增不减 |
-| pytest（sidecar） | 56 | **56 passed**（后台实测） | ✅ |
-| Playwright 隔离库 | 全绿 | **ALL CHECKS PASSED ✓**（run5 后台实测，1m1s；run1–3 失败为夹具注入脚本两处笔误，均不在被测代码，已修复并留档 t04-playwright-3/4/5.log） | ✅ |
+| Node 全量 | 340=335+5 | **356=351 pass + 0 fail + 5 skip**（首版 352=347+5；PM 复检 strict 修订后新增行业缺失用例 4 → 356，只增不减；版本字面量断言更新随裁定） | ✅ 只增不减 |
+| pytest（sidecar） | 56 | **56 passed**（后台实测，见 t04-strict-pytest.log） | ✅ |
+| Playwright 隔离库 | 全绿 | **ALL CHECKS PASSED ✓**（strict 修订后复跑；首版 run5 全绿 + run1–3 夹具笔误留档；夹具已按 PM 口径补行业数据，非删规则） | ✅ |
 | 生产库零写入 | uv=8；SHA-256 3c943d05…ec64；9 表行数见 t04-prod-before.txt | after 与 before 一致（t04-prod-after.txt） | ✅ 零写入 |
 
 **先红证据**：`scratch/evidence/t04-red-full.log`（11 用例全红：decisionGate 模块未实现）+ `t04-red-index.md`；绿后存档 `t04-green-full.log`（11/11）。
+**PM 复检 strict 修订证据**：先红 `t04-strict-red-full.log`（新增 4 行业缺失用例全红、旧 11 例仍绿）→ strict 实现后 `t04-strict-green-full.log`（全量 356=351+5，行业缺失 4 例绿）；Playwright `t04-strict-playwright.log`；pytest `t04-strict-pytest.log`；生产库零写入复验 `t04-strict-prod-after.txt`（§9 同表）。
 
 ## 10. 实现清单（文件级）
 
@@ -119,7 +123,7 @@
 ## 11. 遗留风险
 
 1. 验证登记协议是内存 Map（S0 简化）：进程重启后 lookupValidationFor 全空 → 生产路径全出口默认拒绝（fail-closed 方向正确但偏严）；回测引擎（T07/T08）落地时登记应持久化（outbox/独立表）。
-2. 上下文缺失（行业/权重）S0 收敛为「标注不拒绝」：与任务书字面（「行业缺失→拒绝」）有口径差，已按出口现实收敛并在 §3 注明理由——若 QA 判字面执行，需补行业数据源后收紧（一行改回 reasons.push）。
+2. ~~上下文缺失（行业/权重）S0 收敛为「标注不拒绝」~~ → **已撤销（PM 复检退回，2026-12-22）**：行业缺失恢复 strict 拒绝（§3 硬规则 2）；行业数据源（stock_meta.sector）本批仍未接入——真实生产数据流下若行业列缺失/无值，新入场通知将全部拒绝（fail-closed 保守安全，PM 认可）；行业源接入属后续批（列已就绪，无需再迁移）。weightPercent 缺失仍为 skip 标注不拒（理由见 §3）。
 3. decision.signal_id 可空后，批次决策与出口决策共用表：按 source 区分；signal_event 关联的批次级 gate（T04 未要求）留 S1。
 4. postclose 的 source 记为 `advice`（经 buildAdvice 间接决策），index-notification 路径同源：严格区分需在 buildAdvice 加 source 参数透传（本批最小改动未做，审计粒度足够）。
 5. v9→v10 迁移重建 decision 表：备份/回退路径沿用 v9 演练结论（表重建在事务内，失败原子回滚）。

@@ -52,6 +52,17 @@ function seedMeta(code: string, name: string): void {
     .run(code, name);
 }
 
+/** T04-strict（PM 复检）：为放行样例补行业数据（stock_meta.sector 列，内存库临时 ALTER）。用 upsert 而非 UPDATE：调用方可先于 seedMeta。 */
+function seedSectorMeta(code: string, sector: string, name = code): void {
+  const db = getDb();
+  const cols = (db.prepare("PRAGMA table_info(stock_meta)").all() as { name: string }[]).map((c) => c.name);
+  if (!cols.includes("sector")) db.exec("ALTER TABLE stock_meta ADD COLUMN sector TEXT");
+  db.prepare(
+    `INSERT INTO stock_meta (code, name, list_date, is_st, sector) VALUES (?, ?, NULL, 0, ?)
+     ON CONFLICT(code) DO UPDATE SET name = excluded.name, sector = excluded.sector`,
+  ).run(code, name, sector);
+}
+
 /** 插入跟踪行（跟踪摘要节） */
 function seedTrackerRow(code: string, signalDate: string, t1Return: number | null): void {
   getDb()
@@ -113,7 +124,7 @@ test("postclose：四档计数 + 强买/卖出明细（名称/理由/风控降�
   freshDb();
   resetValidationsForTest();
   registerValidation(getDb(), "SH600519", "ma_cross", "v1", NOW); // T04：有效验证证明 → gate 放行该标的强买
-  seedMeta("SH600519", "贵州茅台");
+  seedSectorMeta("SH600519", "食品饮料", "贵州茅台"); // T04-strict：行业齐备（PM 复检口径；含名称，一次成行）
   seedMeta("SZ000001", "平安银行");
   // 强买（含风控降级 + riskFlags）+ 卖出（清仓线：当日 exit 信号触发卖出档，
   // 但非持仓股在 advice 中不产出卖出条目 → 用持仓内 exit 形态校验卖出明细）
@@ -219,6 +230,7 @@ test("postclose：内容物化 —— 快照存库后不随后续数据变化", 
   resetValidationsForTest();
   registerValidation(getDb(), "SH600519", "ma_cross", "v1", NOW); // T04：有效验证证明 → gate 放行（强买明细可见）
   registerValidation(getDb(), "SZ000001", "breakout", "v1", NOW);
+  seedSectorMeta("SH600519", "食品饮料", "贵州茅台"); // T04-strict：行业齐备（含名称，一次成行；快照物化前必须齐备）
   seedScanRow(T0, "ma_cross", "SH600519", { type: "buy", reason: "均线金叉", close: 10 });
   const r = await generateAndStorePush(T0);
   assert.equal(r.status, "created");
@@ -226,7 +238,9 @@ test("postclose：内容物化 —— 快照存库后不随后续数据变化", 
   assert.match(bodyBefore, /均线金叉/);
   // 数据变化：新增信号 + 改名，快照不变
   seedScanRow(T0, "breakout", "SZ000001", { type: "buy", reason: "突破", close: 9 });
-  seedMeta("SH600519", "贵州茅台");
+  seedSectorMeta("SH600519", "食品饮料", "贵州茅台"); // T04-strict：INSERT OR REPLACE 会抹 sector，重补（否则 force 重建时 gate 拒）
+  seedMeta("SZ000001", "平安银行");
+  seedSectorMeta("SZ000001", "银行", "平安银行"); // T04-strict：force 重建新增标同样需行业齐备，否则 gate 拒（信号 2 条断言前提）
   const bodyAfter = listPushMessages(1)[0].body;
   assert.equal(bodyAfter, bodyBefore, "物化快照不随后续数据变化");
   // 手动 force 重建才会更新

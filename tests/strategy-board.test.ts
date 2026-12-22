@@ -39,6 +39,14 @@ function seedMeta(code: string, name: string): void {
   getDb().prepare(`INSERT OR REPLACE INTO stock_meta (code, name, list_date, is_st) VALUES (?, ?, NULL, 0)`).run(code, name);
 }
 
+/** T04-strict（PM 复检）：为放行样例补行业数据（stock_meta.sector 列，内存库临时 ALTER） */
+function seedSectorMeta(code: string, sector: string): void {
+  const db = getDb();
+  const cols = (db.prepare("PRAGMA table_info(stock_meta)").all() as { name: string }[]).map((c) => c.name);
+  if (!cols.includes("sector")) db.exec("ALTER TABLE stock_meta ADD COLUMN sector TEXT");
+  db.prepare("UPDATE stock_meta SET sector = ? WHERE code = ?").run(sector, code);
+}
+
 function seedTrackerRow(code: string, strategy: string, signalDate: string, t1: number | null, t5: number | null): void {
   getDb()
     .prepare(
@@ -116,6 +124,7 @@ test("strategy-board：聚合 = 策略清单 + 推荐列表（名称回显/exit 
   resetValidationsForTest();
   registerValidation(getDb(), "SH600519", "ma_cross", "v1", "2026-12-16T00:00:00Z"); // T04：有效验证 → gate 放行推荐
   seedMeta("SH600519", "贵州茅台");
+  seedSectorMeta("SH600519", "食品饮料"); // T04-strict：行业齐备
   seedScanRow(T0, "ma_cross", "SH600519", { type: "buy", reason: "均线金叉", close: 1520.5 });
   seedScanRow(T0, "ma_cross", "SZ000001", { type: "exit", reason: "死叉", close: 11 });
   seedTrackerRow("SH600519", "ma_cross", "2026-12-15", 2.31, 5.12);
@@ -183,8 +192,9 @@ test("strategy-board：GET /api/strategy-board 结构/空态/不虚造", async (
   freshDb();
   resetValidationsForTest();
   registerValidation(getDb(), "SH600519", "ma_cross", "v1", "2026-12-16T00:00:00Z"); // T04：有效验证 → gate 放行推荐
-  seedScanRow(T0, "ma_cross", "SH600519", { type: "buy", reason: "均线金叉", close: 10.5 });
   seedMeta("SH600519", "贵州茅台");
+  seedSectorMeta("SH600519", "食品饮料"); // T04-strict：行业齐备（PM 复检口径）
+  seedScanRow(T0, "ma_cross", "SH600519", { type: "buy", reason: "均线金叉", close: 10.5 });
   const { createApp } = await import("../src/server/index.ts");
   const app = createApp();
   const server = app.listen(0);

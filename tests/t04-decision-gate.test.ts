@@ -174,6 +174,80 @@ test("T04 出口4 通知+强制刷新：generateAndStorePush 缺依赖 → 发�
 });
 
 // ---------------------------------------------------------------------------
+// 2b) 行业缺失 strict 口径（PM 复检裁定：恢复字面执行，撤销「标注不拒绝」收敛）
+//     ——四出口注入行业缺失（sector=null）→ 发布数=0 且决策落库
+// ---------------------------------------------------------------------------
+
+test("T04 gate：行业缺失 → 拒绝（PM 复检 strict 口径，先红：当前标注不拒绝）", async () => {
+  freshDb();
+  const { decideEntry, registerValidation } = await import("../src/server/decisionGate.ts");
+  const vid = registerValidation(getDb(), "SH600519", "ma_cross", "v1", NOW);
+  // 规则齐备 + 验证有效，唯行业缺失（sector=null, weightPercent=null）→ 必须 allowed=false
+  const d = decideEntry({ db: getDb(), code: "SH600519", signalType: "buy", validationId: vid, sector: null, weightPercent: null, traceId: "t10" });
+  assert.equal(d.allowed, false, "行业缺失/上下文不完整 → 拒绝（PM 复检 strict）");
+  assert.ok(d.reasons.some((r) => r.includes("行业") || r.includes("上下文")), `reasons 含行业缺失：${JSON.stringify(d.reasons)}`);
+  const row = getDb().prepare("SELECT allowed, risk_flags FROM decision WHERE id = ?").get(d.decisionId) as { allowed: number; risk_flags: string };
+  assert.equal(row.allowed, 0, "拒绝落 decision 表可查");
+  // 上下文完整 → 放行（对照）
+  const ok = decideEntry({ db: getDb(), code: "SH600003", signalType: "buy", validationId: registerValidation(getDb(), "SH600003", "ma_cross", "v1", NOW), sector: "食品饮料", weightPercent: 5, monthlyTrades: 1, traceId: "t11" });
+  assert.equal(ok.allowed, true, "上下文齐备 → 放行对照");
+  closeDb();
+});
+
+test("T04 出口1 advice：行业缺失 → 强买发布数=0，决策待办落库（先红：当前发布）", async () => {
+  freshDb();
+  const { registerValidation } = await import("../src/server/decisionGate.ts");
+  registerValidation(getDb(), "SH600003", "ma_cross", "v1", NOW); // 验证有效，唯行业缺失（exit 出口无行业概念不受影响）
+  seedScan(D, "ma_cross", "SH600003", "buy", "均线金叉", 12.3);
+  seedPosition("SH600001", -9, "深证测试");
+  const { buildAdvice } = await import("../src/server/advice.ts");
+  const res = await buildAdvice(D);
+  const byCode = new Map(res.items.map((i) => [i.code, i]));
+  assert.equal(byCode.get("SH600003"), undefined, "行业缺失强买被 gate 否决不发布（当前实现放行，先红）");
+  assert.ok(byCode.get("SH600001"), "卖出档（离场）不受否决保留");
+  const n = getDb().prepare("SELECT COUNT(*) AS n FROM decision WHERE allowed = 0").get() as { n: number };
+  assert.ok(n.n >= 1, "被拒候选落待办（decision 行可查）");
+  closeDb();
+});
+
+test("T04 出口2 strategy-board：行业缺失 → 推荐列表不展示，决策落库（先红：当前展示）", async () => {
+  freshDb();
+  const { registerValidation } = await import("../src/server/decisionGate.ts");
+  registerValidation(getDb(), "SH600005", "breakout", "v1", NOW); // 验证有效，唯行业缺失
+  seedScan(D, "breakout", "SH600005", "buy", "突破", 8.8);
+  getDb().prepare("INSERT INTO strategies (name, enabled, params_json, created_at, updated_at) VALUES ('breakout', 1, '{}', ?, ?) ON CONFLICT(name) DO UPDATE SET enabled = 1").run(NOW, NOW);
+  getDb().prepare("INSERT INTO stock_meta (code, name, list_date, is_st) VALUES ('SH600005', '测试突破', null, 0)").run();
+  const { buildStrategyBoard } = await import("../src/server/strategy-board.ts");
+  const board = await buildStrategyBoard();
+  const all = board.strategies.flatMap((s) => s.recommendations);
+  assert.ok(!all.some((r) => r.code === "SH600005"), "行业缺失 buy 不进推荐（当前实现展示，先红）");
+  const n = getDb().prepare("SELECT COUNT(*) AS n FROM decision WHERE allowed = 0").get() as { n: number };
+  assert.ok(n.n >= 1, "拒绝落待办");
+  closeDb();
+});
+
+test("T04 出口3+4 postclose/index：行业缺失 → 速递与强制刷新产物无强买明细，决策落库（先红：当前发布）", async () => {
+  freshDb();
+  const { registerValidation } = await import("../src/server/decisionGate.ts");
+  registerValidation(getDb(), "SH600519", "ma_cross", "v1", NOW); // 验证有效，唯行业缺失
+  getDb().prepare("INSERT INTO stock_meta (code, name, list_date, is_st) VALUES ('SH600519', '茅台', null, 0)").run();
+  seedScan(D, "ma_cross", "SH600519", "buy", "金叉", 10.5);
+  const { buildPostcloseContent, generateAndStorePush, listPushMessages } = await import("../src/server/postclose.ts");
+  const c = await buildPostcloseContent(D);
+  assert.ok(!/强买明细/.test(c.body), "速递强买明细不发布（当前实现发布，先红）");
+  assert.match(c.body, /强买 0/, "四档计数强买=0");
+  const r = await generateAndStorePush(D, { force: true }); // 通知出口+强制刷新同样过 gate
+  assert.ok(r.id != null || r.status === "created", "生成不崩");
+  const pushes = listPushMessages(10);
+  for (const p of pushes) {
+    assert.ok(!/强买明细/.test(p.body), `通知/强制刷新产物无强买明细：${p.id}`);
+  }
+  const n = getDb().prepare("SELECT COUNT(*) AS n FROM decision WHERE allowed = 0").get() as { n: number };
+  assert.ok(n.n >= 1, "拒绝落待办");
+  closeDb();
+});
+
+// ---------------------------------------------------------------------------
 // 3) 决策日志 API + 待办可查
 // ---------------------------------------------------------------------------
 
