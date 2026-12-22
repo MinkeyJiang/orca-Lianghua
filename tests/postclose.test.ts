@@ -72,12 +72,12 @@ function seedTrackerRow(code: string, signalDate: string, t1Return: number | nul
 
 // ---------- 迁移 v7 ----------
 
-test("postclose：迁移 v7 建 push_messages 表与索引（幂等；v8 起目标版本 8）", () => {
+test("postclose：迁移 v7 建 push_messages 表与索引（幂等；v9 起目标版本 9）", () => {
   freshDb();
   const db = getDb();
-  // v8（Q2 策略注册）后 TARGET_SCHEMA_VERSION=8：v7 表结构 + push_messages 不受 v8 影响（只增策略列/kline amount/stock_meta 三列）
-  assert.equal(TARGET_SCHEMA_VERSION, 8);
-  assert.equal(Number(db.pragma("user_version", { simple: true })), 8);
+  // v9（T03-D 批次留痕）后 TARGET_SCHEMA_VERSION=9：v7 表结构 + push_messages 不受 v8/v9 影响（只增列/新表）
+  assert.equal(TARGET_SCHEMA_VERSION, 9);
+  assert.equal(Number(db.pragma("user_version", { simple: true })), 9);
   const cols = (db.prepare("PRAGMA table_info(push_messages)").all() as { name: string }[]).map((c) => c.name);
   assert.deepEqual(cols, ["id", "date", "title", "body", "sent_at", "read"]);
   // UNIQUE(date)：同日第二条插入报错
@@ -93,7 +93,7 @@ test("postclose：迁移 v7 建 push_messages 表与索引（幂等；v8 起目�
   assert.deepEqual(idx.map((t) => t.name), ["idx_push_messages_date", "idx_push_messages_read"]);
   // 幂等：重复执行迁移不报错、不重复变更
   runMigrations(db);
-  assert.equal(Number(db.pragma("user_version", { simple: true })), 8);
+  assert.equal(Number(db.pragma("user_version", { simple: true })), 9);
   closeDb();
 });
 
