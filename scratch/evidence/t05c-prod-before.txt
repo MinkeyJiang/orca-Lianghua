@@ -1,0 +1,21 @@
+=== T05-C 生产库零写入核验（before） 2026-12-22T13:54:23.405Z ===
+user_version: 10
+decision|0
+exit_obligation|0
+job|0
+kline_day|4128
+outbox|0
+positions|3
+push_messages|3
+risk_rules|6
+scan_results|12
+signal_event|0
+signal_tracker|0
+sqlite_sequence|7
+stock_meta|5598
+strategies|2
+strategy_revision|2
+watchlist|3
+raw_revision 列: 
+SHA-256: 3c943d05d83c9bf89a395f4181517b818100f7f7b56228bcff286dacb307ec64
+WAL/SHM: 354352 / 32768

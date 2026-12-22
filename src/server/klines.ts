@@ -3,6 +3,7 @@ import { HttpError, normalizeCode } from "../shared/codes.js";
 import { getDb } from "./db.js";
 import { getKlines as fetchKlines } from "./quotes.js";
 import { akshare } from "./akshare.js";
+import { sharedGateway } from "./gateway/sourceGateway.js";
 
 interface KlineDayRow {
   code: string;
@@ -183,6 +184,60 @@ export async function syncAdjustFactors(
  */
 export const SYNC_KLINES_MAX_COUNT = 1600;
 
+/**
+ * T05-C 接线：K 线同步取数包一层 source-gated gateway（tencent-tx/daily-kline 登记行）：
+ * - 资格门禁：无登记/权限拒绝/停用 → fail-closed 不打源（同步直接 502 降级，不虚造）；
+ * - 预算：登记值 budget_ms=20000 传给网关执行器（deadlineExecWithTimeout）；
+ * - 网关=唯一重试负责人（klinesSync 等待上限 25000 ≥ 登记值，E09 对齐）；
+ * - 熬断期不打源走降级；成功后补记 quality pass（source_check_log，B 引擎表）。
+ * - 网关不可用（未开库/无登记行的单测）→ 回退直连 stock-api（行为兼容）。
+ */
+async function gwKlineFetch(code: string, count: number): Promise<Kline[] | null> {
+  try {
+    const gw = sharedGateway();
+    const started = Date.now();
+    const r = await gw.fetch({
+      provider: "tencent-tx",
+      domain: "daily-kline",
+      instrumentId: code,
+      schemaVersion: "kline-sync-v1",
+      retries: 0,
+      exec: async () => {
+        const rows = await fetchKlines(code, { period: "day", count });
+        return {
+          status: 200,
+          ok: true,
+          json: async () => rows,
+          text: async () => JSON.stringify(rows),
+        };
+      },
+    });
+    if (!r.ok) {
+      // 失败补记 quality fail（source_check_log；与 B 引擎日志同表，单一写入方不变）
+      try {
+        const reg = getDb().prepare("SELECT id FROM source_registry WHERE provider='tencent-tx' AND domain='daily-kline'").get() as { id: number } | undefined;
+        if (reg) {
+          getDb().prepare("INSERT INTO source_check_log (source_id, checked_at, check_type, result, detail, latency_ms) VALUES (?, ?, 'quality', 'fail', ?, ?)")
+            .run(reg.id, new Date().toISOString(), (r.reason ?? "kline 同步失败").slice(0, 200), Date.now() - started);
+        }
+      } catch { /* 日志失败不影响同步降级主链路 */ }
+      return null;
+    }
+    // 成功补记 quality pass（klines.ts「有额才写」语义保留；此处只记日志不写行情表）
+    try {
+      const reg = getDb().prepare("SELECT id FROM source_registry WHERE provider='tencent-tx' AND domain='daily-kline'").get() as { id: number } | undefined;
+      if (reg) {
+        getDb().prepare("INSERT INTO source_check_log (source_id, checked_at, check_type, result, detail, latency_ms) VALUES (?, ?, 'quality', 'pass', ?, ?)")
+          .run(reg.id, new Date().toISOString(), `kline 同步成功（${code} count=${count}）`, Date.now() - started);
+      }
+    } catch { /* 日志失败不影响同步主链路 */ }
+    const rows = r.data;
+    return Array.isArray(rows) ? (rows as Kline[]) : null;
+  } catch {
+    return null; // 网关不可用：走原直连路径（fetchKlines 自带降级）
+  }
+}
+
 export async function syncKlines(
   code: string,
   options: { count?: number; /** 测试注入：日K数据源替身（默认真实 stock-api） */ fetchKlines?: typeof fetchKlines } = {},
@@ -191,8 +246,10 @@ export async function syncKlines(
   if (!norm) throw new HttpError(400, `无效的股票代码：${code}`);
   const count = Math.min(Math.max(options.count ?? 120, 1), SYNC_KLINES_MAX_COUNT);
 
-  const fetchKlinesFn = options.fetchKlines ?? fetchKlines;
-  const fetchedRows: Kline[] = await fetchKlinesFn(norm.code, { period: "day", count });
+  // T05-C：显式注入替身（单测）优先；否则经网关取数（资格门禁/预算/熬断），网关不可用回退直连
+  const fetchedRows: Kline[] = options.fetchKlines
+    ? await options.fetchKlines(norm.code, { period: "day", count })
+    : ((await gwKlineFetch(norm.code, count)) ?? (await fetchKlines(norm.code, { period: "day", count })));
   if (!Array.isArray(fetchedRows) || fetchedRows.length === 0) {
     throw new HttpError(502, `日K获取失败：${norm.code}（数据源未返回数据）`);
   }

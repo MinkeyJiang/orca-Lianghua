@@ -18,6 +18,12 @@
 // 服务端模块，顶层 import（复验③：ESM 下不能用 require，会在运行时报
 // "require is not defined" 并被降级吞掉，fixture 永远不可用）
 import fs from "node:fs";
+import {
+  sharedGateway,
+  resetSharedGatewayForTest,
+  type GatewayFetchInput,
+  type GatewayExec,
+} from "./gateway/sourceGateway.js";
 
 /** 单只股票某日的复权因子记录（侧车 /factors 协议） */
 export interface FactorRecord {
@@ -105,15 +111,92 @@ export function normalizeFactorItems(items: unknown, code: string): FactorRecord
   return out;
 }
 
+/**
+ * T05-C 接线：把侧车 HTTP 取数包进 source-gated gateway（资格门禁→预算→重试→熔断缓存降级）。
+ * - 资格门禁读 source_registry（akshare-sidecar/calendar / akshare-sidecar/meta / tencent-tx/factor）；
+ * - 预算=登记值（侧车域 25000；E09 对齐后 Node 等待上限 ≥ 侧车 AK_TIMEOUT=25s 不互相截断）；
+ * - 网关=唯一重试负责人（客户端不再自带重试循环）；熔断期走缓存标注降级不打源。
+ * - 对外语封不变：门禁/熔断/超预算的降级 reason 原样透传给 {ok:false,degraded:true,reason}。
+ *   无 DB 时（未 openDb 的单测路径）网关不可用 → 回退直连（降级语义不变，行为兼容）。
+ */
+function gwExec(url: URL, timeoutMs: number, accept = "application/json"): { exec: GatewayExec } {
+  return {
+    exec: async () => {
+      const res = await fetch(url, {
+        method: "GET",
+        headers: { Accept: accept },
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      return {
+        status: res.status,
+        ok: res.ok,
+        json: () => res.json(),
+        text: () => res.text(),
+      };
+    },
+  };
+}
+
+/** 网关可用则走网关取数，否则回退直连（网关不可用不阻塞旧路径） */
+function gwAvailable(): boolean {
+  try {
+    sharedGateway();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** 经网关取数并回填侧车信封降级 reason（门禁/熔断/超预算 reason 原样透传） */
+async function gwFetchEnvelope(
+  provider: string,
+  domain: string,
+  url: URL,
+  timeoutMs: number,
+): Promise<{ ok: true; data: unknown } | { ok: false; degraded: true; reason: string; status: number | null }> {
+  const { exec } = gwExec(url, timeoutMs);
+  const r = await sharedGateway().fetch({ provider, domain, exec, retries: 0 });
+  if (r.ok) return { ok: true, data: r.data };
+  const reason = r.reason ?? `取数失败（${provider}/${domain}）`;
+  return { ok: false, degraded: true, reason, status: r.httpStatus ?? null };
+}
+
 /** 默认网络实现：GET {base}/api/factors?code=...&start=...&end=...，超时 4s，失败降级不抛出
  * 解析侧车信封 {ok:true,data:{count,factors:[{date,adj_factor}]},schema_version,fetched_at}；
- * 兼容旧顶层 records 数组结构（fixture 同构直排）。 */
+ * 兼容旧顶层 records 数组结构（fixture 同构直排）。
+ * T05-C 接线：HTTP 路径经网关（tencent-tx/factor 登记，预算 25000；网关重试，客户端不重试）。 */
 export const httpFetchFactor: FetchFactor = async (code, options = {}) => {
   try {
     const url = new URL("/api/factors", akshareBaseUrl());
     url.searchParams.set("code", code);
     if (options.start) url.searchParams.set("start", options.start);
     if (options.end) url.searchParams.set("end", options.end);
+    // T05-C：网关可用（DB 已开 + 登记行在）→ 经网关（资格门禁先于任何网络调用）；
+    // 网关不可用（早期单测未开库）→ 直连原路径（行为兼容，不破旧测试）。
+    if (gwAvailable()) {
+      const g = await gwFetchEnvelope("tencent-tx", "factor", url, DEFAULT_TIMEOUT_MS);
+      if (!g.ok) {
+        // 上游 reason 原样透传（503+reason 契约）；网关层失败（门禁/熔断/预算）时无上游体，用网关 reason
+        return { ok: false, degraded: true, reason: g.reason };
+      }
+      const body = g.data as Record<string, unknown>;
+      if (body && typeof body === "object" && (body as { ok?: unknown }).ok === true) {
+        const data = (body as { data?: { factors?: unknown; code?: unknown } }).data;
+        if (!Array.isArray(data?.factors)) {
+          return { ok: false, degraded: true, reason: "侧车响应结构不符（缺 factors 数组）" };
+        }
+        const envelopeCode = typeof (data as { code?: unknown }).code === "string"
+          ? (data as { code: string }).code
+          : code;
+        const records = normalizeFactorItems(data?.factors, envelopeCode);
+        return { ok: true, degraded: false, records };
+      }
+      if (body && typeof body === "object" && Array.isArray((body as { records?: unknown }).records)) {
+        const records = (body as { records: FactorRecord[] }).records;
+        return { ok: true, degraded: false, records };
+      }
+      return { ok: false, degraded: true, reason: "侧车响应结构不符（缺 factors/records 数组）" };
+    }
     const res = await fetch(url, {
       method: "GET",
       headers: { Accept: "application/json" },
@@ -188,6 +271,9 @@ export function createAkshareClient(deps: { fetchFactor?: FetchFactor } = {}): A
   return { fetchFactor, lastDegraded: () => lastDegraded };
 }
 
+/** T05-C 测试钩子：重置共享网关（隔离熔断状态）；重导出网关模块钩子 */
+export { resetSharedGatewayForTest };
+
 /** 进程级单例（后续 sync 逻辑直接 import 使用） */
 export const akshare = createAkshareClient();
 
@@ -226,10 +312,29 @@ export function normalizeStockMetaItems(items: unknown): StockMetaRecord[] {
   return out;
 }
 
-/** 默认网络实现：GET {base}/stock-meta，超时 4s，失败降级不抛出 */
+/** 默认网络实现：GET {base}/stock-meta，超时 4s，失败降级不抛出
+ * T05-C 接线：HTTP 路径经网关（akshare-sidecar/meta 登记，预算 25000）。 */
 export const httpFetchStockMeta: FetchStockMeta = async () => {
   try {
     const url = new URL("/stock-meta", akshareBaseUrl());
+    if (gwAvailable()) {
+      const g = await gwFetchEnvelope("akshare-sidecar", "meta", url, DEFAULT_TIMEOUT_MS);
+      if (!g.ok) {
+        // 上游 reason 原样透传（503+reason 契约）；网关层失败（门禁/熔断/预算）时无上游体，用网关 reason
+        return { ok: false, degraded: true, reason: g.reason };
+      }
+      const body = g.data as Record<string, unknown>;
+      if (body && typeof body === "object" && (body as { ok?: unknown }).ok === true) {
+        const data = (body as { data?: { stocks?: unknown } }).data;
+        const metas = normalizeStockMetaItems(data?.stocks);
+        return { ok: true, degraded: false, metas };
+      }
+      const reason =
+        body && typeof body === "object" && typeof (body as { reason?: unknown }).reason === "string"
+          ? ((body as { reason: string }).reason)
+          : "侧车响应结构不符（ok!=true）";
+      return { ok: false, degraded: true, reason };
+    }
     const res = await fetch(url, {
       method: "GET",
       headers: { Accept: "application/json" },
@@ -306,10 +411,29 @@ export function normalizeTradeDates(items: unknown): string[] {
   return [...set].sort();
 }
 
-/** 默认网络实现：GET {base}/trade-dates，超时 4s，失败降级不抛出 */
+/** 默认网络实现：GET {base}/trade-dates，超时 4s，失败降级不抛出
+ * T05-C 接线：HTTP 路径经网关（akshare-sidecar/calendar 登记，预算 25000）。 */
 export const httpFetchTradeDates: FetchTradeDates = async () => {
   try {
     const url = new URL("/trade-dates", akshareBaseUrl());
+    if (gwAvailable()) {
+      const g = await gwFetchEnvelope("akshare-sidecar", "calendar", url, DEFAULT_TIMEOUT_MS);
+      if (!g.ok) {
+        // 上游 reason 原样透传（503+reason 契约）；网关层失败（门禁/熔断/预算）时无上游体，用网关 reason
+        return { ok: false, degraded: true, reason: g.reason };
+      }
+      const body = g.data as Record<string, unknown>;
+      if (body && typeof body === "object" && (body as { ok?: unknown }).ok === true) {
+        const data = (body as { data?: { trade_dates?: unknown } }).data;
+        const tradeDates = normalizeTradeDates(data?.trade_dates);
+        return { ok: true, degraded: false, tradeDates };
+      }
+      const reason =
+        body && typeof body === "object" && typeof (body as { reason?: unknown }).reason === "string"
+          ? ((body as { reason: string }).reason)
+          : "侧车响应结构不符（ok!=true）";
+      return { ok: false, degraded: true, reason };
+    }
     const res = await fetch(url, {
       method: "GET",
       headers: { Accept: "application/json" },
@@ -405,10 +529,34 @@ export function normalizeSpotItems(items: unknown): SpotQuote[] {
   return out;
 }
 
-/** 默认网络实现：GET {base}/spot，超时 2s（批3a收紧），失败降级不抛出 */
+/** 默认网络实现：GET {base}/spot，超时 2s（批3a收紧），失败降级不抛出
+ * T05-C 接线：HTTP 路径经网关（akshare-sidecar/meta 域承载快照——侧车快照域登记为
+ * akshare-sidecar（代理族）；retries:0 保留交互面首试即降契约，预算走登记值 25000）。 */
 export const httpFetchSpot: FetchSpot = async () => {
   try {
     const url = new URL("/spot", akshareBaseUrl());
+    if (gwAvailable()) {
+      const g = await gwFetchEnvelope("akshare-sidecar", "meta", url, SPOT_TIMEOUT_MS);
+      if (!g.ok) {
+        // 上游 reason 原样透传（503+reason 契约）；网关层失败时用网关 reason
+        return { ok: false, degraded: true, reason: g.reason };
+      }
+      const body = g.data as Record<string, unknown>;
+      if (body && typeof body === "object" && (body as { ok?: unknown }).ok === true) {
+        const data = (body as { data?: { stocks?: unknown; fetched_at?: unknown } }).data;
+        const stocks = normalizeSpotItems(data?.stocks);
+        const fetchedAt =
+          typeof (body as { fetched_at?: unknown }).fetched_at === "string"
+            ? ((body as { fetched_at: string }).fetched_at)
+            : "";
+        return { ok: true, degraded: false, fetchedAt, stocks };
+      }
+      const reason =
+        body && typeof body === "object" && typeof (body as { reason?: unknown }).reason === "string"
+          ? ((body as { reason: string }).reason)
+          : "侧车响应结构不符（ok!=true）";
+      return { ok: false, degraded: true, reason };
+    }
     const res = await fetch(url, {
       method: "GET",
       headers: { Accept: "application/json" },

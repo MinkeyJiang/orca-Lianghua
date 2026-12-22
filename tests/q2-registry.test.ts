@@ -77,7 +77,7 @@ function writeMetaFixture(metas: StockMeta[]): string {
 
 test("迁移 v8：strategies 新列齐全 + enabled=1→active 语义映射 + seed 注册 platform", () => {
   const db = getDb();
-  assert.equal(TARGET_SCHEMA_VERSION, 11, "T05-A：schema 版本演进 10→11（历次 9→10 主管批准在案，版本只增不减）");
+  assert.equal(TARGET_SCHEMA_VERSION, 12, "T05-C：schema 版本演进 11→12（v12 修订链记账列；历次 10→11 T05-A 在案，版本只增不减）");
   assert.equal(Number(db.pragma("user_version", { simple: true })), TARGET_SCHEMA_VERSION);
   const cols = (db.prepare("PRAGMA table_info(strategies)").all() as { name: string }[]).map((c) => c.name);
   for (const col of ["name", "enabled", "params_json", "created_at", "updated_at", "version", "display_name", "owner", "required_data", "params_schema", "status", "params_version"]) {
@@ -426,16 +426,17 @@ test("扫描接线：paused 策略离场义务——持仓股当日 exit 信号�
 // N3：分接口超时常量
 // ---------------------------------------------------------------------------
 
-test("N3：分接口超时常量——themeMap 20s，其余 4s（limitPool/limitHeight/breakRate/factors/klines sync）", () => {
-  assert.equal(SIDECAR_TIMEOUT_BY_API.themeMap, 20000);
-  assert.equal(SIDECAR_TIMEOUT_BY_API.limitPool, 4000);
-  assert.equal(SIDECAR_TIMEOUT_BY_API.limitHeight, 4000);
-  assert.equal(SIDECAR_TIMEOUT_BY_API.breakRate, 4000);
-  assert.equal(SIDECAR_TIMEOUT_BY_API.factors, 4000);
-  assert.equal(SIDECAR_TIMEOUT_BY_API.klinesSync, 4000);
-  assert.equal(SIDECAR_TIMEOUT_MS, 4000, "默认兜底 4s");
+// T05-C 版本演进：侧车对齐 E09（Node 侧 HTTP 等待上限 ≥ 侧车 25s 预算，源配额仍由
+// source_registry.budget_ms 管控）→ 分接口常量统一 25000，旧 20s/4s 值由版本演进取代，断言数量不减。
+test("N3：分接口超时常量——T05-C 对齐后统一 25s（themeMap/limitPool/limitHeight/breakRate/factors/klinesSync）", () => {
+  assert.equal(SIDECAR_TIMEOUT_BY_API.themeMap, 25000, "themeMap 旧 20s → 25s（E09 对齐，T05-C 版本演进）");
+  assert.equal(SIDECAR_TIMEOUT_BY_API.limitPool, 25000, "旧 4s → 25s（E09 对齐）");
+  assert.equal(SIDECAR_TIMEOUT_BY_API.limitHeight, 25000, "旧 4s → 25s（E09 对齐）");
+  assert.equal(SIDECAR_TIMEOUT_BY_API.breakRate, 25000, "旧 4s → 25s（E09 对齐）");
+  assert.equal(SIDECAR_TIMEOUT_BY_API.factors, 25000, "旧 4s → 25s（E09 对齐）");
+  assert.equal(SIDECAR_TIMEOUT_BY_API.klinesSync, 25000, "旧 4s → 25s（E09 对齐）");
+  assert.equal(SIDECAR_TIMEOUT_MS, 25000, "默认兜底 4s → 25s（E09 对齐）");
 });
-
 // ---------------------------------------------------------------------------
 // N1f：risk_rules 表存在但读不到 → fail-closed（ok:false/degraded:true/reason）
 // ---------------------------------------------------------------------------

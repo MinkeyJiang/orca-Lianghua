@@ -19,6 +19,22 @@
 import { beijingToday } from "./signals.js";
 import type { SpotQuote } from "./akshare.js";
 import { listRiskRules, type RiskRuleRow } from "./risk.js";
+import { sharedGateway } from "./gateway/sourceGateway.js";
+
+/**
+ * T05-C 接线：异动流消费的快照须来自健康源（source-gated）。
+ * spot.ts 成功快照才喂入（降级/空快照不喂——既有行为），本模块补网关状态守卫：
+ * 熬断冷却期（cooldown）不喂新 tick（避免用旧基线差值制造虚假异动）；
+ * 网关不可用（未开库单测）→ 守卫放行（行为兼容）。
+ */
+function gatewayAllowsIngest(): boolean {
+  try {
+    const gw = sharedGateway();
+    return gw.state("akshare-sidecar:meta") !== "cooldown";
+  } catch {
+    return true;
+  }
+}
 
 // ---------------------------------------------------------------------------
 // 阈值默认值（批2e写死常量；批3a起作为 risk_rules 缺席时的回退默认）
@@ -268,6 +284,10 @@ export function _pushAnomalyEvent(ev: AnomalyEvent): void {
  */
 export function ingestSpotSnapshot(tick: SnapshotTick): AnomalyEvent[] {
   const added: AnomalyEvent[] = [];
+  // T05-C：熔断冷却期不喂新 tick（守卫放行条件见 gatewayAllowsIngest 注释）
+  if (lastTick && !gatewayAllowsIngest()) {
+    return added;
+  }
   if (lastTick) {
     for (const ev of detectAnomalies(lastTick, tick)) {
       added.push(ev);

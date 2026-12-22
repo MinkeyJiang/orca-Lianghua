@@ -83,7 +83,7 @@ test("v9 迁移：目标版本 9，六张新表字段/索引/唯一约束/外键
     const d = openDbFile(file);
     runMigrations(d);
 
-    assert.equal(TARGET_SCHEMA_VERSION, 11, "T05-A 批内演进：TARGET_SCHEMA_VERSION 10→11（v11 来源注册与修订链）；历次演进 8→9→10 均经主管批准，版本号只增不减");
+    assert.equal(TARGET_SCHEMA_VERSION, 12, "T05-C 批内演进：TARGET_SCHEMA_VERSION 11→12（v12 修订链记账列）；历次演进 8→9→10→11 均在案，版本号只增不减");
     assert.equal(Number(d.pragma("user_version", { simple: true })), TARGET_SCHEMA_VERSION);
 
     const tables = schemaRows(d)

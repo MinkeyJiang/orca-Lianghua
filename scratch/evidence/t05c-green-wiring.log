@@ -1,0 +1,15 @@
+✔ T05-C W1：sidecarTimeouts.ts 各接口超时 ≥ 25s（对齐 source_registry.budget_ms=侧车 25000） (0.360292ms)
+✔ T05-C W1b：sidecar app.py AK_TIMEOUT=25s（只读核实，不改侧车——对齐基准） (0.102875ms)
+✔ T05-C W2：akshare.ts 已接 source-gated gateway（imports sourceGateway） (0.085375ms)
+✔ T05-C W3：quotes.ts / spot.ts / klines.ts / anomaly.ts / scan.ts 接线点存在 (0.163667ms)
+✔ T05-C W4：网关是唯一重试负责人（akshare.ts 不再自带客户端级重试循环） (0.090083ms)
+✔ T05-C W5：shouldTriggerScheduledScan 非交易日不触发（现有行为锁定：非交易日不产生虚假今日记录） (17.067875ms)
+✔ T05-C W6：gateway 预算登记值与 sidecarTimeouts 对齐基准一致（Node 侧 ≥ 25s 逐接口） (0.245709ms)
+ℹ tests 7
+ℹ suites 0
+ℹ pass 7
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 67.173375
