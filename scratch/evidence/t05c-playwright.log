@@ -1,0 +1,12 @@
+[verify] screenshot saved: scratch/shots/push-dialog.png
+[verify] push bar hidden after mark-read
+[verify] push history dialog ok
+[verify] push_messages fixture cleaned: cleanup-push-fixture {"push":0}
+[verify] strategy board checks
+[verify] screenshot saved: scratch/shots/strategy-board.png
+[verify] strategy-board fixture cleaned: cleanup-board-fixture {"tracker":0}
+[verify] total market value: 151,260.50 CNY等值（各币种原值合计）
+[verify] screenshot saved: scratch/shots/dashboard.png
+[verify] screenshot saved: scratch/shots/kline-hk00700.png
+
+[verify] ALL CHECKS PASSED ✓

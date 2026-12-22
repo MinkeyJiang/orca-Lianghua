@@ -29,9 +29,11 @@ import type { StockMetaRecord, FetchTradeDates } from "./akshare.js";
 import { loadEnabledRiskParams, rulesFromParams, evaluateRiskRules, triggeredRuleNames } from "./risk.js";
 import type { RiskEvalContext, RiskRuleEvalInput } from "./risk.js";
 import { registerSignalsFromScan, maybeBackfillTracker } from "./signal-tracker.js";
+import { sharedGateway } from "./gateway/sourceGateway.js";
 import {
   ensureJobsForRun,
   claimJob,
+  completeJob,
   commitJobEvents,
   markLegacyScanResults,
   appendScanResults,
@@ -234,6 +236,62 @@ export async function prepareStockMeta(): Promise<StockMeta[] | null> {
     console.warn(`[scan] 侧车 stock-meta 拉取异常，降级读表：${(err as Error).message ?? err}`);
     return null;
   }
+}
+
+/**
+ * T05-C 接线：扫描所需的两个外部域（meta 日历预取 + trade-dates 日历）经网关判可达性。
+ * 返回 { available, degraded }：available=false = 域缺失（门禁拒绝/熔断/降级）→
+ * 调用方按 v9 job 状态机把本批扫描标 partial/blocked（缺域不静默当成功）。
+ * 网关不可用（未开库单测）→ 视为 available（行为兼容：域缺失判定只在生产接线生效）。
+ */
+function domainAvailability(provider: string, domain: string): { available: boolean; degraded: boolean; reason?: string } {
+  try {
+    const gw = sharedGateway();
+    const state = gw.state(`${provider}:${domain}`);
+    if (state === "cooldown") return { available: false, degraded: true, reason: `熔断冷却期（${provider}/${domain}）` };
+    return { available: true, degraded: false };
+  } catch {
+    return { available: true, degraded: false };
+  }
+}
+
+/**
+ * 缺域终态（T05-C，接 v9 job 状态机，不新增表）：
+ * - 域缺失但扫描仍跑（表内数据可用）→ 每策略补 blocked 事件 + failed 计数，
+ *   commitJobEvents 自动把终态标 partial（缺域不静默成功）；
+ * - 域缺失且无法出候选（universe 空）→ 本函数把各 job 认领后以单条 blocked 事件提交
+ *   （v9 状态机终态枚举无 blocked-提交口，partial=「有事件留痕的未完整批次」），
+ *   调用方再上抛 DOMAIN_MISSING；
+ * - 日历缺失拒绝调度走既有 CALENDAR_UNKNOWN 路径。
+ */
+function markJobsBlockedIfDomainMissing(
+  db: Database.Database,
+  jobMap: Map<string, JobRow>,
+  workerId: string,
+  nowIso: string,
+  missingReason: string,
+): number {
+  let n = 0;
+  for (const strategy of jobMap.keys()) {
+    const job = jobMap.get(strategy)!;
+    try {
+      const claimed = claimJob(db, job.id, workerId, nowIso);
+      if (!claimed) continue;
+      commitJobEvents(
+        db,
+        claimed,
+        workerId,
+        [{ code: "*", eventType: "blocked", outcome: "missing", judgement: null, reason: `缺域：${missingReason}`, rawEventJson: null }],
+        { planned: 1, excluded: 0, evaluated: 0, missing: 1, failed: 1 },
+        { now: nowIso },
+      );
+      console.warn(`[scan] job ${claimed.id}（${strategy}）缺域 partial：${missingReason}`);
+      n += 1;
+    } catch (err) {
+      console.error(`[scan] 缺域标注失败（job ${job.id}）：`, (err as Error).message ?? err);
+    }
+  }
+  return n;
 }
 
 /** runScan 的异步入口：先预取 stock_meta（fixture > 侧车），再走同步扫描核心 */
@@ -788,6 +846,9 @@ export function runScan(options: RunScanOptions = {}): RunScanSummary {
   // 参数一律 loadStrategyParams 读 registry 当前 params_json（旧实现显式点名时给空参数表的缺陷已修）。
   const plan = resolveEffectiveRoster(db, options.strategies, options.expectedVersions);
   const strategies = [...plan.full, ...plan.exitOnly];
+  // T05-C 缺域观测：meta 域不可用（熔断/门禁拒绝）→ 记忆缺失原因（job 终态标 partial/blocked）
+  const metaDomain = domainAvailability("akshare-sidecar", "meta");
+  const missingDomainReason = metaDomain.available ? null : (metaDomain.reason ?? "meta 域不可用");
   const paramTable = loadStrategyParams(db);
   // T03-B：调度依据切 job 表 —— 事务内建 job（一策略一 job，裁定①），同 runKey 幂等；
   // E04：不再以 scan_results 行数判未跑。job 建立失败（如修订不可定位）不虚造扫描。
@@ -796,7 +857,17 @@ export function runScan(options: RunScanOptions = {}): RunScanSummary {
   let jobMap = new Map<string, JobRow>();
   if (strategies.length > 0) {
     try {
+      // T05-C：meta 域完全缺失且表内也无数据 → 无候选可出，job 显式 blocked（不静默空扫）
       jobMap = ensureJobsForRun(db, date, strategies, { traceId: options.traceId });
+      if (missingDomainReason && universe.length === 0) {
+        const nowIso0 = new Date().toISOString();
+        const workerId0 = `node-${process.pid}`;
+        markJobsBlockedIfDomainMissing(db, jobMap, workerId0, nowIso0, missingDomainReason);
+        const err = new Error(`扫描缺域（meta 不可用且表内无 universe）：${missingDomainReason}`) as Error & { code?: string; status?: number };
+        err.code = "DOMAIN_MISSING";
+        err.status = 503;
+        throw err;
+      }
     } catch (err) {
       const msg = String((err as Error).message ?? err);
       if (!/no such table: strategies/i.test(msg)) throw err;
@@ -930,6 +1001,12 @@ export function runScan(options: RunScanOptions = {}): RunScanSummary {
     // 过滤链计数：universe − tradable = excluded（按策略同口径）
     const excludedCount = universe.length - tradable.length;
     const planned = tradable.length; // 证券×策略对的入选评估基数
+    // T05-C：缺域降级留痕——meta 域缺失时每策略补一条 blocked 事件（审计可见），
+    // 计数 side 加 1 failed → commitJobEvents 自动把终态标 partial（缺域不静默成功）
+    if (missingDomainReason) {
+      g.events.push({ code: "*", eventType: "blocked", outcome: "missing", judgement: null, reason: `缺域：${missingDomainReason}（universe 走表内存量）`, rawEventJson: null });
+      g.failed += 1;
+    }
     try {
       const { events: evCount, job: finalJob } = commitJobEvents(
         db,

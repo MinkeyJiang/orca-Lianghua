@@ -13,7 +13,7 @@ import type Database from "better-sqlite3";
  */
 
 /** 当前 schema 目标版本（新增迁移时递增，并在 MIGRATIONS 追加对应步骤） */
-export const TARGET_SCHEMA_VERSION = 11;
+export const TARGET_SCHEMA_VERSION = 12;
 
 type MigrationStep = {
   version: number;
@@ -836,8 +836,31 @@ const v11: MigrationStep = {
   },
 };
 
+/**
+ * v12：修订链记账列（S1 T05-C 网关接线，不新增表——任务书红线「不新增表」指不建新表，
+ * 修订链禁覆盖所需的标记/检查时间属 v11 raw_revision 的增量列，只增零破坏）：
+ * - superseded_at：前版标记（不同内容追加修订时标记前版，行永不删除/覆盖——05 条款 4）；
+ * - last_checked_at：内容相同时只更新最后检查时间（05 条款 4「内容相同只更新最后检查时间」）。
+ * 旧行两列 NULL（=从未被替换/未记检查时间），语义不变；幂等：加列前先查表结构。
+ */
+const v12: MigrationStep = {
+  version: 12,
+  name: "raw-revision-chain-columns-v12",
+  up: (d) => {
+    const cols = (
+      d.prepare(`PRAGMA table_info(raw_revision)`).all() as { name: string }[]
+    ).map((c) => c.name);
+    if (!cols.includes("superseded_at")) {
+      d.exec(`ALTER TABLE raw_revision ADD COLUMN superseded_at TEXT;`);
+    }
+    if (!cols.includes("last_checked_at")) {
+      d.exec(`ALTER TABLE raw_revision ADD COLUMN last_checked_at TEXT;`);
+    }
+  },
+};
+
 /** 按版本号升序排列的迁移步骤 */
-const MIGRATIONS: MigrationStep[] = [v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11];
+const MIGRATIONS: MigrationStep[] = [v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12];
 
 /**
  * 执行迁移：从 user_version 逐级推进到 TARGET_SCHEMA_VERSION。
