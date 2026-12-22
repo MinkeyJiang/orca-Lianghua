@@ -1,0 +1,18 @@
+# T05-B 生产库零写入核验 · 读时点 2026-12-22 20:12 (+08:00)
+
+前置快照（只读 mode=ro 打开）：
+- file: data/dashboard.db（主仓）
+- SHA-256: 3c943d05d83c9bf89a395f4181517b818100f7f7b56228bcff286dacb307ec64
+- mtime: Dec 17 16:44:31 2026
+- user_version: 10（v10，与基线一致）
+- 行数：positions=3 watchlist=3 kline_day=4128 scan_results=12
+- WAL 现存：dashboard.db-wal/-shm（常驻服务侧车正常状态，本 worker 不触碰）
+- 表清单：decision exit_obligation job kline_day outbox positions push_messages risk_rules scan_results signal_event signal_tracker sqlite_sequence stock_meta strategies strategy_revision watchlist
+- 本批交付物全部走 :memory: 夹具与 tmp 隔离库，生产库只以 mode=ro 只读核验（本文件为证）。
+
+后置快照（worker 完成前复核，只读 mode=ro）：
+- SHA-256: 3c943d05d83c9bf89a395f4181517b818100f7f7b56228bcff286dacb307ec64
+- mtime: Dec 17 16:44:31 2026
+- user_version: 10
+- 行数：positions=3 watchlist=3 kline_day=4128 scan_results=12
+- 结论：SHA-256 与前置一致（零写入）；本 worker 全部 DB 操作走 :memory:/tmp 隔离库。

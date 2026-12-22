@@ -1,0 +1,27 @@
+
+=== C05-1 两包装同上游（东财族两道包装）→ 单源，不互投信任票 ===
+independentFamilies=1（1=单源） conflict=无 consensus.close=10.5
+→ 产品展示口径：单源可用，标「单源仅探索」；两包装值不同不产生冲突（一票制）
+
+=== C05-2 两独立最终收盘差一跳（10.20 vs 10.21）→ conflict 并列 + 禁研究 ===
+conflict id=1 researchAllowed=false
+candidates 原值并列：[{"family":"tushare","close":10.2},{"family":"tencent","close":10.21}]
+tolerance={"close":0,"open":0,"high":0,"low":0} delta={"close":-0.010000000000001563}
+→ 产品展示口径：冲突原值并列展示，不取均值，冲突字段 researchAllowed=false，已创建 issue
+
+=== C05-3 503 后恢复（三败→冷却60s→单请求试探→两轮质量通过→active） ===
+旧批次(12-17) conflict 落库 id=1 status=open
+三次失败后 state=cooldown（停 60 秒）
+单请求试探通过 → state=probing（两轮质量验证）
+一轮质量通过 → state=probing（仍需第二轮）
+两轮连续质量通过 → state=active（恢复≠改绿灯）
+新批次(12-18)一致 conflict=无；旧批次行原样=是
+恢复检查点：failed×3 → cooldown 60s → cooldown 期满 → 单请求试探放行 → 试探通过 → 两轮连续质量验证 → 两轮连续质量通过 → active（恢复） → 恢复检查点：增量补齐→对账→[T06 冻结新快照接口位]→重算依赖→重新验收发布资格
+
+=== 附 四级独立可辨：HTTP 200 但解析失败 → accessible=pass / parseable=fail ===
+accessible pass    HTTP 200（网络可达、权限与配额正常）
+parseable  fail    解析失败：Unexpected token <
+fresh      unknown 前级失败未执行
+quality    unknown 前级失败未执行
+
+（隔离 :memory: 库演示完毕，零网络、零生产库写入）
