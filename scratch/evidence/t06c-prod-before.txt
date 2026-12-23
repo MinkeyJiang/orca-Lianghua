@@ -1,0 +1,12 @@
+# T06-C 生产库零写入核验 · 读时点 2026-12-23 11:45 (+08:00) 前置快照
+
+前置快照（只读 mode=ro URI 打开核验；主文件 SHA-256 本机 shasum）：
+- file: /Users/minkey/智能体工作空间/orca-Lianghua/data/dashboard.db（主仓）
+- SHA-256: 3c943d05d83c9bf89a395f4181517b818100f7f7b56228bcff286dacb307ec64
+- mtime: Dec 17 16:44:31 2026（1187840 bytes）
+- user_version: 12（v13 未部署属预期；本批不动生产库、不重启看板/侧车）
+- 行数（mode=ro）：positions=3 watchlist=3 kline_day=4128 scan_results=12
+  raw_revision=0 clean_revision=0 source_registry=12 job=0 event_ledger=不存在（v13 未部署）
+- WAL 现存：dashboard.db-wal/-shm（常驻看板服务正常状态，本 worker 不触碰）
+
+后置快照：见 t06c-prod-after.txt（worker 完成前复核）。
