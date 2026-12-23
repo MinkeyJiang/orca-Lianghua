@@ -1,15 +1,21 @@
-# T06-B 生产库零写入核验 · 读时点 2026-12-23 10:35 (+08:00)
+# T06-B 生产库零写入核验 · 读时点 2026-12-23 10:35 (+08:00) 前置 / 10:40 后置复核
 
-前置快照（只读 mode=ro / URI 打开，主文件 SHA-256 本机 shasum）：
+前置快照（只读 mode=ro URI 打开，主文件 SHA-256 本机 shasum）：
 - file: /Users/minkey/智能体工作空间/orca-Lianghua/data/dashboard.db（主仓）
 - SHA-256: 3c943d05d83c9bf89a395f4181517b818100f7f7b56228bcff286dacb307ec64
 - mtime: Dec 17 16:44:31 2026（1187840 bytes）
 - user_version: 12（T05 批已部署 v11+v12；与任务书基线一致）
 - 行数（mode=ro）：positions=3 watchlist=3 kline_day=4128 scan_results=12 raw_revision=0 clean_revision=0 source_registry=12
-- WAL 现存：dashboard.db-wal/-shm（常驻看板服务正常状态，本 worker 不触碰、不重启）
-- 本批交付物全部走 :memory: 夹具与 tmp 隔离库；生产库只以 mode=ro 只读核验（本文件为证）。
+- WAL 现存：dashboard.db-wal/-shm（常驻看板服务正常状态，本 worker 不触碰、不重启；
+  /api/health 佐证常驻服务在线，本批全部 DB 操作走 :memory: 夹具与 tmp 隔离库）
+- 生产库无 event_ledger 表（v13 未部署属预期——A worker 的迁移随集成批落库，本批不动生产库）
 
 后置快照（worker 完成前复核，只读 mode=ro）：
-- SHA-256: （完成时回填）
-- 行数：（完成时回填）
-- 结论：（完成时回填）
+- SHA-256: 3c943d05d83c9bf89a395f4181517b818100f7f7b56228bcff286dacb307ec64（与前置一致）
+- mtime: Dec 17 16:44:31 2026（1187840 bytes，与前置一致）
+- user_version: 12（未变）
+- 行数：positions=3 watchlist=3 kline_day=4128 scan_results=12 raw_revision=0 clean_revision=0 source_registry=12（与前置一致）
+- 结论：SHA-256/mtime/行数/user_version 全部一致（零写入）。本 worker 全部 DB 操作
+  走 :memory:（node:test 夹具）与 os.tmpdir() 隔离库（Playwright verify DB_DIR 隔离），
+  生产库只以 mode=ro 只读核验（本文件为证）；生产库 event_ledger 不存在 = v13 未部署，
+  与「不动生产库」红线一致。
