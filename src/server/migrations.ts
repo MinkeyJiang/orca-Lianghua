@@ -13,7 +13,7 @@ import type Database from "better-sqlite3";
  */
 
 /** 当前 schema 目标版本（新增迁移时递增，并在 MIGRATIONS 追加对应步骤） */
-export const TARGET_SCHEMA_VERSION = 12;
+export const TARGET_SCHEMA_VERSION = 13;
 
 type MigrationStep = {
   version: number;
@@ -859,8 +859,111 @@ const v12: MigrationStep = {
   },
 };
 
+/**
+ * v13：点时快照存储与公司行动事件账（S1 T06-A 存储层，本批不接线业务读写）。
+ * 对照 07「实体与迁移」v10 行快照部分 + 05「点时快照与血缘」+ 任务书 §1：
+ * - snapshot：快照头。snapshot_id 唯一（如 'snap-20261222-001'）；as_of=市场日；
+ *   decision_at=判定时刻（带偏移 ISO）；digest=全清单内容摘要 SHA-256；
+ *   status frozen/superseded（★C06-1 语义的存储侧：旧快照标记 superseded，
+ *   旧 digest/行永不修改——supersede 只改头表状态列）。
+ * - snapshot_item：快照清单（★B：点时查询的输出行）。clean_revision_id 可空=缺口；
+ *   reconstruction（★历史重建单列）：actual=当时可用 / rebuilt=回补历史无当时采集记录，
+ *   不得冒充当时可用、不进严格发布验证（05 条款）；行级 digest_partial 摘要。
+ * - snapshot_gap：不可用理由清单（★B/A06 excluded）：UNAVAILABLE_AT_TIME（点时无可见版）/n *   CONFLICT（冲突禁用）/ NO_REVISION（无任何修订行）/ RECONSTRUCTION_ONLY（仅回补行）；
+ *   instrument_id 可空=全域缺口。
+ * - event_ledger：公司行动事件账（★B 语义层核心：split/dividend/announcement/correction）；
+ *   confidence（★疑点阻断键）：confirmed/pending/suspected——pending/suspected 阻断跨事件
+ *   研究（阻断判定由 B 语义层实现，本批落库字段与索引）。
+ * legacy/种子：无（全新表，v12 数据零迁移；升级零丢失由升级夹具断言）。
+ * 事务：本步骤由 runMigrations 统一包在事务内，最后推进 user_version 12→13；
+ * 中途失败整体回滚且不推进版本。
+ */
+const v13: MigrationStep = {
+  version: 13,
+  name: "snapshot-pit-event-ledger-v13",
+  up: (d) => {
+    d.exec(`
+      -- 快照头：★B/A06 契约；UNIQUE(snapshot_id) 是同输入幂等的存储键
+      CREATE TABLE IF NOT EXISTS snapshot (
+        id           INTEGER PRIMARY KEY AUTOINCREMENT,
+        snapshot_id  TEXT    NOT NULL UNIQUE,
+        as_of        TEXT    NOT NULL,
+        decision_at  TEXT    NOT NULL,
+        universe_id  TEXT    NOT NULL,
+        digest       TEXT    NOT NULL,
+        status       TEXT    NOT NULL DEFAULT 'frozen'
+                     CHECK (status IN ('frozen', 'superseded')),
+        created_at   TEXT    NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_snapshot_as_of ON snapshot (as_of, decision_at);
+
+      -- 快照清单：★B 点时查询的输出行；clean_revision_id 可空=缺口行无冻结版本
+      CREATE TABLE IF NOT EXISTS snapshot_item (
+        id                INTEGER PRIMARY KEY AUTOINCREMENT,
+        snapshot_id       TEXT    NOT NULL REFERENCES snapshot(snapshot_id),
+        domain            TEXT    NOT NULL,
+        instrument_id     TEXT    NOT NULL,
+        clean_revision_id INTEGER REFERENCES clean_revision(id),
+        raw_revision_id   INTEGER REFERENCES raw_revision(id),
+        event_at          TEXT,
+        valid_from        TEXT,
+        valid_to          TEXT,
+        published_at      TEXT,
+        ingested_at       TEXT,
+        reconstruction    TEXT    NOT NULL DEFAULT 'actual'
+                          CHECK (reconstruction IN ('actual', 'rebuilt')),
+        digest_partial    TEXT,
+        -- 冻结清单只增：同快照同域同标的一行（点时选择唯一）
+        UNIQUE (snapshot_id, domain, instrument_id)
+      );
+      CREATE INDEX IF NOT EXISTS idx_snapshot_item_snapshot
+        ON snapshot_item (snapshot_id, domain, instrument_id);
+      CREATE INDEX IF NOT EXISTS idx_snapshot_item_clean
+        ON snapshot_item (clean_revision_id);
+
+      -- 不可用理由清单：★B/A06 excluded；instrument_id 可空=全域缺口
+      CREATE TABLE IF NOT EXISTS snapshot_gap (
+        id            INTEGER PRIMARY KEY AUTOINCREMENT,
+        snapshot_id   TEXT    NOT NULL REFERENCES snapshot(snapshot_id),
+        domain        TEXT    NOT NULL,
+        instrument_id TEXT,
+        reason        TEXT    NOT NULL
+                      CHECK (reason IN ('UNAVAILABLE_AT_TIME', 'CONFLICT',
+                                        'NO_REVISION', 'RECONSTRUCTION_ONLY')),
+        detail        TEXT
+      );
+      CREATE INDEX IF NOT EXISTS idx_snapshot_gap_snapshot
+        ON snapshot_gap (snapshot_id, domain);
+
+      -- 公司行动事件账：★B 语义层核心；published_at=公告时刻（市场可见）；
+      -- confidence 三态：confirmed 可信 / pending 待核 / suspected 存疑——
+      -- pending/suspected 阻断跨事件研究（05「事件待核时封锁跨事件研究」；阻断逻辑归 B）
+      CREATE TABLE IF NOT EXISTS event_ledger (
+        id                INTEGER PRIMARY KEY AUTOINCREMENT,
+        instrument_id     TEXT    NOT NULL,
+        event_type        TEXT    NOT NULL
+                          CHECK (event_type IN ('split', 'dividend', 'announcement', 'correction')),
+        event_date        TEXT    NOT NULL,
+        split_ratio       TEXT,
+        dividend_per_unit TEXT,
+        published_at      TEXT    NOT NULL,
+        ingested_at       TEXT    NOT NULL,
+        source_raw_id     INTEGER REFERENCES raw_revision(id),
+        source_provider   TEXT,
+        confidence        TEXT    NOT NULL DEFAULT 'pending'
+                          CHECK (confidence IN ('confirmed', 'pending', 'suspected')),
+        notes             TEXT
+      );
+      CREATE INDEX IF NOT EXISTS idx_event_ledger_instrument
+        ON event_ledger (instrument_id, event_date);
+      CREATE INDEX IF NOT EXISTS idx_event_ledger_confidence
+        ON event_ledger (confidence);
+    `);
+  },
+};
+
 /** 按版本号升序排列的迁移步骤 */
-const MIGRATIONS: MigrationStep[] = [v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12];
+const MIGRATIONS: MigrationStep[] = [v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13];
 
 /**
  * 执行迁移：从 user_version 逐级推进到 TARGET_SCHEMA_VERSION。
