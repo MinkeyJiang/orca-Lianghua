@@ -1,0 +1,132 @@
+✖ QA-B1R2 R1：rebuilt 回补输入——同输入三次冻结幂等（首冻 rebuilt 语义保持，QA 实测 heads 1→2→3） (11.383125ms)
+✖ QA-B1R2 R2：published 晚到——同输入三次冻结幂等（首冻零行+NO_REVISION，QA 实测 heads 1→2→3） (2.244334ms)
+✖ QA-B1R2 R3：未来事件日——同输入三次冻结幂等（首冻零行+NO_REVISION 不引用未来行，QA 实测 heads 1→2→3） (2.110958ms)
+✖ QA-B1R2 R4：open conflict 整组排除——同输入三次冻结幂等（首冻零行+CONFLICT，QA 实测 heads 1→2→3） (2.008584ms)
+✖ QA-B1R2 P5：API rebuilt 变体——同 body 二次 POST → 200 同 id、heads 不增（QA 实测 201/201） (22.861459ms)
+✔ QA-B1R2 SCAN：decisionAt 推进的重扫（同选中集）——真实 runScan 不新建快照头（承重墙 e2e） (43.949042ms)
+ℹ tests 6
+ℹ suites 0
+ℹ pass 1
+ℹ fail 5
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 247.026958
+
+✖ failing tests:
+
+test at tests/t06-qa-b1r2-idempotency.test.ts:141:1
+✖ QA-B1R2 R1：rebuilt 回补输入——同输入三次冻结幂等（首冻 rebuilt 语义保持，QA 实测 heads 1→2→3） (11.383125ms)
+  AssertionError [ERR_ASSERTION]: 同输入二次冻结 → 同 snapshotId（契约 07）
+  + actual - expected
+  
+  + 'snap-20261218-002'
+  - 'snap-20261218-001'
+                     ^
+  
+      at assertIdempotentRides (/Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/tests/t06-qa-b1r2-idempotency.test.ts:320:10)
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/tests/t06-qa-b1r2-idempotency.test.ts:157:3)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.start (node:internal/test_runner/test:1307:17)
+      at startSubtestAfterBootstrap (node:internal/test_runner/harness:358:17) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 'snap-20261218-002',
+    expected: 'snap-20261218-001',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests/t06-qa-b1r2-idempotency.test.ts:165:1
+✖ QA-B1R2 R2：published 晚到——同输入三次冻结幂等（首冻零行+NO_REVISION，QA 实测 heads 1→2→3） (2.244334ms)
+  AssertionError [ERR_ASSERTION]: 同输入二次冻结 → 同 snapshotId（契约 07）
+  + actual - expected
+  
+  + 'snap-20261218-002'
+  - 'snap-20261218-001'
+                     ^
+  
+      at assertIdempotentRides (/Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/tests/t06-qa-b1r2-idempotency.test.ts:320:10)
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/tests/t06-qa-b1r2-idempotency.test.ts:176:3)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19)
+      at Test.run (node:internal/test_runner/test:1512:12)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:358:3) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 'snap-20261218-002',
+    expected: 'snap-20261218-001',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests/t06-qa-b1r2-idempotency.test.ts:184:1
+✖ QA-B1R2 R3：未来事件日——同输入三次冻结幂等（首冻零行+NO_REVISION 不引用未来行，QA 实测 heads 1→2→3） (2.110958ms)
+  AssertionError [ERR_ASSERTION]: 同输入二次冻结 → 同 snapshotId（契约 07）
+  + actual - expected
+  
+  + 'snap-20261218-002'
+  - 'snap-20261218-001'
+                     ^
+  
+      at assertIdempotentRides (/Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/tests/t06-qa-b1r2-idempotency.test.ts:320:10)
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/tests/t06-qa-b1r2-idempotency.test.ts:195:3)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19)
+      at Test.run (node:internal/test_runner/test:1512:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 'snap-20261218-002',
+    expected: 'snap-20261218-001',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests/t06-qa-b1r2-idempotency.test.ts:203:1
+✖ QA-B1R2 R4：open conflict 整组排除——同输入三次冻结幂等（首冻零行+CONFLICT，QA 实测 heads 1→2→3） (2.008584ms)
+  AssertionError [ERR_ASSERTION]: 同输入二次冻结 → 同 snapshotId（契约 07）
+  + actual - expected
+  
+  + 'snap-20261218-002'
+  - 'snap-20261218-001'
+                     ^
+  
+      at assertIdempotentRides (/Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/tests/t06-qa-b1r2-idempotency.test.ts:320:10)
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/tests/t06-qa-b1r2-idempotency.test.ts:218:3)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19)
+      at Test.run (node:internal/test_runner/test:1512:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 'snap-20261218-002',
+    expected: 'snap-20261218-001',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests/t06-qa-b1r2-idempotency.test.ts:226:1
+✖ QA-B1R2 P5：API rebuilt 变体——同 body 二次 POST → 200 同 id、heads 不增（QA 实测 201/201） (22.861459ms)
+  AssertionError [ERR_ASSERTION]: 同输入二次 POST 应 200（QA 实测 201 → B1 残留）：实得 201
+  
+  201 !== 200
+  
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/tests/t06-qa-b1r2-idempotency.test.ts:243:12)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1454:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 201,
+    expected: 200,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }

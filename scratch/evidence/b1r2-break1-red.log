@@ -1,0 +1,43 @@
+✔ QA-B1 API：同标的 2 个可见修订——同 body 二次 POST → 200 同 id、快照计数不增（非 201/201+1） (24.009083ms)
+✔ QA-B1 store：同标的 2 可见修订——freezeSnapshot 同输入两次 → 同 snapshotId、snapshot 计数不增 (2.399334ms)
+✔ QA-B1 store：选中集比对语义——输入全集扩展为「含已被选中者淘汰的旧版」仍幂等（选中未变） (1.975209ms)
+✔ QA-B1 store：新修订到达改变选中 → 新快照（幂等修复不得吞掉 C06-1） (1.95875ms)
+✔ QA-B1 store：隔离修订成为选中 → UNAVAILABLE_AT_TIME gap（幂等修复不虚造可用） (1.960916ms)
+✔ QA-B1 scan：同标的 2 可见修订（修订链演进）——freezeSnapshotForScan 同输入重试复用同快照 (11.180125ms)
+✔ QA-B1R2 R1：rebuilt 回补输入——同输入三次冻结幂等（首冻 rebuilt 语义保持，QA 实测 heads 1→2→3） (5.050292ms)
+✖ QA-B1R2 R2：published 晚到——同输入三次冻结幂等（首冻零行+NO_REVISION，QA 实测 heads 1→2→3） (2.256ms)
+✔ QA-B1R2 R3：未来事件日——同输入三次冻结幂等（首冻零行+NO_REVISION 不引用未来行，QA 实测 heads 1→2→3） (2.028083ms)
+✔ QA-B1R2 R4：open conflict 整组排除——同输入三次冻结幂等（首冻零行+CONFLICT，QA 实测 heads 1→2→3） (1.897458ms)
+✔ QA-B1R2 P5：API rebuilt 变体——同 body 二次 POST → 200 同 id、heads 不增（QA 实测 201/201） (22.777416ms)
+✔ QA-B1R2 SCAN：decisionAt 推进的重扫（同选中集）——真实 runScan 不新建快照头（承重墙 e2e） (16.140583ms)
+ℹ tests 12
+ℹ suites 0
+ℹ pass 11
+ℹ fail 1
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 144.4045
+
+✖ failing tests:
+
+test at tests/t06-qa-b1r2-idempotency.test.ts:165:1
+✖ QA-B1R2 R2：published 晚到——同输入三次冻结幂等（首冻零行+NO_REVISION，QA 实测 heads 1→2→3） (2.256ms)
+  AssertionError [ERR_ASSERTION]: published > decisionAt → 不入清单（不冒充可用）
+  
+  1 !== 0
+  
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/tests/t06-qa-b1r2-idempotency.test.ts:171:10)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19)
+      at Test.run (node:internal/test_runner/test:1512:12)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:358:3) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 1,
+    expected: 0,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }

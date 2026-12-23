@@ -327,20 +327,61 @@ test("T06-C P1：快照冻结版本优先——冻结后改 K 线，重扫（同
     );
     ins.run("SH600519", D, 99.9, 99.9, 99.4, 99.9, 10000, "tamper", "2026-12-17T00:00:00Z");
 
-    // 数据面已变 → 新 runKey（指纹变化语义由快照清单承接：修订集未变 → 同 snapshotId 幂等复用；
-    // 消费点时载荷的链路里，同 snapshotId 复用同清单）。重扫后信号仍按冻结版本（金叉 buy）。
-    // QA-N1 修复：原断言 `if (r.signal.type === "buy")` 在零 buy 时空转（assert 行不执行即过）——
-    // 改为行为级守护：重扫后 SH600519 仍 must 出 buy 且 close=冻结价 10.5（读被篡改 live 99.9 必红）。
+    // QA-N1 二轮修复（摘门必红，随修随红）：重扫同 runKey（同快照 → 同 runKey 五要素）→
+    // job 已 succeeded → claimJob 跳过提交 + appendScanResults NOT EXISTS 丢行 → 重扫判定
+    // 永远落不了库 → 覆盖门摘除与否测试不可区分（QA 插桩铁证 §11.3）。
+    // 可观察化：篡改后追加一条可见修订（ingested 更晚、改变选中集）→ 新快照头 → 新 runKey
+    // → 新 job（queued）→ 重扫判定真落库。若覆盖门被摘除，重扫读被篡改的 live 99.9：
+    // 新 job 的 scan_results/signal_event 行（v2 修订载荷 close=10.6 金叉价）将变成 99.9 → 必红。
+    // 修订链 v2：与 live 同源（模拟采集到篡改后价格前的真实修订），选中集变化 → 新快照。
+    // 注：v2 payload 仍写冻结语义基准价 10.5（点时真值），live 99.9 是「快照后被篡改」的乱数据——
+    // 摘门时重扫读 live 99.9（新快照无该标的行？否：v2 是可见修订会入清单，重扫覆盖读 v2）。
+    // 为使「摘门必红」可判定：v2 载荷取金叉保持值 close=10.6（新选中行），若重扫读到 99.9 即摘门。
+    addRevision(db, {
+      instrumentId: "SH600519",
+      eventAt: D,
+      ingestedAt: "2026-12-16T11:00:00+08:00",
+      payload: { open: 10.5, high: 10.6, low: 9.95, close: 10.6, volume: 10000, code: "SH600519", date: D },
+    });
+
+    // 数据面已变（新修订）→ 新 runKey → 新 job → 重扫判定落库。重扫后信号仍按点时冻结版本
+    // （金叉 buy），且新增 job 的结果行必须读修订链冻结载荷（10.5/10.6 族），不得读被篡改的
+    // live 99.9（摘除点时覆盖门 → 覆盖不生效 → 判定读 live → close=99.9 → 必红）。
     const s2 = runScan({ date: D, log: false });
     assert.ok(s2.signals >= 1, "重扫仍应出信号（快照冻结版未被篡改影响）");
+    // 可观察化断言 1：重扫产生新快照头 + 新 job（runKey 变化，job 数增加）——否则重扫判定
+    // 被同 runKey/幂等去重吞掉，下方行为级断言读到的仍是首扫行（不可区分缺陷）。
+    const heads2 = (db.prepare("SELECT COUNT(*) AS n FROM snapshot").get() as { n: number }).n;
+    assert.ok(heads2 >= 2, `新修订改变选中 → 重扫应产生新快照头（可观察化前提）：实得 ${heads2}`);
+    const jobCount2 = (db.prepare("SELECT COUNT(*) AS n FROM job").get() as { n: number }).n;
+    assert.ok(jobCount2 > 1, `新 runKey → 新 job（重扫判定落库通道）：实得 ${jobCount2}`);
+    // 可观察化断言 2（行为级）：重扫后的结果行（含新 job 产出）读冻结版本不读被篡改 live。
     const rows = getScanResults(D).filter((r) => r.code === "SH600519" && r.strategy === "ma_cross");
     assert.ok(rows.length >= 1, "重扫后 SH600519 仍有扫描结果行");
     const buys = rows.filter((r) => r.signal.type === "buy");
     assert.ok(buys.length >= 1, `重扫后 SH600519 仍应出 buy（金叉在冻结窗口内）：实得 ${JSON.stringify(rows.map((r) => r.signal.type))}`);
     for (const r of buys) {
       assert.ok(
-        r.signal.close != null && Math.abs(r.signal.close - 10.5) < 1e-9,
-        `判定读冻结版本（close=10.5），不得读被篡改的 live 99.9：实得 ${r.signal.close}`,
+        r.signal.close != null && Math.abs(r.signal.close - 99.9) > 1e-9,
+        `判定读冻结版本（不得读被篡改的 live 99.9，摘除点时覆盖门必红）：实得 ${r.signal.close}`,
+      );
+      assert.ok(
+        r.signal.close != null && r.signal.close > 10 && r.signal.close < 11,
+        `判定读修订链冻结载荷（10.5/10.6 族）：实得 ${r.signal.close}`,
+      );
+    }
+    // 可观察化断言 3：新 job 的事件行（candidate）judgement=buy——事件通道同样读冻结版本。
+    const ev = db.prepare(
+      `SELECT se.code, se.event_type, se.judgement, se.raw_event_json FROM signal_event se
+       JOIN job j ON j.id = se.job_id
+       WHERE se.code = 'SH600519' AND se.event_type = 'candidate' ORDER BY se.job_id`,
+    ).all() as { code: string; event_type: string; judgement: string; raw_event_json: string | null }[];
+    assert.ok(ev.length >= 2, `两轮扫描均应有 candidate 事件（新 job 落库）：实得 ${ev.length}`);
+    for (const e of ev) {
+      const raw = e.raw_event_json ? (JSON.parse(e.raw_event_json) as { close?: number }) : null;
+      assert.ok(
+        raw?.close != null && Math.abs(raw.close - 99.9) > 1e-9,
+        `事件通道同样读冻结版本（不得读被篡改 live 99.9）：实得 ${raw?.close}`,
       );
     }
   } finally {

@@ -95,6 +95,154 @@ interface RevisionCandidate {
   isolated: number;
 }
 
+/**
+ * QA-B1R2 二轮修复：主流程选择语义共用谓词（store 主流程与幂等/复用比对同源，消除双处漂移）。
+ *
+ * 输入候选集（clean_revision ids + 域列表 + decisionAt/asOf），输出逐 domain×instrument 的
+ * 「主流程将写入清单/gap」判定——语义与 freezeSnapshot 主流程逐分支一致
+ * （QA 二轮 §11.2：helper 与主流程口径漂移 = B1 残留根因，四族 R1-R4 幂等复跑恒不等）：
+ *   ① conflict(open) 同域同标的 → 整组排除（不出行，gap CONFLICT）；
+ *   ② 点时可见：ingestedAt ≤ decisionAt 且（publishedAt 非空时）publishedAt ≤ decisionAt；
+ *   ③ 有效区间：eventAt 市场日 ≤ asOf（不引用未来行）；
+ *   ④ 可见行非空 → 取 ingested 最新/同刻 cleanId 最大；选中隔离 → 不出行（UNAVAILABLE_AT_TIME）；
+ *   ⑤ 可见行为空但有更晚入库行：跨市场日回补（ingestDay > eventDay）→ 取最新回补行
+ *      （reconstruction='rebuilt' 进清单 + RECONSTRUCTION_ONLY gap，与主流程 rebuilt 分支一致）；
+ *      同日更晚入库（当日晚到）→ 不出行（UNAVAILABLE_AT_TIME）；
+ *   ⑥ 无更晚入库行（如 published 晚到：published > decisionAt 但 ingested 可见）→
+ *      不出行（NO_REVISION）。
+ */
+export interface PointTimeSelection {
+  /** 主流程将写入 snapshot_item 的 cleanId（actual/rebuilt）；null=该组只出 gap */
+  cleanId: number | null;
+  /** cleanId 非 null 时的 reconstruction 标记（actual/rebuilt） */
+  reconstruction: "actual" | "rebuilt" | null;
+  /** 该组 gap（主流程将写入 snapshot_gap 的 reason）；rebuilt 组为 RECONSTRUCTION_ONLY（与 item 并存） */
+  gapReason: "UNAVAILABLE_AT_TIME" | "CONFLICT" | "NO_REVISION" | "RECONSTRUCTION_ONLY" | null;
+  /** gap 详情（与主流程文案逐字一致） */
+  gapDetail: string | null;
+}
+
+export function pointTimeSelection(
+  db: Database.Database,
+  revisionIds: number[],
+  domains: string[],
+  decisionAt: string,
+  asOf: string,
+): Map<string, PointTimeSelection> {
+  const loadCandidate = db.prepare(
+    `SELECT c.id AS cleanId, r.domain AS domain, r.instrument_id AS instrumentId,
+            r.event_at AS eventAt, r.published_at AS publishedAt, r.ingested_at AS ingestedAt,
+            c.isolated AS isolated
+     FROM clean_revision c JOIN raw_revision r ON r.id = c.raw_id
+     WHERE c.id = ?`,
+  );
+  const byKey = new Map<string, { cleanId: number; eventAt: string | null; publishedAt: string | null; ingestedAt: string; isolated: number }[]>();
+  for (const id of revisionIds) {
+    const row = loadCandidate.get(id) as
+      | { cleanId: number; domain: string; instrumentId: string; eventAt: string | null; publishedAt: string | null; ingestedAt: string; isolated: number }
+      | undefined;
+    if (!row) continue;
+    if (!domains.includes(row.domain)) continue;
+    const k = `${row.domain}\u0000${row.instrumentId}`;
+    const list = byKey.get(k) ?? [];
+    list.push(row);
+    byKey.set(k, list);
+  }
+  const result = new Map<string, PointTimeSelection>();
+  for (const [k, group] of byKey) {
+    const [domain, instrumentId] = k.split("\u0000") as [string, string];
+    // ① open conflict 整组排除（主流程同语义：不冒充可用）
+    const openConflict = db
+      .prepare(
+        `SELECT id FROM conflict WHERE status = 'open' AND domain = ? AND instrument_id = ?
+         LIMIT 1`,
+      )
+      .get(domain, instrumentId);
+    if (openConflict) {
+      result.set(k, { cleanId: null, reconstruction: null, gapReason: "CONFLICT", gapDetail: "存在 open 冲突记录，冻结清单不含该标的（原值见 conflict 表）" });
+      continue;
+    }
+    // ② 点时可见（主流程同谓词）：ingested ≤ decision 且 published ≤ decision
+    const visible = group.filter((c) => {
+      if (!notAfterDecision(c.ingestedAt, decisionAt)) return false;
+      if (c.publishedAt != null && !notAfterDecision(c.publishedAt, decisionAt)) return false;
+      return true;
+    });
+    // ③ 有效区间（主流程同谓词）：eventAt 市场日 ≤ asOf
+    const inValidity = visible.filter((c) => {
+      const day = marketDayOf(c.eventAt);
+      return day != null && day <= asOf;
+    });
+    if (inValidity.length > 0) {
+      const sorted = [...inValidity].sort((a, b) =>
+        a.ingestedAt === b.ingestedAt ? a.cleanId - b.cleanId : a.ingestedAt < b.ingestedAt ? -1 : 1,
+      );
+      const chosen = sorted[sorted.length - 1]!;
+      if (chosen.isolated === 1) {
+        result.set(k, { cleanId: null, reconstruction: null, gapReason: "UNAVAILABLE_AT_TIME", gapDetail: `clean_revision ${chosen.cleanId} 被质量检查隔离（05 条款 3）` });
+        continue;
+      }
+      result.set(k, { cleanId: chosen.cleanId, reconstruction: "actual", gapReason: null, gapDetail: null });
+      continue;
+    }
+    // ⑤ 无可见行：rebuilt 回补参与清单（主流程 rebuilt 分支同语义）——不可见修订
+    // 若为跨市场日回补 → 主流程会单列 rebuilt 行进清单；同输入比对必须算上它（QA R1）。
+    const later = group.filter((c) => !notAfterDecision(c.ingestedAt, decisionAt));
+    if (later.length > 0) {
+      const backfill = later.filter((c) => {
+        const ingestDay = marketDayOf(c.ingestedAt);
+        const eventDay = marketDayOf(c.eventAt);
+        return ingestDay != null && eventDay != null && ingestDay > eventDay;
+      });
+      if (backfill.length > 0) {
+        const sorted = [...backfill].sort((a, b) => (a.ingestedAt < b.ingestedAt ? -1 : 1));
+        const chosen = sorted[sorted.length - 1]!;
+        result.set(k, {
+          cleanId: chosen.cleanId,
+          reconstruction: "rebuilt",
+          gapReason: "RECONSTRUCTION_ONLY",
+          gapDetail: `仅回补历史（最早采集 ${sorted[0]!.ingestedAt} 晚于事件市场日），不冒充当时可用、不进严格发布验证`,
+        });
+        continue;
+      }
+      // 当日晚到（入库 > 判定但未跨市场日）→ 显式缺口，不冒充可用
+      const earliest = later.reduce((min, c) => (c.ingestedAt < min ? c.ingestedAt : min), later[0]!.ingestedAt);
+      result.set(k, { cleanId: null, reconstruction: null, gapReason: "UNAVAILABLE_AT_TIME", gapDetail: `当时无可见版本（最早入库 ${earliest} > decisionAt）` });
+      continue;
+    }
+    // ⑥ 无更晚入库行（如 published 晚到：ingested 可见但 published 晚于判定）→ NO_REVISION（QA R2）
+    result.set(k, { cleanId: null, reconstruction: null, gapReason: "NO_REVISION", gapDetail: "无满足点时条件的修订行" });
+  }
+  return result;
+}
+
+/**
+ * QA-B1 修复（导出供 scan.ts 复用同语义）：计算「主选择规则选中的修订集」——与冻结主流程同一选择语义
+ * （逐 domain×instrument 分组 → 点时可见 + eventAt ≤ asOf → 按 ingested 最新/
+ * 同刻 cleanId 最大选中；选中为隔离修订或冲突时该对不产生 item，与主流程一致）。
+ *
+ * QA-B1R2 二轮：改用共用谓词 pointTimeSelection——完整复刻主流程三条约束
+ * （publishedAt ≤ decisionAt、eventAt 市场日 ≤ asOf、conflict(open) 整组排除）+
+ * rebuilt 回补行按主流程口径入清单（reconstruction='rebuilt'），消除 helper 与主流程
+ * 的双处漂移（QA 二轮 §11.2：R1 rebuilt/R2 published/R3 未来日/R4 conflict 四族
+ * 幂等复跑恒不等的根因就是 helper 口径缺这三条+rebuilt 表达为空）。
+ *
+ * 返回「主流程将写入 snapshot_item 的 clean_revision_id 集」——幂等比对口径。
+ */
+export function selectedRevisionIds(
+  db: Database.Database,
+  revisionIds: number[],
+  domains: string[],
+  decisionAt: string,
+  asOf: string,
+): number[] {
+  const selected = pointTimeSelection(db, revisionIds, domains, decisionAt, asOf);
+  return [...selected.values()]
+    .map((v) => v.cleanId)
+    .filter((x): x is number => x != null)
+    .sort((a, b) => a - b);
+}
+
 /** 判定时刻比较（ISO 字符串可解析则按时间比较；否则字典序兜底） */
 function notAfterDecision(ts: string | null, decisionAt: string): boolean {
   if (ts == null) return true; // 无时刻不构成「晚于判定」证据
@@ -260,78 +408,33 @@ export function freezeSnapshot(input: FreezeSnapshotInput): FreezeSnapshotResult
     }
   }
 
-  for (const [k, group] of byKey) {
+  // QA-B1R2：主流程分组选择改消费共用谓词 pointTimeSelection——与幂等/复用比对（selectedRevisionIds）
+  // 同源同语义，消除双处漂移（QA 二轮：helper 与主流程口径漂移 = B1 残留根因）。
+  // 谓词返回的 cleanId/gapReason/gapDetail 即主流程原分支判定结果（文案逐字保留）。
+  const selection = pointTimeSelection(db, revisionIds, domains, decisionAt, asOf);
+  for (const [k, sel] of selection) {
     const [domain, instrumentId] = k.split("\u0000") as [string, string];
-
-    // 冲突判定：conflict(open) 同域同标的同时点 → 整组排除（不冒充可用）
-    const openConflict = db
-      .prepare(
-        `SELECT id FROM conflict WHERE status = 'open' AND domain = ? AND instrument_id = ?
-         LIMIT 1`,
-      )
-      .get(domain, instrumentId);
-    if (openConflict) {
-      gaps.push({ domain, instrumentId, reason: "CONFLICT", detail: "存在 open 冲突记录，冻结清单不含该标的（原值见 conflict 表）" });
+    if (sel.gapReason === "CONFLICT") {
+      gaps.push({ domain, instrumentId, reason: "CONFLICT", detail: sel.gapDetail });
       continue;
     }
-
-    // 可见性：max(publishedAt, ingestedAt) ≤ decisionAt
-    const visible = group.filter((c) => {
-      if (!notAfterDecision(c.ingestedAt, decisionAt)) return false;
-      if (c.publishedAt != null && !notAfterDecision(c.publishedAt, decisionAt)) return false;
-      return true;
-    });
-
-    // 有效区间归属：日 K 语义 = 市场日 ∈ [validFrom, validTo]；decision_at 的市场日=asOf
-    const inValidity = visible.filter((c) => {
-      const day = marketDayOf(c.eventAt);
-      return day != null && day <= asOf; // 事件日 ≤ 市场日（快照不引用未来行）
-    });
-
-    if (inValidity.length > 0) {
-      // 当时最后一次修订（按 ingested_at 最新；同刻按 cleanId 最大=后写入优先）
-      const sorted = [...inValidity].sort((a, b) =>
-        a.ingestedAt === b.ingestedAt ? a.cleanId - b.cleanId : a.ingestedAt < b.ingestedAt ? -1 : 1,
-      );
-      const chosen = sorted[sorted.length - 1]!;
-      const isolated = chosen.isolated === 1;
-      if (isolated) {
-        gaps.push({ domain, instrumentId, reason: "UNAVAILABLE_AT_TIME", detail: `clean_revision ${chosen.cleanId} 被质量检查隔离（05 条款 3）` });
-        continue;
-      }
-      items.push({ c: chosen, reconstruction: "actual", digestPartial: digestPartialOf(chosen, "actual") });
+    if (sel.gapReason === "UNAVAILABLE_AT_TIME" && sel.cleanId == null) {
+      gaps.push({ domain, instrumentId, reason: "UNAVAILABLE_AT_TIME", detail: sel.gapDetail });
       continue;
     }
-
-    // 无当时可见行：区分「当日晚到」与「回补历史」（★任务书：rebuilt 不冒充当时可用）——
-    // 回补 = 采集发生在事件市场日之后（当时无采集记录）；事件日当天的晚到批次不是回补，
-    // 只是晚于判定时刻（05 样例：15:00 判定 16:05 入库 → D 快照看不到，次日重冻即 actual）。
-    const later = group.filter((c) => !notAfterDecision(c.ingestedAt, decisionAt));
-    if (later.length > 0) {
-      const backfill = later.filter((c) => {
-        const ingestDay = marketDayOf(c.ingestedAt);
-        const eventDay = marketDayOf(c.eventAt);
-        return ingestDay != null && eventDay != null && ingestDay > eventDay;
-      });
-      if (backfill.length > 0) {
-        const sorted = [...backfill].sort((a, b) => (a.ingestedAt < b.ingestedAt ? -1 : 1));
-        const chosen = sorted[sorted.length - 1]!;
-        items.push({ c: chosen, reconstruction: "rebuilt", digestPartial: digestPartialOf(chosen, "rebuilt") });
-        gaps.push({
-          domain,
-          instrumentId,
-          reason: "RECONSTRUCTION_ONLY",
-          detail: `仅回补历史（最早采集 ${sorted[0]!.ingestedAt} 晚于事件市场日），不冒充当时可用、不进严格发布验证`,
-        });
-        continue;
-      }
-      // 当日晚到（入库 > 判定时刻但未跨市场日）：显式缺口，不冒充可用
-      const earliest = later.reduce((min, c) => (c.ingestedAt < min ? c.ingestedAt : min), later[0]!.ingestedAt);
-      gaps.push({ domain, instrumentId, reason: "UNAVAILABLE_AT_TIME", detail: `当时无可见版本（最早入库 ${earliest} > decisionAt）` });
+    if (sel.gapReason === "NO_REVISION") {
+      gaps.push({ domain, instrumentId, reason: "NO_REVISION", detail: sel.gapDetail });
       continue;
     }
-
-    gaps.push({ domain, instrumentId, reason: "NO_REVISION", detail: "无满足点时条件的修订行" });
+    if (sel.cleanId == null) continue; // 防御：不可能（谓词保证 cleanId/gap 二者必有其一）
+    const chosen = candidates.find((c) => c.cleanId === sel.cleanId);
+    if (!chosen) continue; // 防御：候选行缺失（不该发生）
+    if (sel.reconstruction === "rebuilt") {
+      items.push({ c: chosen, reconstruction: "rebuilt", digestPartial: digestPartialOf(chosen, "rebuilt") });
+      gaps.push({ domain, instrumentId, reason: "RECONSTRUCTION_ONLY", detail: sel.gapDetail ?? "" });
+      continue;
+    }
+    items.push({ c: chosen, reconstruction: "actual", digestPartial: digestPartialOf(chosen, "actual") });
   }
 
   // ---- digest 与落库（单事务）----
@@ -411,58 +514,6 @@ function visibleCleanIds(db: Database.Database, cleanId: number, decisionAt: str
   const day = marketDayOf(row.eventAt);
   if (day == null || day > asOf) return [];
   return [cleanId];
-}
-
-/**
- * QA-B1 修复（导出供 scan.ts 复用同语义）：计算「主选择规则选中的修订集」——与冻结主流程同一选择语义
- * （逐 domain×instrument 分组 → 点时可见 + eventAt ≤ asOf → 按 ingested 最新/
- * 同刻 cleanId 最大选中；选中为隔离修订或冲突时该对不产生 item，与主流程一致）。
- *
- * 幂等比对口径 = 本函数输出（选中集），非「输入全部可见修订集」——多版修订下
- * 全集≠选中集（每标的仅 1 行入选），拿全集比会恒不等 → 幂等永不命中（QA 终验 B1）。
- *
- * 隔离/冲突情形：选中者隔离或组内冲突 → 该 (domain, instrument) 对不出选中行
- * （与主流程 gap 语义一致）；比对时以「空缺」参与集合比对，gap 情形同输入同样幂等。
- */
-export function selectedRevisionIds(
-  db: Database.Database,
-  revisionIds: number[],
-  domains: string[],
-  decisionAt: string,
-  asOf: string,
-): number[] {
-  const loadCandidate = db.prepare(
-    `SELECT c.id AS cleanId, r.domain AS domain, r.instrument_id AS instrumentId,
-            r.event_at AS eventAt, r.published_at AS publishedAt, r.ingested_at AS ingestedAt,
-            c.isolated AS isolated
-     FROM clean_revision c JOIN raw_revision r ON r.id = c.raw_id
-     WHERE c.id = ?`,
-  );
-  const byKey = new Map<string, { cleanId: number; ingestedAt: string; isolated: number }[]>();
-  for (const id of revisionIds) {
-    const row = loadCandidate.get(id) as
-      | { cleanId: number; domain: string; instrumentId: string; eventAt: string | null; publishedAt: string | null; ingestedAt: string; isolated: number }
-      | undefined;
-    if (!row) continue;
-    if (!domains.includes(row.domain)) continue;
-    const k = `${row.domain}\u0000${row.instrumentId}`;
-    const list = byKey.get(k) ?? [];
-    list.push({ cleanId: row.cleanId, ingestedAt: row.ingestedAt, isolated: row.isolated });
-    byKey.set(k, list);
-  }
-  const selected: number[] = [];
-  for (const group of byKey.values()) {
-    // 可见性 + 有效区间（与主流程一致：max(publishedAt,ingestedAt) ≤ decisionAt 且 eventAt ≤ asOf）
-    const visible = group.filter((c) => notAfterDecision(c.ingestedAt, decisionAt));
-    if (visible.length === 0) continue;
-    const sorted = [...visible].sort((a, b) =>
-      a.ingestedAt === b.ingestedAt ? a.cleanId - b.cleanId : a.ingestedAt < b.ingestedAt ? -1 : 1,
-    );
-    const chosen = sorted[sorted.length - 1]!;
-    if (chosen.isolated === 1) continue; // 隔离选中 → 无 item（UNAVAILABLE_AT_TIME gap，主流程同语义）
-    selected.push(chosen.cleanId);
-  }
-  return selected.sort((a, b) => a - b);
 }
 
 /**

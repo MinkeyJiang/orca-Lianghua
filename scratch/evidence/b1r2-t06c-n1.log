@@ -1,0 +1,26 @@
+✔ T06-C M1：createApp 部署态 GET /api/v2/snapshots/:id 可达（未登记 → 404 SNAPSHOT_NOT_FOUND，非 404 路由） (52.950417ms)
+✔ T06-C M2：createApp 部署态 POST /api/v2/snapshots 全链可用（经 getDb() 注入） (8.12775ms)
+✔ T06-C J1：runScan 判定前冻结快照 → job.snapshot_id 写真 snapshotId（存在于 snapshot 表，非运行时指纹） (4.953708ms)
+✔ T06-C J2：同 runKey 重试复用同快照（重扫不新增 snapshot 行，job 幂等保持） (3.425583ms)
+✔ T06-C J3：冻结快照三域齐全（daily-kline/meta/factor 全在 revisionIds 候选时入清单；域无修订行时 gap NO_REVISION 显式） (2.8535ms)
+✔ T06-C P1：快照冻结版本优先——冻结后改 K 线，重扫（同 runKey 复用快照）判定仍按冻结窗口 (3.733458ms)
+✔ T06-C P2：快照无该标的该域行 → live 读取兜底（评估留痕 reconstruction 语义：verdict 可评估且事件 reason 标注重建来源） (2.651208ms)
+✔ T06-C G1：pending 事件存在 → 该标的复权相关判定 blocked（EVENT_PENDING 422 语义留痕），原价判定照常 (3.168333ms)
+✔ T06-C G2：confirmed 事件 + 因子齐备 → 不阻断（照常判定）；因子缺失 → UNAVAILABLE_AT_TIME blocked (2.883917ms)
+[scan] 快照冻结：snap-20261216-001（digest=2049b279552d…，excluded=2）
+[scan] 点时覆盖：daily-kline 冻结行 1 条（快照 snap-20261216-001）
+[scan] job 1（ma_cross）attempt=0 state=succeeded events=3
+[scan] 信号跟踪登记 1 条（date=2026-12-16）
+[scan] 扫描完成 2026-12-16 策略=[ma_cross] exitOnly=[] universe=1 过滤={} 扫描=1 信号=1 1ms
+✔ T06-C G3：POST /api/v2/scan-jobs 透传 422（EVENT_PENDING 疑点全标的阻断时 v2 信封） (4.857708ms)
+✔ T06-C C06-1：D 后修订只进新快照——旧 job.snapshot_id 引用的旧 digest 不变，新快照含修订 (2.803958ms)
+✔ T06-C C06-2：因子缺失标的 → 原价扫描信号照常出 + 复权判定 422 语义 blocked（UNAVAILABLE_AT_TIME） (2.677292ms)
+✔ T06-C C06-3：拆分事件（1:2）→ 事件账驱动因子 + 快照清单行 → 拆分净值 1000 元（经 scan 链路夹具） (2.488ms)
+ℹ tests 13
+ℹ suites 0
+ℹ pass 13
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 167.93925
