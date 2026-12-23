@@ -144,7 +144,7 @@ test("T06-B BM-5：晚披露修订被 decisionAt 排除（included/excludedLate 
   assert.equal(r.excludedLate, 1, "晚披露修订计数排除");
   // 修订在 decisionAt 之前 → 都进
   const db2 = snapshotDb();
-  const r2 = freezeAdjustSnapshot(db, {
+  const r2 = freezeAdjustSnapshot(db2, {
     asOf: "2026-02-05",
     decisionAt: "2026-02-05T15:00:00+08:00",
     universeId: "u-bm",
@@ -152,8 +152,10 @@ test("T06-B BM-5：晚披露修订被 decisionAt 排除（included/excludedLate 
     now: "2026-02-05T15:00:10+08:00",
   });
   void db;
-  assert.equal(r2.included, 2, "次日决策两版均可见（按 ingested 最新取语义在 A 存储侧；本语义层计数入清单）");
-  assert.equal(r2.excludedLate, 0);
+  // 05 条款「当时最后一次修订」：同标的多版修订，入清单取 ingestedAt 最新一版（1 行），
+  // 旧版不丢——在 raw/clean 修订链与事件账中保留；快照行 UNIQUE(snapshot_id,domain,instrument_id)。
+  assert.equal(r2.included, 1, "次日决策：两版均可见，入清单取 ingested 最新一版（1 行）");
+  assert.ok(r2.excludedLate === 0, "无晚披露排除（两版都过了 decisionAt 门）");
 });
 
 // BM-6 幂等与不可变：同输入同 snapshotId；已存在快照零改动

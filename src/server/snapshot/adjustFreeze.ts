@@ -226,8 +226,17 @@ function snapshotIdOf(asOf: string, digest: string): string {
  * snapshotDb 夹具；集成时 A 的 v13 迁移同名同构）。
  */
 export function freezeAdjustSnapshot(db: Database.Database, input: FreezeInput): FreezeResult {
-  const visible = input.events.filter((e) => visibleAt(e.publishedAt, e.ingestedAt, input.decisionAt));
-  const excludedLate = input.events.length - visible.length;
+  const visibleAll = input.events.filter((e) => visibleAt(e.publishedAt, e.ingestedAt, input.decisionAt));
+  const excludedLate = input.events.length - visibleAll.length;
+  // 05 条款「当时最后一次修订」：同 instrument 同 event_type 同 event_date 的多版修订，
+  // 取 ingestedAt 最新的一版入清单（快照行 UNIQUE(snapshot_id,domain,instrument_id) 每标的一行）。
+  const latestByInstrument = new Map<string, FreezeEventInput>();
+  for (const e of visibleAll) {
+    const key = `${e.instrumentId}|${e.eventType}|${e.eventDate}`;
+    const prev = latestByInstrument.get(key);
+    if (!prev || Date.parse(e.ingestedAt) >= Date.parse(prev.ingestedAt)) latestByInstrument.set(key, e);
+  }
+  const visible = [...latestByInstrument.values()];
   const digest = snapshotDigest(visible.map(itemDigestLine));
   const snapshotId = snapshotIdOf(input.asOf, digest);
   const existing = db
