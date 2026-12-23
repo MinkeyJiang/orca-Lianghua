@@ -1,0 +1,263 @@
+✖ T06-A PIT-1：D 日 15:00 判定，16:00 公告 16:05 入库 → D 快照看不到（05 样例原样） (0.670083ms)
+✖ T06-A PIT-2：次日 10:00 更正 → 09:30 查询仍首版（当时最后一次修订） (0.19975ms)
+✖ T06-A PIT-3：多修订取当时最后一次修订（按 ingested_at 最新且可见） (0.134625ms)
+✖ T06-A PIT-4：无合格行 → snapshot_gap 记 NO_REVISION（不虚造） (0.116209ms)
+✖ T06-A PIT-5：有效区间归属——decisionAt ∈ [validFrom, validTo]（日 K 按市场日归属） (0.134792ms)
+✖ T06-A REB-1：仅有回补行（ingestedAt > decisionAt）→ reconstruction='rebuilt' + RECONSTRUCTION_ONLY gap (0.120375ms)
+✖ T06-A REB-2：有当时可见行 + 回补行并存 → 取当时行（actual），回补行不覆盖 (0.14075ms)
+✖ T06-A IDEM-1：同 asOf+decisionAt+universeId+revisionIds → 返回已有 snapshotId（digest 相同不重复建） (0.122792ms)
+✖ T06-A IDEM-2：revisionIds 集合相同但顺序不同 → 仍幂等（集合语义） (0.110834ms)
+✖ T06-A IMM-1：supersede 后旧快照头/清单/gap 全部零变化（只改状态） (0.331083ms)
+✖ T06-A DIG-1：digest 为 SHA-256 十六进制；清单内容变化 → 新 snapshotId 新 digest (0.097167ms)
+✖ T06-A DIG-2：行级 digest_partial 稳定可复算（同输入两次行摘要一致） (0.079875ms)
+✖ T06-A GAP-1：冲突修订对 → 清单零行 + CONFLICT gap（不冒充可用） (0.079583ms)
+✖ T06-A RET-1：返回 { snapshotId, digest, excluded }；snapshotId 形如 snap-YYYYMMDD-NNN (0.064959ms)
+ℹ tests 14
+ℹ suites 0
+ℹ pass 0
+ℹ fail 14
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 60.826084
+
+✖ failing tests:
+
+test at tests/t06a-snapshot-store.test.ts:85:1
+✖ T06-A PIT-1：D 日 15:00 判定，16:00 公告 16:05 入库 → D 快照看不到（05 样例原样） (0.670083ms)
+  Error [ERR_MODULE_NOT_FOUND]: Cannot find module '/Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/src/server/snapshot/store.ts' imported from /Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/tests/t06a-snapshot-store.test.ts
+      at finalizeResolution (node:internal/modules/esm/resolve:241:11)
+      at moduleResolve (node:internal/modules/esm/resolve:846:10)
+      at defaultResolve (node:internal/modules/esm/resolve:973:11)
+      at #cachedDefaultResolve (node:internal/modules/esm/loader:756:20)
+      at #resolveAndMaybeBlockOnLoaderThread (node:internal/modules/esm/loader:776:38)
+      at nextStep (node:internal/modules/customization_hooks:189:26)
+      at resolveBaseSync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:11610)
+      at resolveDirectorySync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:12916)
+      at resolveTsPathsSync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:14123)
+      at resolve (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:17350) {
+    code: 'ERR_MODULE_NOT_FOUND',
+    url: 'file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/src/server/snapshot/store.ts'
+  }
+
+test at tests/t06a-snapshot-store.test.ts:112:1
+✖ T06-A PIT-2：次日 10:00 更正 → 09:30 查询仍首版（当时最后一次修订） (0.19975ms)
+  Error [ERR_MODULE_NOT_FOUND]: Cannot find module '/Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/src/server/snapshot/store.ts' imported from /Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/tests/t06a-snapshot-store.test.ts
+      at finalizeResolution (node:internal/modules/esm/resolve:241:11)
+      at moduleResolve (node:internal/modules/esm/resolve:846:10)
+      at defaultResolve (node:internal/modules/esm/resolve:973:11)
+      at #cachedDefaultResolve (node:internal/modules/esm/loader:756:20)
+      at #resolveAndMaybeBlockOnLoaderThread (node:internal/modules/esm/loader:776:38)
+      at nextStep (node:internal/modules/customization_hooks:189:26)
+      at resolveBaseSync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:11610)
+      at resolveDirectorySync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:12916)
+      at resolveTsPathsSync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:14123)
+      at resolve (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:17350) {
+    code: 'ERR_MODULE_NOT_FOUND',
+    url: 'file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/src/server/snapshot/store.ts'
+  }
+
+test at tests/t06a-snapshot-store.test.ts:148:1
+✖ T06-A PIT-3：多修订取当时最后一次修订（按 ingested_at 最新且可见） (0.134625ms)
+  Error [ERR_MODULE_NOT_FOUND]: Cannot find module '/Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/src/server/snapshot/store.ts' imported from /Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/tests/t06a-snapshot-store.test.ts
+      at finalizeResolution (node:internal/modules/esm/resolve:241:11)
+      at moduleResolve (node:internal/modules/esm/resolve:846:10)
+      at defaultResolve (node:internal/modules/esm/resolve:973:11)
+      at #cachedDefaultResolve (node:internal/modules/esm/loader:756:20)
+      at #resolveAndMaybeBlockOnLoaderThread (node:internal/modules/esm/loader:776:38)
+      at nextStep (node:internal/modules/customization_hooks:189:26)
+      at resolveBaseSync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:11610)
+      at resolveDirectorySync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:12916)
+      at resolveTsPathsSync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:14123)
+      at resolve (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:17350) {
+    code: 'ERR_MODULE_NOT_FOUND',
+    url: 'file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/src/server/snapshot/store.ts'
+  }
+
+test at tests/t06a-snapshot-store.test.ts:185:1
+✖ T06-A PIT-4：无合格行 → snapshot_gap 记 NO_REVISION（不虚造） (0.116209ms)
+  Error [ERR_MODULE_NOT_FOUND]: Cannot find module '/Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/src/server/snapshot/store.ts' imported from /Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/tests/t06a-snapshot-store.test.ts
+      at finalizeResolution (node:internal/modules/esm/resolve:241:11)
+      at moduleResolve (node:internal/modules/esm/resolve:846:10)
+      at defaultResolve (node:internal/modules/esm/resolve:973:11)
+      at #cachedDefaultResolve (node:internal/modules/esm/loader:756:20)
+      at #resolveAndMaybeBlockOnLoaderThread (node:internal/modules/esm/loader:776:38)
+      at nextStep (node:internal/modules/customization_hooks:189:26)
+      at resolveBaseSync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:11610)
+      at resolveDirectorySync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:12916)
+      at resolveTsPathsSync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:14123)
+      at resolve (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:17350) {
+    code: 'ERR_MODULE_NOT_FOUND',
+    url: 'file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/src/server/snapshot/store.ts'
+  }
+
+test at tests/t06a-snapshot-store.test.ts:203:1
+✖ T06-A PIT-5：有效区间归属——decisionAt ∈ [validFrom, validTo]（日 K 按市场日归属） (0.134792ms)
+  Error [ERR_MODULE_NOT_FOUND]: Cannot find module '/Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/src/server/snapshot/store.ts' imported from /Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/tests/t06a-snapshot-store.test.ts
+      at finalizeResolution (node:internal/modules/esm/resolve:241:11)
+      at moduleResolve (node:internal/modules/esm/resolve:846:10)
+      at defaultResolve (node:internal/modules/esm/resolve:973:11)
+      at #cachedDefaultResolve (node:internal/modules/esm/loader:756:20)
+      at #resolveAndMaybeBlockOnLoaderThread (node:internal/modules/esm/loader:776:38)
+      at nextStep (node:internal/modules/customization_hooks:189:26)
+      at resolveBaseSync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:11610)
+      at resolveDirectorySync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:12916)
+      at resolveTsPathsSync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:14123)
+      at resolve (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:17350) {
+    code: 'ERR_MODULE_NOT_FOUND',
+    url: 'file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/src/server/snapshot/store.ts'
+  }
+
+test at tests/t06a-snapshot-store.test.ts:241:1
+✖ T06-A REB-1：仅有回补行（ingestedAt > decisionAt）→ reconstruction='rebuilt' + RECONSTRUCTION_ONLY gap (0.120375ms)
+  Error [ERR_MODULE_NOT_FOUND]: Cannot find module '/Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/src/server/snapshot/store.ts' imported from /Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/tests/t06a-snapshot-store.test.ts
+      at finalizeResolution (node:internal/modules/esm/resolve:241:11)
+      at moduleResolve (node:internal/modules/esm/resolve:846:10)
+      at defaultResolve (node:internal/modules/esm/resolve:973:11)
+      at #cachedDefaultResolve (node:internal/modules/esm/loader:756:20)
+      at #resolveAndMaybeBlockOnLoaderThread (node:internal/modules/esm/loader:776:38)
+      at nextStep (node:internal/modules/customization_hooks:189:26)
+      at resolveBaseSync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:11610)
+      at resolveDirectorySync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:12916)
+      at resolveTsPathsSync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:14123)
+      at resolve (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:17350) {
+    code: 'ERR_MODULE_NOT_FOUND',
+    url: 'file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/src/server/snapshot/store.ts'
+  }
+
+test at tests/t06a-snapshot-store.test.ts:272:1
+✖ T06-A REB-2：有当时可见行 + 回补行并存 → 取当时行（actual），回补行不覆盖 (0.14075ms)
+  Error [ERR_MODULE_NOT_FOUND]: Cannot find module '/Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/src/server/snapshot/store.ts' imported from /Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/tests/t06a-snapshot-store.test.ts
+      at finalizeResolution (node:internal/modules/esm/resolve:241:11)
+      at moduleResolve (node:internal/modules/esm/resolve:846:10)
+      at defaultResolve (node:internal/modules/esm/resolve:973:11)
+      at #cachedDefaultResolve (node:internal/modules/esm/loader:756:20)
+      at #resolveAndMaybeBlockOnLoaderThread (node:internal/modules/esm/loader:776:38)
+      at nextStep (node:internal/modules/customization_hooks:189:26)
+      at resolveBaseSync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:11610)
+      at resolveDirectorySync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:12916)
+      at resolveTsPathsSync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:14123)
+      at resolve (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:17350) {
+    code: 'ERR_MODULE_NOT_FOUND',
+    url: 'file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/src/server/snapshot/store.ts'
+  }
+
+test at tests/t06a-snapshot-store.test.ts:307:1
+✖ T06-A IDEM-1：同 asOf+decisionAt+universeId+revisionIds → 返回已有 snapshotId（digest 相同不重复建） (0.122792ms)
+  Error [ERR_MODULE_NOT_FOUND]: Cannot find module '/Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/src/server/snapshot/store.ts' imported from /Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/tests/t06a-snapshot-store.test.ts
+      at finalizeResolution (node:internal/modules/esm/resolve:241:11)
+      at moduleResolve (node:internal/modules/esm/resolve:846:10)
+      at defaultResolve (node:internal/modules/esm/resolve:973:11)
+      at #cachedDefaultResolve (node:internal/modules/esm/loader:756:20)
+      at #resolveAndMaybeBlockOnLoaderThread (node:internal/modules/esm/loader:776:38)
+      at nextStep (node:internal/modules/customization_hooks:189:26)
+      at resolveBaseSync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:11610)
+      at resolveDirectorySync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:12916)
+      at resolveTsPathsSync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:14123)
+      at resolve (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:17350) {
+    code: 'ERR_MODULE_NOT_FOUND',
+    url: 'file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/src/server/snapshot/store.ts'
+  }
+
+test at tests/t06a-snapshot-store.test.ts:329:1
+✖ T06-A IDEM-2：revisionIds 集合相同但顺序不同 → 仍幂等（集合语义） (0.110834ms)
+  Error [ERR_MODULE_NOT_FOUND]: Cannot find module '/Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/src/server/snapshot/store.ts' imported from /Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/tests/t06a-snapshot-store.test.ts
+      at finalizeResolution (node:internal/modules/esm/resolve:241:11)
+      at moduleResolve (node:internal/modules/esm/resolve:846:10)
+      at defaultResolve (node:internal/modules/esm/resolve:973:11)
+      at #cachedDefaultResolve (node:internal/modules/esm/loader:756:20)
+      at #resolveAndMaybeBlockOnLoaderThread (node:internal/modules/esm/loader:776:38)
+      at nextStep (node:internal/modules/customization_hooks:189:26)
+      at resolveBaseSync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:11610)
+      at resolveDirectorySync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:12916)
+      at resolveTsPathsSync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:14123)
+      at resolve (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:17350) {
+    code: 'ERR_MODULE_NOT_FOUND',
+    url: 'file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/src/server/snapshot/store.ts'
+  }
+
+test at tests/t06a-snapshot-store.test.ts:344:1
+✖ T06-A IMM-1：supersede 后旧快照头/清单/gap 全部零变化（只改状态） (0.331083ms)
+  Error [ERR_MODULE_NOT_FOUND]: Cannot find module '/Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/src/server/snapshot/store.ts' imported from /Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/tests/t06a-snapshot-store.test.ts
+      at finalizeResolution (node:internal/modules/esm/resolve:241:11)
+      at moduleResolve (node:internal/modules/esm/resolve:846:10)
+      at defaultResolve (node:internal/modules/esm/resolve:973:11)
+      at #cachedDefaultResolve (node:internal/modules/esm/loader:756:20)
+      at #resolveAndMaybeBlockOnLoaderThread (node:internal/modules/esm/loader:776:38)
+      at nextStep (node:internal/modules/customization_hooks:189:26)
+      at resolveBaseSync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:11610)
+      at resolveDirectorySync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:12916)
+      at resolveTsPathsSync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:14123)
+      at resolve (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:17350) {
+    code: 'ERR_MODULE_NOT_FOUND',
+    url: 'file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/src/server/snapshot/store.ts'
+  }
+
+test at tests/t06a-snapshot-store.test.ts:380:1
+✖ T06-A DIG-1：digest 为 SHA-256 十六进制；清单内容变化 → 新 snapshotId 新 digest (0.097167ms)
+  Error [ERR_MODULE_NOT_FOUND]: Cannot find module '/Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/src/server/snapshot/store.ts' imported from /Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/tests/t06a-snapshot-store.test.ts
+      at finalizeResolution (node:internal/modules/esm/resolve:241:11)
+      at moduleResolve (node:internal/modules/esm/resolve:846:10)
+      at defaultResolve (node:internal/modules/esm/resolve:973:11)
+      at #cachedDefaultResolve (node:internal/modules/esm/loader:756:20)
+      at #resolveAndMaybeBlockOnLoaderThread (node:internal/modules/esm/loader:776:38)
+      at nextStep (node:internal/modules/customization_hooks:189:26)
+      at resolveBaseSync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:11610)
+      at resolveDirectorySync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:12916)
+      at resolveTsPathsSync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:14123)
+      at resolve (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:17350) {
+    code: 'ERR_MODULE_NOT_FOUND',
+    url: 'file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/src/server/snapshot/store.ts'
+  }
+
+test at tests/t06a-snapshot-store.test.ts:393:1
+✖ T06-A DIG-2：行级 digest_partial 稳定可复算（同输入两次行摘要一致） (0.079875ms)
+  Error [ERR_MODULE_NOT_FOUND]: Cannot find module '/Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/src/server/snapshot/store.ts' imported from /Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/tests/t06a-snapshot-store.test.ts
+      at finalizeResolution (node:internal/modules/esm/resolve:241:11)
+      at moduleResolve (node:internal/modules/esm/resolve:846:10)
+      at defaultResolve (node:internal/modules/esm/resolve:973:11)
+      at #cachedDefaultResolve (node:internal/modules/esm/loader:756:20)
+      at #resolveAndMaybeBlockOnLoaderThread (node:internal/modules/esm/loader:776:38)
+      at nextStep (node:internal/modules/customization_hooks:189:26)
+      at resolveBaseSync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:11610)
+      at resolveDirectorySync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:12916)
+      at resolveTsPathsSync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:14123)
+      at resolve (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:17350) {
+    code: 'ERR_MODULE_NOT_FOUND',
+    url: 'file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/src/server/snapshot/store.ts'
+  }
+
+test at tests/t06a-snapshot-store.test.ts:409:1
+✖ T06-A GAP-1：冲突修订对 → 清单零行 + CONFLICT gap（不冒充可用） (0.079583ms)
+  Error [ERR_MODULE_NOT_FOUND]: Cannot find module '/Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/src/server/snapshot/store.ts' imported from /Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/tests/t06a-snapshot-store.test.ts
+      at finalizeResolution (node:internal/modules/esm/resolve:241:11)
+      at moduleResolve (node:internal/modules/esm/resolve:846:10)
+      at defaultResolve (node:internal/modules/esm/resolve:973:11)
+      at #cachedDefaultResolve (node:internal/modules/esm/loader:756:20)
+      at #resolveAndMaybeBlockOnLoaderThread (node:internal/modules/esm/loader:776:38)
+      at nextStep (node:internal/modules/customization_hooks:189:26)
+      at resolveBaseSync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:11610)
+      at resolveDirectorySync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:12916)
+      at resolveTsPathsSync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:14123)
+      at resolve (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:17350) {
+    code: 'ERR_MODULE_NOT_FOUND',
+    url: 'file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/src/server/snapshot/store.ts'
+  }
+
+test at tests/t06a-snapshot-store.test.ts:438:1
+✖ T06-A RET-1：返回 { snapshotId, digest, excluded }；snapshotId 形如 snap-YYYYMMDD-NNN (0.064959ms)
+  Error [ERR_MODULE_NOT_FOUND]: Cannot find module '/Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/src/server/snapshot/store.ts' imported from /Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/tests/t06a-snapshot-store.test.ts
+      at finalizeResolution (node:internal/modules/esm/resolve:241:11)
+      at moduleResolve (node:internal/modules/esm/resolve:846:10)
+      at defaultResolve (node:internal/modules/esm/resolve:973:11)
+      at #cachedDefaultResolve (node:internal/modules/esm/loader:756:20)
+      at #resolveAndMaybeBlockOnLoaderThread (node:internal/modules/esm/loader:776:38)
+      at nextStep (node:internal/modules/customization_hooks:189:26)
+      at resolveBaseSync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:11610)
+      at resolveDirectorySync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:12916)
+      at resolveTsPathsSync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:14123)
+      at resolve (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:17350) {
+    code: 'ERR_MODULE_NOT_FOUND',
+    url: 'file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/src/server/snapshot/store.ts'
+  }
+exit=1
