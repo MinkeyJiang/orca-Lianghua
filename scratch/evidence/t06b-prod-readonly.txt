@@ -1,0 +1,15 @@
+# T06-B 生产库零写入核验 · 读时点 2026-12-23 10:35 (+08:00)
+
+前置快照（只读 mode=ro / URI 打开，主文件 SHA-256 本机 shasum）：
+- file: /Users/minkey/智能体工作空间/orca-Lianghua/data/dashboard.db（主仓）
+- SHA-256: 3c943d05d83c9bf89a395f4181517b818100f7f7b56228bcff286dacb307ec64
+- mtime: Dec 17 16:44:31 2026（1187840 bytes）
+- user_version: 12（T05 批已部署 v11+v12；与任务书基线一致）
+- 行数（mode=ro）：positions=3 watchlist=3 kline_day=4128 scan_results=12 raw_revision=0 clean_revision=0 source_registry=12
+- WAL 现存：dashboard.db-wal/-shm（常驻看板服务正常状态，本 worker 不触碰、不重启）
+- 本批交付物全部走 :memory: 夹具与 tmp 隔离库；生产库只以 mode=ro 只读核验（本文件为证）。
+
+后置快照（worker 完成前复核，只读 mode=ro）：
+- SHA-256: （完成时回填）
+- 行数：（完成时回填）
+- 结论：（完成时回填）

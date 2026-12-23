@@ -1,0 +1,16 @@
+✔ T06-B BM-1：pending 与 suspected 事件均阻断跨事件复权研究（防疑点放行回归） (4.573083ms)
+✔ T06-B BM-2：无来源证据（raw_revision 引用与 provider 全空）→ 422 拒绝登记 (1.84825ms)
+✔ T06-B BM-3：ingested_at 早于 published_at → 422 拒绝（时刻序关系锁定） (1.653333ms)
+✔ T06-B BM-4：缺因子 → 422 UNAVAILABLE_AT_TIME 且 reason 逐日指向；齐备放行 (1.63375ms)
+✔ T06-B BM-5：晚披露修订被 decisionAt 排除（included/excludedLate 计数正确） (3.545666ms)
+✔ T06-B BM-6：同输入幂等复用 snapshotId；重复 freeze 不改旧快照行 (1.953125ms)
+✔ T06-B BM-7：事件账→因子导出：1:2→×2；1:3→×3；连乘 2×3=6；非拆分事件不产生倍数 (3.119875ms)
+✔ T06-B BM-8：verifySplitNav 守恒通过 + 错比暴露；错比时 ok=false 带理由 (0.142958ms)
+ℹ tests 8
+ℹ suites 0
+ℹ pass 8
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 78.746125
