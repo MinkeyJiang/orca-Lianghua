@@ -329,16 +329,19 @@ test("T06-C P1：快照冻结版本优先——冻结后改 K 线，重扫（同
 
     // 数据面已变 → 新 runKey（指纹变化语义由快照清单承接：修订集未变 → 同 snapshotId 幂等复用；
     // 消费点时载荷的链路里，同 snapshotId 复用同清单）。重扫后信号仍按冻结版本（金叉 buy）。
-    runScan({ date: D, log: false });
-    const rows = getScanResults(D).filter((r) => r.code === "SH600519");
-    assert.ok(rows.length >= 1);
-    for (const r of rows) {
-      if (r.signal.type === "buy") {
-        assert.ok(
-          r.signal.close != null && Math.abs(r.signal.close - 10.5) < 1e-9,
-          `判定读冻结版本（close=10.5），不得读被篡改的 live 99.9：实得 ${r.signal.close}`,
-        );
-      }
+    // QA-N1 修复：原断言 `if (r.signal.type === "buy")` 在零 buy 时空转（assert 行不执行即过）——
+    // 改为行为级守护：重扫后 SH600519 仍 must 出 buy 且 close=冻结价 10.5（读被篡改 live 99.9 必红）。
+    const s2 = runScan({ date: D, log: false });
+    assert.ok(s2.signals >= 1, "重扫仍应出信号（快照冻结版未被篡改影响）");
+    const rows = getScanResults(D).filter((r) => r.code === "SH600519" && r.strategy === "ma_cross");
+    assert.ok(rows.length >= 1, "重扫后 SH600519 仍有扫描结果行");
+    const buys = rows.filter((r) => r.signal.type === "buy");
+    assert.ok(buys.length >= 1, `重扫后 SH600519 仍应出 buy（金叉在冻结窗口内）：实得 ${JSON.stringify(rows.map((r) => r.signal.type))}`);
+    for (const r of buys) {
+      assert.ok(
+        r.signal.close != null && Math.abs(r.signal.close - 10.5) < 1e-9,
+        `判定读冻结版本（close=10.5），不得读被篡改的 live 99.9：实得 ${r.signal.close}`,
+      );
     }
   } finally {
     delete process.env.AKSHARE_META_FILE;

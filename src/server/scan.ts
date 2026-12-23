@@ -42,6 +42,7 @@ import {
 import {
   freezeSnapshot,
   pointInTimeQuery,
+  selectedRevisionIds,
   type SnapshotItemRow,
   type SnapshotGapRow,
   type FreezeSnapshotResult,
@@ -822,9 +823,9 @@ function tableExists(db: Database.Database, name: string): boolean {
  * - 冻结口径：asOf=扫描日 + decisionAt=本次运行开始时刻 + universeId="scan" +
  *   domains=[daily-kline,meta,factor] + revisionIds=当前 clean_revision 全集（存储层负责
  *   可见性/隔离/冲突过滤——本函数不预筛，不虚造）；
- * - 同 runKey 重试复用同快照（C06 幂等）：运行期内修订集未变 → 直接复用既有快照
- *   （复用判定镜像 store 幂等规则：点时可见子集一致 + 快照头 asOf/universe 一致）。
- *   修订集已变（真数据面变更）→ 冻结新快照（C06-1：D 后修订只进新快照）；
+ * - 同 runKey 重试复用同快照（C06 幂等）：主选择规则选中的修订集未变 → 直接复用既有快照
+ *   （QA-B1 修复：复用判定与 store 幂等同语义，比对口径=选中集，见下注）。
+ *   选中集变化（新修订到达改变选中）→ 冻结新快照（C06-1：D 后修订只进新快照）；
  * - 失败降级不阻断扫描（legacy 库无 v13 表 / 任何冻结异常）：返回 null，job 回退运行时
  *   指纹（T03-B 原语义保持），扫描照常（快照是留痕增强，不是扫描前置条件）。
  */
@@ -834,15 +835,17 @@ export function freezeSnapshotForScan(
   decisionAt: string,
   revisionIds: number[],
 ): FreezeSnapshotResult | null {
-  // 复用判定：同 asOf+universe 的既有快照，其清单引用的修订集与本次点时可见子集一致
-  // → 同输入（C06 幂等，不重复冻结；不修改任何既有快照行——旧快照不可变）
-  const visibleIds = revisionIds
-    .filter((id) => revisionVisibleAt(db, id, decisionAt, asOf))
-    .sort((a, b) => a - b);
+  // 复用判定（QA-B1 修复：与 store 幂等同语义）：比对两侧统一为「主选择规则选中的修订集」——
+  // 本次输入候选集按 pointInTimeQuery 同款选择语义（同标的取 ingested 最新/同刻 cleanId 最大，
+  // 隔离选中不出行）计算选中集，与既有快照清单引用集比。修复前拿「输入全可见子集」比「存储
+  // 选中集（每标的 1 行）」，多版修订下恒不等 → 修订链正常演进即每次扫描新建快照头。
+  // → 选中集未变 = 同输入（C06 幂等，不重复冻结；不修改任何既有快照行——旧快照不可变）；
+  // 选中集变化（新修订改变选中）= 新快照（C06-1：D 后修订只进新快照）。
   try {
     const heads = db
       .prepare(`SELECT snapshot_id FROM snapshot WHERE as_of = ? AND universe_id = 'scan' ORDER BY id DESC`)
       .all(asOf) as { snapshot_id: string }[];
+    const selectedIds = selectedRevisionIds(db, revisionIds, ["daily-kline", "meta", "factor"], decisionAt, asOf);
     for (const head of heads) {
       const itemIds = (
         db
@@ -852,7 +855,7 @@ export function freezeSnapshotForScan(
         .map((r) => r.clean_revision_id)
         .filter((x): x is number => x != null)
         .sort((a, b) => a - b);
-      if (itemIds.length === visibleIds.length && itemIds.every((id, i) => id === visibleIds[i])) {
+      if (itemIds.length === selectedIds.length && itemIds.every((id, i) => id === selectedIds[i])) {
         const digest = db.prepare(`SELECT digest FROM snapshot WHERE snapshot_id = ?`).get(head.snapshot_id) as
           | { digest: string }
           | undefined;
@@ -904,28 +907,6 @@ function parseFrozenKlinePayload(
   } catch {
     return null;
   }
-}
-
-/** 修订行在 decisionAt 时点是否可见（镜像 store 可见性规则：max(publishedAt,ingestedAt) ≤ decisionAt 且 eventAt ≤ asOf） */
-function revisionVisibleAt(db: Database.Database, cleanId: number, decisionAt: string, asOf: string): boolean {
-  const row = db
-    .prepare(
-      `SELECT r.event_at AS eventAt, r.published_at AS publishedAt, r.ingested_at AS ingestedAt
-       FROM clean_revision c JOIN raw_revision r ON r.id = c.raw_id WHERE c.id = ?`,
-    )
-    .get(cleanId) as { eventAt: string | null; publishedAt: string | null; ingestedAt: string } | undefined;
-  if (!row) return false;
-  const notAfter = (ts: string | null): boolean => {
-    if (ts == null) return true;
-    const a = Date.parse(ts);
-    const b = Date.parse(decisionAt);
-    if (Number.isFinite(a) && Number.isFinite(b)) return a <= b;
-    return ts <= decisionAt;
-  };
-  if (!notAfter(row.ingestedAt)) return false;
-  if (!notAfter(row.publishedAt)) return false;
-  const day = row.eventAt == null ? null : (/^\d{4}-\d{2}-\d{2}/.exec(row.eventAt)?.[0] ?? null);
-  return day != null && day <= asOf;
 }
 
 /**
