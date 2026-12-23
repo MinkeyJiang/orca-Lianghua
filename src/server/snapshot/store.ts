@@ -185,8 +185,12 @@ export function freezeSnapshot(input: FreezeSnapshotInput): FreezeSnapshotResult
   const nowIso = (input.now ?? (() => new Date().toISOString()))();
 
   // ---- 幂等：同输入（asOf+decisionAt+universe+revisionIds 集合+域集合）→ 返回已有 ----
-  // 命中条件：快照头四要素相同，且清单引用的 clean_revision_id 集合与本次输入的
-  // 「点时可见子集」完全一致（07：同输入可复跑；digest 相同不重复建）。
+  // 命中条件：快照头四要素相同，且清单引用的 clean_revision_id 集合与本次输入
+  // 「按主选择规则选中的修订集」完全一致（07：同输入可复跑；digest 相同不重复建）。
+  // QA-B1 修复：比对口径由「输入全部可见修订集」改为「主选择规则选中集」——多版修订下
+  // 每标的仅 1 行入选（ingested 最新/同刻 cleanId 最大），拿全集比恒不等 → 幂等永不命中
+  // （QA 实测：同 body 二次 POST 201/201、快照数 3→4）。选中集语义与 pointInTimeQuery
+  // 的输出一致：清单引用的就是选中行，两侧同口径后同输入必命中。
   {
     const existing = db
       .prepare(
@@ -195,28 +199,28 @@ export function freezeSnapshot(input: FreezeSnapshotInput): FreezeSnapshotResult
          ORDER BY id DESC`,
       )
       .all(asOf, decisionAt, universeId) as { snapshot_id: string; digest: string }[];
-    for (const head of existing) {
-      const itemIds = itemCleanIds(head.snapshot_id, db);
-      const visibleIds = revisionIds.filter(
-        (id) => visibleCleanIds(db, id, decisionAt, asOf).length > 0,
-      );
-      // 输入全部不可见且快照记了 NO_REVISION/全域缺口 → 也视为同输入（空清单）
-      if (setsEqual(itemIds, visibleIds.sort((a, b) => a - b))) {
-        const gapRows = db
-          .prepare(
-            `SELECT domain, instrument_id, reason, detail FROM snapshot_gap WHERE snapshot_id = ?`,
-          )
-          .all(head.snapshot_id) as { domain: string; instrument_id: string | null; reason: SnapshotGapReason; detail: string | null }[];
-        return {
-          snapshotId: head.snapshot_id,
-          digest: head.digest,
-          excluded: gapRows.map((g) => ({
-            domain: g.domain,
-            instrumentId: g.instrument_id,
-            reason: g.reason,
-            detail: g.detail,
-          })),
-        };
+    if (existing.length > 0) {
+      const selectedIds = selectedRevisionIds(db, revisionIds, domains, decisionAt, asOf);
+      for (const head of existing) {
+        const itemIds = itemCleanIds(head.snapshot_id, db);
+        // 输入全部不可见且快照记了 NO_REVISION/全域缺口 → 也视为同输入（空清单）
+          if (setsEqual(itemIds, selectedIds)) {
+          const gapRows = db
+            .prepare(
+              `SELECT domain, instrument_id, reason, detail FROM snapshot_gap WHERE snapshot_id = ?`,
+            )
+            .all(head.snapshot_id) as { domain: string; instrument_id: string | null; reason: SnapshotGapReason; detail: string | null }[];
+          return {
+            snapshotId: head.snapshot_id,
+            digest: head.digest,
+            excluded: gapRows.map((g) => ({
+              domain: g.domain,
+              instrumentId: g.instrument_id,
+              reason: g.reason,
+              detail: g.detail,
+            })),
+          };
+        }
       }
     }
   }
@@ -407,6 +411,58 @@ function visibleCleanIds(db: Database.Database, cleanId: number, decisionAt: str
   const day = marketDayOf(row.eventAt);
   if (day == null || day > asOf) return [];
   return [cleanId];
+}
+
+/**
+ * QA-B1 修复（导出供 scan.ts 复用同语义）：计算「主选择规则选中的修订集」——与冻结主流程同一选择语义
+ * （逐 domain×instrument 分组 → 点时可见 + eventAt ≤ asOf → 按 ingested 最新/
+ * 同刻 cleanId 最大选中；选中为隔离修订或冲突时该对不产生 item，与主流程一致）。
+ *
+ * 幂等比对口径 = 本函数输出（选中集），非「输入全部可见修订集」——多版修订下
+ * 全集≠选中集（每标的仅 1 行入选），拿全集比会恒不等 → 幂等永不命中（QA 终验 B1）。
+ *
+ * 隔离/冲突情形：选中者隔离或组内冲突 → 该 (domain, instrument) 对不出选中行
+ * （与主流程 gap 语义一致）；比对时以「空缺」参与集合比对，gap 情形同输入同样幂等。
+ */
+export function selectedRevisionIds(
+  db: Database.Database,
+  revisionIds: number[],
+  domains: string[],
+  decisionAt: string,
+  asOf: string,
+): number[] {
+  const loadCandidate = db.prepare(
+    `SELECT c.id AS cleanId, r.domain AS domain, r.instrument_id AS instrumentId,
+            r.event_at AS eventAt, r.published_at AS publishedAt, r.ingested_at AS ingestedAt,
+            c.isolated AS isolated
+     FROM clean_revision c JOIN raw_revision r ON r.id = c.raw_id
+     WHERE c.id = ?`,
+  );
+  const byKey = new Map<string, { cleanId: number; ingestedAt: string; isolated: number }[]>();
+  for (const id of revisionIds) {
+    const row = loadCandidate.get(id) as
+      | { cleanId: number; domain: string; instrumentId: string; eventAt: string | null; publishedAt: string | null; ingestedAt: string; isolated: number }
+      | undefined;
+    if (!row) continue;
+    if (!domains.includes(row.domain)) continue;
+    const k = `${row.domain}\u0000${row.instrumentId}`;
+    const list = byKey.get(k) ?? [];
+    list.push({ cleanId: row.cleanId, ingestedAt: row.ingestedAt, isolated: row.isolated });
+    byKey.set(k, list);
+  }
+  const selected: number[] = [];
+  for (const group of byKey.values()) {
+    // 可见性 + 有效区间（与主流程一致：max(publishedAt,ingestedAt) ≤ decisionAt 且 eventAt ≤ asOf）
+    const visible = group.filter((c) => notAfterDecision(c.ingestedAt, decisionAt));
+    if (visible.length === 0) continue;
+    const sorted = [...visible].sort((a, b) =>
+      a.ingestedAt === b.ingestedAt ? a.cleanId - b.cleanId : a.ingestedAt < b.ingestedAt ? -1 : 1,
+    );
+    const chosen = sorted[sorted.length - 1]!;
+    if (chosen.isolated === 1) continue; // 隔离选中 → 无 item（UNAVAILABLE_AT_TIME gap，主流程同语义）
+    selected.push(chosen.cleanId);
+  }
+  return selected.sort((a, b) => a - b);
 }
 
 /**
