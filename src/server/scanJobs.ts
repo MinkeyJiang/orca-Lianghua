@@ -227,19 +227,21 @@ export function buildRunKey(parts: {
  * 一次 scan 运行 → 每策略一个 job 行（事务内建齐）。
  * 同 runKey（六要素全同）已存在 → 返回既有 job（幂等：成功零命中只调度一次）。
  * snapshot 指纹入 runKey：数据面变化后重跑 = 新 runKey 新 job（不沿用）。
+ * T06-C ②：调用方可传 opts.snapshotId（runScan 冻结后的真 snapshotId，snap-* 格式）
+ * 取代运行时指纹；缺省仍用 snapshotFingerprint（t03b 直调路径不变）。
  */
 export function ensureJobsForRun(
   db: Database.Database,
   marketDate: string,
   strategies: BacktestStrategy[],
-  opts: { jobType?: string; traceId?: string; now?: string } = {},
+  opts: { jobType?: string; traceId?: string; now?: string; snapshotId?: string } = {},
 ): Map<BacktestStrategy, JobRow> {
   const now = opts.now ?? new Date().toISOString();
   const jobType = opts.jobType ?? JOB_TYPE_SCAN;
   ensureJobLedgerConstraints(db);
   const out = new Map<BacktestStrategy, JobRow>();
   const tx = db.transaction(() => {
-    const snapshotId = snapshotFingerprint(db, marketDate);
+    const snapshotId = opts.snapshotId ?? snapshotFingerprint(db, marketDate);
     const ruleDigest = riskRulesDigest(db);
     for (const strategy of strategies) {
       const rev = ensureStrategyRevision(db, strategy, now);

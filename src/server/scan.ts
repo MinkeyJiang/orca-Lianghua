@@ -39,6 +39,14 @@ import {
   appendScanResults,
   type JobRow,
 } from "./scanJobs.js";
+import {
+  freezeSnapshot,
+  pointInTimeQuery,
+  type SnapshotItemRow,
+  type SnapshotGapRow,
+  type FreezeSnapshotResult,
+} from "./snapshot/store.js";
+import { gateAdjustResearch, type GateDecision } from "./snapshot/events.js";
 import { HttpError } from "../shared/codes.js";
 
 export type { BacktestStrategy };
@@ -787,6 +795,137 @@ export interface RunScanSummary {
   jobIds?: number[];
   /** T03-B：追踪 traceId（透传到 job.trace_id） */
   traceId?: string;
+  /** T06-C ②：本次运行冻结（或复用）的真快照 id（job.snapshot_id 同源） */
+  snapshotId?: string;
+  /**
+   * T06-C ④：全 universe 复权研究被疑点事件封锁标记（EVENT_PENDING 透传源）。
+   * 仅当存在可交易标的且全部被 gateAdjustResearch 以同码阻断时为 true；
+   * 原价扫描照常完成（信号不因疑点清零，C06-2「原价可看」）；v2 受理层据此回 422。
+   */
+  adjustGateBlockedAll?: boolean;
+  /** T06-C ④：阻断时命中的理由码集合（如 ["EVENT_PENDING"]；多码并存时逐个收录） */
+  adjustGateCodes?: string[];
+}
+
+/** 表存在性（legacy 库安全：异常 = 表不存在） */
+function tableExists(db: Database.Database, name: string): boolean {
+  try {
+    const r = db.prepare(`SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name = ?`).get(name) as { n: number };
+    return r.n > 0;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * T06-C ②：判定前冻结点时快照（A06 接入运行链）。
+ * - 冻结口径：asOf=扫描日 + decisionAt=本次运行开始时刻 + universeId="scan" +
+ *   domains=[daily-kline,meta,factor] + revisionIds=当前 clean_revision 全集（存储层负责
+ *   可见性/隔离/冲突过滤——本函数不预筛，不虚造）；
+ * - 同 runKey 重试复用同快照（C06 幂等）：运行期内修订集未变 → 直接复用既有快照
+ *   （复用判定镜像 store 幂等规则：点时可见子集一致 + 快照头 asOf/universe 一致）。
+ *   修订集已变（真数据面变更）→ 冻结新快照（C06-1：D 后修订只进新快照）；
+ * - 失败降级不阻断扫描（legacy 库无 v13 表 / 任何冻结异常）：返回 null，job 回退运行时
+ *   指纹（T03-B 原语义保持），扫描照常（快照是留痕增强，不是扫描前置条件）。
+ */
+export function freezeSnapshotForScan(
+  db: Database.Database,
+  asOf: string,
+  decisionAt: string,
+  revisionIds: number[],
+): FreezeSnapshotResult | null {
+  // 复用判定：同 asOf+universe 的既有快照，其清单引用的修订集与本次点时可见子集一致
+  // → 同输入（C06 幂等，不重复冻结；不修改任何既有快照行——旧快照不可变）
+  const visibleIds = revisionIds
+    .filter((id) => revisionVisibleAt(db, id, decisionAt, asOf))
+    .sort((a, b) => a - b);
+  try {
+    const heads = db
+      .prepare(`SELECT snapshot_id FROM snapshot WHERE as_of = ? AND universe_id = 'scan' ORDER BY id DESC`)
+      .all(asOf) as { snapshot_id: string }[];
+    for (const head of heads) {
+      const itemIds = (
+        db
+          .prepare(`SELECT clean_revision_id FROM snapshot_item WHERE snapshot_id = ?`)
+          .all(head.snapshot_id) as { clean_revision_id: number | null }[]
+      )
+        .map((r) => r.clean_revision_id)
+        .filter((x): x is number => x != null)
+        .sort((a, b) => a - b);
+      if (itemIds.length === visibleIds.length && itemIds.every((id, i) => id === visibleIds[i])) {
+        const digest = db.prepare(`SELECT digest FROM snapshot WHERE snapshot_id = ?`).get(head.snapshot_id) as
+          | { digest: string }
+          | undefined;
+        const gaps = db
+          .prepare(`SELECT domain, instrument_id, reason, detail FROM snapshot_gap WHERE snapshot_id = ?`)
+          .all(head.snapshot_id) as { domain: string; instrument_id: string | null; reason: string; detail: string | null }[];
+        return {
+          snapshotId: head.snapshot_id,
+          digest: digest?.digest ?? "",
+          excluded: gaps.map((g) => ({
+            domain: g.domain,
+            instrumentId: g.instrument_id,
+            reason: g.reason as SnapshotGapRow["reason"],
+            detail: g.detail,
+          })),
+        };
+      }
+    }
+    return freezeSnapshot({ asOf, decisionAt, universeId: "scan", domains: ["daily-kline", "meta", "factor"], revisionIds, db });
+  } catch (err) {
+    console.warn(`[scan] 快照冻结失败（降级为无快照扫描，不阻断判定）：`, (err as Error).message ?? err);
+    return null;
+  }
+}
+
+/**
+ * T06-C ②～③：冻结清洗层载荷 payload_std → OHLCV（覆盖判定日窗口末根）。
+ * 严格口径：open/high/low/close 全为有限数才可用（缺任一 → live 六底，不冒充冻结可用）；
+ * payload 带日期时须与窗口末根（判定日）一致（旧载荷不覆盖新窗口）。
+ */
+function parseFrozenKlinePayload(
+  payloadStd: string | null,
+  lastDate: string,
+): { open: number; high: number; low: number; close: number; volume: number | null } | null {
+  if (payloadStd == null) return null;
+  try {
+    const p = JSON.parse(payloadStd) as Record<string, unknown>;
+    if (p.date != null && typeof p.date === "string" && p.date !== lastDate) return null;
+    const num = (v: unknown): number | null => {
+      const n = typeof v === "string" ? Number(v) : (v as number);
+      return typeof n === "number" && Number.isFinite(n) ? n : null;
+    };
+    const open = num(p.open);
+    const high = num(p.high);
+    const low = num(p.low);
+    const close = num(p.close);
+    if (open == null || high == null || low == null || close == null) return null;
+    return { open, high, low, close, volume: num(p.volume) };
+  } catch {
+    return null;
+  }
+}
+
+/** 修订行在 decisionAt 时点是否可见（镜像 store 可见性规则：max(publishedAt,ingestedAt) ≤ decisionAt 且 eventAt ≤ asOf） */
+function revisionVisibleAt(db: Database.Database, cleanId: number, decisionAt: string, asOf: string): boolean {
+  const row = db
+    .prepare(
+      `SELECT r.event_at AS eventAt, r.published_at AS publishedAt, r.ingested_at AS ingestedAt
+       FROM clean_revision c JOIN raw_revision r ON r.id = c.raw_id WHERE c.id = ?`,
+    )
+    .get(cleanId) as { eventAt: string | null; publishedAt: string | null; ingestedAt: string } | undefined;
+  if (!row) return false;
+  const notAfter = (ts: string | null): boolean => {
+    if (ts == null) return true;
+    const a = Date.parse(ts);
+    const b = Date.parse(decisionAt);
+    if (Number.isFinite(a) && Number.isFinite(b)) return a <= b;
+    return ts <= decisionAt;
+  };
+  if (!notAfter(row.ingestedAt)) return false;
+  if (!notAfter(row.publishedAt)) return false;
+  const day = row.eventAt == null ? null : (/^\d{4}-\d{2}-\d{2}/.exec(row.eventAt)?.[0] ?? null);
+  return day != null && day <= asOf;
 }
 
 /**
@@ -838,6 +977,22 @@ export function runScan(options: RunScanOptions = {}): RunScanSummary {
     }
   }
 
+  // 2b) T06-C ②：判定前冻结点时快照（asOf=扫描日 + decisionAt=本次运行开始时刻 +
+  // 当前 clean_revision 全集候选）。同 runKey 重试（修订集未变）复用同快照（J2）；
+  // 冻结失败降级为无快照扫描（legacy 库不阻断；job 回退运行时指纹，T03-B 原语义）。
+  // 同一运行内 decisionAt 单值：同轮内多策略/多阶段判定取数一致（同快照）。
+  const decisionAt = new Date().toISOString();
+  const revisionIds = (() => {
+    try {
+      return (db.prepare(`SELECT id FROM clean_revision ORDER BY id`).all() as { id: number }[]).map((r) => r.id);
+    } catch {
+      return []; // legacy 库无修订链表：候选空 → 快照清单零行全 gap（显式不虚造）
+    }
+  })();
+  const snap = freezeSnapshotForScan(db, date, decisionAt, revisionIds);
+  const snapshotId = snap?.snapshotId ?? null;
+  if (snap) say(`快照冻结：${snap.snapshotId}（digest=${snap.digest.slice(0, 12)}…，excluded=${snap.excluded.length}）`);
+
   // 3) 逐策略 × 逐股信号判定（params 一律来自 strategies 表 registry 当前快照）
   // P0-2 定稿：paused 策略仍参与扫描但只产出 exit/sell 信号（存量持仓离场义务，buy 丢弃、
   // 落库正常留痕）；active 全量产出不变；retired 不参与调度。
@@ -858,7 +1013,8 @@ export function runScan(options: RunScanOptions = {}): RunScanSummary {
   if (strategies.length > 0) {
     try {
       // T05-C：meta 域完全缺失且表内也无数据 → 无候选可出，job 显式 blocked（不静默空扫）
-      jobMap = ensureJobsForRun(db, date, strategies, { traceId: options.traceId });
+      // T06-C ②：snapshotId 可用时写真快照 id（runKey 五要素同步切快照 id）；null 回退运行时指纹
+      jobMap = ensureJobsForRun(db, date, strategies, { traceId: options.traceId, ...(snapshotId ? { snapshotId } : {}) });
       if (missingDomainReason && universe.length === 0) {
         const nowIso0 = new Date().toISOString();
         const workerId0 = `node-${process.pid}`;
@@ -882,6 +1038,38 @@ export function runScan(options: RunScanOptions = {}): RunScanSummary {
   );
   const klines = loadRecentKlines(db, maxWindow, scanWindowCutoff(date));
 
+  // 2c) T06-C ③：点时读取贯通——快照冻结版本优先，live 兑底。
+  // 冻结清单行（daily-kline 域）的 payload_std（OHLCV 载荷）覆盖对应标的判定日窗口末根：
+  // - 冻结版是真修订链上点时可见的清洗层行，优先于 live（快照后 K 线被篡改不影响判定，P1）；
+  // - 快照无该标的该域行（无修订/隔离/冲突/未来行）→ 保留 live 窗口（不虚造，P2 兑底），
+  //   判定照常（快照缺席不是扫描阻断理由，只留 reconstruction 语义缺口在快照面）；
+  // - payload 不可解析或缺关键字段 → 丢弃覆盖（live 兑底），不冒充冻结可用。
+  if (snapshotId) {
+    try {
+      const frozenRows = pointInTimeQuery({ snapshotId, db, domain: "daily-kline" });
+      for (const item of frozenRows) {
+        const window = klines.get(item.instrumentId);
+        if (!window || window.length === 0) continue; // live 无窗口（停牌）：无事可覆盖
+        const payload = parseFrozenKlinePayload(item.payloadStd, window[window.length - 1]!.date);
+        if (!payload) continue; // 载荷缺字段/日期不匹配 → live 兑底（不冒充）
+        window[window.length - 1] = {
+          ...window[window.length - 1]!,
+          open: payload.open,
+          high: payload.high,
+          low: payload.low,
+          close: payload.close,
+          volume: payload.volume ?? window[window.length - 1]!.volume,
+          source: "snapshot",
+          updatedAt: decisionAt,
+        };
+      }
+      if (frozenRows.length > 0) say(`点时覆盖：daily-kline 冻结行 ${frozenRows.length} 条（快照 ${snapshotId}）`);
+    } catch (err) {
+      // 点时读取失败不阻断扫描：live 兑底（快照读取是留痕增强）
+      console.warn(`[scan] 点时查询失败（live 兑底）：`, (err as Error).message ?? err);
+    }
+  }
+
   /** 待写入行：date + strategy + code + signal_json */
   const pending: { date: string; strategy: string; code: string; signal_json: string }[] = [];
   const now = new Date().toISOString();
@@ -904,6 +1092,75 @@ export function runScan(options: RunScanOptions = {}): RunScanSummary {
       eventsByStrategy.set(strategy, g);
     }
     return g;
+  };
+
+  // T06-C ④：不可用理由贯通——gateAdjustResearch（B 语义层）接进 scan 链路。
+  // 逐标的判定（每策略×标的共用同一 gate 结果，按 code 记忆），研究区间 = 评估窗口 [窗口首日, D]：
+  // - pending/suspected 事件覆盖窗口 → 复权相关判定 422 语义 blocked（EVENT_PENDING 留痕，不静默放行）；
+  // - 因子可用性按「扫描时点可得」口径（非隔离、event_at≤D、decisionAt 时可见的 factor 修订存在）：
+  //   判定链只做点时可得性，不做逐日覆盖研究口径（那是 B 层复权研究语义，非 scan 范围）——
+  //   因子域无可用行（隔离/缺失）→ UNAVAILABLE_AT_TIME blocked；因子齐备 → 放行（G2）；
+  // - 原价判定照常（gate.rawPriceAllowed 恒真）：blocked 事件只留痕不计数、不阻断信号产出（C06-2 原价可看，
+  //   计数对账 planned=excluded+evaluated+missing+failed 仍按评估口径平衡）；
+  // - 无事件账且修订链无 factor 域修订（legacy 库/未接事件账）→ 不误伤：gate 直接放行。
+  const adjustGateByCode = new Map<string, GateDecision>();
+  const gateCodesSeen = new Set<string>();
+  const adjustGateBlockedCodes = new Set<string>();
+  const adjustEvaluatedCodes = new Set<string>();
+  const factorAvailableMemo = new Map<string, boolean>();
+  /** 该标的在扫描时点是否有可用因子链（非隔离 + event_at≤扫描日 + decisionAt 时可见；按 code 记忆） */
+  const factorAvailableAt = (code: string): boolean => {
+    const memo = factorAvailableMemo.get(code);
+    if (memo != null) return memo;
+    let ok = false;
+    try {
+      const r = db
+        .prepare(
+          `SELECT COUNT(*) AS n FROM clean_revision c JOIN raw_revision r ON r.id = c.raw_id
+           WHERE r.domain = 'factor' AND r.instrument_id = ? AND c.isolated = 0 AND r.event_at <= ?`,
+        )
+        .get(code, date) as { n: number };
+      ok = r.n > 0;
+    } catch {
+      ok = false; // 修订链表缺失/查询异常：无可用因子链（不虚造可用）
+    }
+    factorAvailableMemo.set(code, ok);
+    return ok;
+  };
+  const adjustGateFor = (code: string, window: KlineRow[]): GateDecision | null => {
+    const cached = adjustGateByCode.get(code);
+    if (cached) return cached;
+    const hasLedger = tableExists(db, "event_ledger");
+    const hasFactorDomain = (() => {
+      try {
+        const r = db.prepare(`SELECT COUNT(*) AS n FROM raw_revision WHERE domain = 'factor'`).get() as { n: number };
+        return r.n > 0;
+      } catch {
+        return false; // legacy 库无修订链表：无 factor 域可查，不误伤
+      }
+    })();
+    if (!hasLedger && !hasFactorDomain) {
+      const d: GateDecision = { allowed: true, rawPriceAllowed: true, status: 200, code: null, reason: null, blockingEvents: [] };
+      adjustGateByCode.set(code, d);
+      return d;
+    }
+    const winStart = window.length > 0 ? window[0]!.date : date;
+    let decision: GateDecision;
+    try {
+      decision = gateAdjustResearch(db, {
+        instrumentId: code,
+        from: winStart,
+        to: date,
+        // 扫描链口径：因子可用性与遍历日无关（点时可得性，见上注）
+        hasFactorOn: () => (hasFactorDomain ? factorAvailableAt(code) : true),
+      });
+    } catch (err) {
+      // gate 参数异常（如非法日期）不阻断扫描：原价判定照常，异常仅记日志
+      console.warn(`[scan] 复权门禁异常（原价判定照常）：${code}`, (err as Error).message ?? err);
+      decision = { allowed: true, rawPriceAllowed: true, status: 200, code: null, reason: null, blockingEvents: [] };
+    }
+    adjustGateByCode.set(code, decision);
+    return decision;
   };
 
   for (const strategy of strategies) {
@@ -939,6 +1196,21 @@ export function runScan(options: RunScanOptions = {}): RunScanSummary {
           rawEventJson: null,
         });
         groupOf(strategy).evaluated += 1;
+        // T06-C ④：复权门禁（原价判定照常）：blocked 只留痕不计数不阻断信号产出（C06-2 原价可看，对账不膨胀）
+        const gate = adjustGateFor(meta.code, verdict.window);
+        if (gate && !gate.allowed && gate.code) {
+          gateCodesSeen.add(gate.code);
+          adjustGateBlockedCodes.add(meta.code);
+          groupOf(strategy).events.push({
+            code: meta.code,
+            eventType: "blocked",
+            outcome: "missing",
+            judgement: null,
+            reason: `${gate.code}：${gate.reason ?? "复权研究不可用"}`,
+            rawEventJson: null,
+          });
+        }
+        adjustEvaluatedCodes.add(meta.code);
         const signals = evaluateStockSignals(verdict.window, strategy, date, paramTable.get(strategy) ?? {});
         // P0-2：paused 策略只产出离场信号——buy 丢弃（显式日志，非静默），exit 原样落库留痕
         const visible = exitOnlySet.has(strategy)
@@ -1039,6 +1311,10 @@ export function runScan(options: RunScanOptions = {}): RunScanSummary {
     console.error("[scan] 信号跟踪登记失败（不影响扫描）：", (err as Error).message ?? err);
   }
 
+  // T06-C ④：全 universe 复权门禁封锁标记（v2 受理层 422 透传源）：
+  // 有可交易标的且全部在本次判定中被 gate 以同语义码阻断（原价扫描已完成留痕）。
+  const adjustGateBlockedAll = tradable.length > 0 && adjustEvaluatedCodes.size > 0
+    && [...adjustEvaluatedCodes].every((c) => adjustGateBlockedCodes.has(c));
   const summary: RunScanSummary = {
     date,
     strategies: [...strategies],
@@ -1051,6 +1327,8 @@ export function runScan(options: RunScanOptions = {}): RunScanSummary {
     ...(missingDCodes.size > 0 ? { missingD: missingDCodes.size } : {}),
     ...(warmupInsufficient > 0 ? { warmupInsufficient } : {}),
     ...(jobIds.length > 0 ? { jobIds } : {}),
+    ...(snapshotId ? { snapshotId } : {}),
+    ...(adjustGateBlockedAll ? { adjustGateBlockedAll: true, adjustGateCodes: [...gateCodesSeen] } : {}),
   };
   say(
     `扫描完成 ${date} 策略=[${summary.strategies.join(",")}] exitOnly=[${summary.exitOnly.join(",")}] ` +
