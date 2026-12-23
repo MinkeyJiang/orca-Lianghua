@@ -1,0 +1,37 @@
+✔ QA-B1R2 R1：rebuilt 回补输入——同输入三次冻结幂等（首冻 rebuilt 语义保持，QA 实测 heads 1→2→3） (4.9025ms)
+✔ QA-B1R2 R2：published 晚到——同输入三次冻结幂等（首冻零行+NO_REVISION，QA 实测 heads 1→2→3） (1.931125ms)
+✔ QA-B1R2 R3：未来事件日——同输入三次冻结幂等（首冻零行+NO_REVISION 不引用未来行，QA 实测 heads 1→2→3） (1.825459ms)
+✖ QA-B1R2 R4：open conflict 整组排除——同输入三次冻结幂等（首冻零行+CONFLICT，QA 实测 heads 1→2→3） (2.018959ms)
+✔ QA-B1R2 P5：API rebuilt 变体——同 body 二次 POST → 200 同 id、heads 不增（QA 实测 201/201） (20.330541ms)
+✔ QA-B1R2 SCAN：decisionAt 推进的重扫（同选中集）——真实 runScan 不新建快照头（承重墙 e2e） (13.193375ms)
+ℹ tests 6
+ℹ suites 0
+ℹ pass 5
+ℹ fail 1
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 134.425875
+
+✖ failing tests:
+
+test at tests/t06-qa-b1r2-idempotency.test.ts:203:1
+✖ QA-B1R2 R4：open conflict 整组排除——同输入三次冻结幂等（首冻零行+CONFLICT，QA 实测 heads 1→2→3） (2.018959ms)
+  AssertionError [ERR_ASSERTION]: open conflict → 清单零行（整组排除，不冒充可用）
+  
+  1 !== 0
+  
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/tests/t06-qa-b1r2-idempotency.test.ts:213:10)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19)
+      at Test.run (node:internal/test_runner/test:1512:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 1,
+    expected: 0,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
