@@ -1,0 +1,10 @@
+# P1 破坏：run 内快照重放路径摘除（回退读 registry 当前行）——预期复现用例红
+✖ P1 run 复现：改 registry 当前行（strategy_revision.params_json）后同 run 重放逐位不变 (2.918416ms)
+ℹ pass 10
+ℹ fail 1
+✖ failing tests:
+✖ P1 run 复现：改 registry 当前行（strategy_revision.params_json）后同 run 重放逐位不变 (2.918416ms)
+  AssertionError [ERR_ASSERTION]: 重放参数快照与原 run 一致（不回读 registry）
+# P1 恢复后（预期全绿）
+ℹ pass 11
+ℹ fail 0

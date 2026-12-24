@@ -1,0 +1,14 @@
+# P0 破坏：快照边界过滤摘除（date<=as_of 条件删除）——预期 P0 四用例红
+✖ P0 快照边界：快照之后新增的 K 线不可见（as_of 之后行不进回测） (6.193375ms)
+✖ P0 快照边界：decision_at 晚于 as_of 当日多根（日内决策时点）仍只认 as_of 边界 (2.687333ms)
+✖ P0 破坏测试：删除边界过滤（直接 SQL 注入未来行后重跑）→ 未来行必须仍被拒 (2.710583ms)
+✖ P0 A07 面：POST 受理后 run 落库的逐日序列止于 as_of（API 路径同锁） (2.48925ms)
+ℹ pass 7
+ℹ fail 4
+✖ failing tests:
+✖ P0 快照边界：快照之后新增的 K 线不可见（as_of 之后行不进回测） (6.193375ms)
+  AssertionError [ERR_ASSERTION]: 快照 as_of 之后新增的 K 线（99 元）不得进入回测（未来函数=0 容忍）
+✖ P0 快照边界：decision_at 晚于 as_of 当日多根（日内决策时点）仍只认 as_of 边界 (2.687333ms)
+# P0 恢复后（预期全绿）
+ℹ pass 11
+ℹ fail 0

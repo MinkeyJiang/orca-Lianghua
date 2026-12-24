@@ -1,5 +1,9 @@
 # S2-T07 交付报告：统一撮合引擎与 A07（execution-v1 + v16 迁移）
 
+> **Round 2（PM 复检修复，msg_1e9a63801427）**：三项必修（P0/P1/P1）已修复并附先红后绿+破坏证据，
+> 见「PM 复检修复（Round 2）」节与 t07r2-red-index.md；round2 全量 Node 606/601/0/5。
+> integration/s2@0796846（tag s2-t07-integrated）保留为待修基线；round2 修复在本工作分支新 commit。
+
 - 分支：`MinkeyJiang/s2-t07`（基 main@72a69f0 = tag s1-t0912-merged）
 - 任务书：v1.3 `/Users/minkey/.orca/bots/bot-7/scratch/t07-t08-taskbook.md` §2/§4/§5 + 批0 补充（批0-1 数据面）
 - 红线遵守：只动 T07 面（execution/ + v16 + A07 路由 + index 挂载/legacy 标签）；生产库只读（sha256 前后一致）；未合并 main；无新数据源；无数据虚造（黄金账本全 hermetic 合成 K 线）。
@@ -92,6 +96,42 @@
 3. **A07 422/400 信封**：executeRun 抛错的 code/status 在路由层映射为 v2 信封 `{ok:false,degraded:false,reason,code,data:null}`（全局 JSON handler 只回 `{error}` 无 code，A07 契约要求 code 字段）。
 4. **引擎 K 线读取不绑 getDb 单例**：直接用注入 db.prepare(kline_day)（hermetic 测试无单例打开）。
 5. **信号 reason 直通**：evaluator 信号带判定原因（均线金叉/死叉）写入 fill_event.reason；signalScript 用「脚本信号买入/离场」。
+
+## PM 复检修复（Round 2，msg_1e9a63801427）
+
+三项必修（P0 快照时点隔离 / P1 交易制度统一 / P1 run 复现性闭环）修复与证据（详见 t07r2-red-index.md）：
+
+### 1. P0 快照时点隔离
+- 修复：`assertReferences` 读 `snapshot.as_of`（engine.ts:180），`executeRun` kline_day 查询加
+  `AND date <= ?`（engine.ts:287）——as_of 为行情可见唯一边界，快照后新增行（应用层或直接 SQL）不可见。
+- 先红：t07r2-red-fixes.log R1-R4（99/77/50 元未来行泄漏 + 直接 SQL 注入后逐日数变化）。
+- 破坏：t07r2-break-p0-boundary.log（删边界条件 → P0 四用例全红 → 还原 → 11/11 绿）。
+
+### 2. P1 交易制度统一
+- 修复：T0_WHITELIST 移除 SZ159995（rules.ts；宽基 ETF 不属 T+0 回转），新增 W3_POOL_T_PLUS_1
+  固化 W3 池 14 只全 T+1；legacy（runBacktest.t0）与 execution-v1（T+1 全池）双路径同判。
+- 先红：t07r2-red-fixes.log R5-R7（SZ159995 判 T+0 + 14 只逐一核对）。
+- 破坏：t07r2-break-p1-t0-whitelist.log（SZ159995 回加白名单 → 双锁红 → 还原 → 绿）。
+
+### 3. P1 run 复现性闭环
+- 修复：ExecutionResult 新增 paramsJson（canonical）+ paramsDigest（SHA-256）；persistRun 落库
+  run.params_json（不再 NULL，routes.ts:199）；ExecutionInput.paramsJsonLocked = 历史 run 行快照为
+  重放唯一参数源（优先级：显式传参 > 锁定快照 > registry 当前行）。
+- 先红：t07r2-red-fixes.log R8-R11。
+- 破坏：t07r2-break-p1-params-lock.log（快照重放路径短路 → 重放受 registry 污染红）+
+  t07r2-break-p1-persist-null.log（回退写 NULL → A07 201 用例红）。R9 直接破坏测试：
+  UPDATE strategy_revision 当前行后带快照重放逐位一致、不带快照反证分叉（两路径行为差异可见）。
+
+### Round 2 全量数字
+
+| 项 | 结果 |
+| --- | --- |
+| tsc | 0 错 |
+| Node 全量 | 606 tests / 601 pass / 0 fail / 5 skip（round1 595/590 → 只增不减） |
+| pytest | 56 passed |
+| Playwright | ALL CHECKS PASSED（隔离库） |
+| v16 drill | RESULT=PASS（20/20） |
+| 生产库 | sha256 6cdb9bf5…980ffc 前后一致（零写入） |
 
 ## 遗留风险
 

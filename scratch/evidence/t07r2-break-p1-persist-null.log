@@ -1,0 +1,6 @@
+# P1 破坏：persistRun 回退写 NULL（快照不落库）——预期 DB 面闭环用例红
+✖ A07：POST /api/v2/backtests 201 → jobId+status=queued；GET 回读 run 头+fills+rejects+equity；404 未登记 (30.11825ms)
+ℹ pass 8
+ℹ fail 1
+✖ failing tests:
+✖ A07：POST /api/v2/backtests 201 → jobId+status=queued；GET 回读 run 头+fills+rejects+equity；404 未登记 (30.11825ms)
