@@ -14,7 +14,7 @@ import type Database from "better-sqlite3";
  */
 
 /** 当前 schema 目标版本（新增迁移时递增，并在 MIGRATIONS 追加对应步骤） */
-export const TARGET_SCHEMA_VERSION = 17;
+export const TARGET_SCHEMA_VERSION = 16;
 
 type MigrationStep = {
   version: number;
@@ -1062,7 +1062,11 @@ const v15: MigrationStep = {
  * v16：统一撮合引擎（S2-T07）——五张新表 + append-only DB 级触发器 + 种子三行。
  * 对照任务书 §2.1～§2.5（迁号 v16=T07 预分配，禁撞号）：
  * - run：回测执行头（snapshot/revision/cost/rules 四引用 + engine_id 硬区分双跑
- *   'legacy-zero-slippage' vs 'execution-v1'，A07 只读 execution-v1 run）；
+ *   'legacy-zero-slippage' vs 'execution-v1'，A07 只读 execution-v1 run）。
+ *   PM 三轮复检（msg_f2d014a80d27 阻塞 4）：run 表定义**一次到位**——params_digest
+ *   （P1 run 复现性）与 data_source/degraded_reason（P0 数据源 provenance 审计）
+ *   均在 v16 建表 DDL 内；任务书 v1.2 §1/§3.8/§6/§7 契约 T07=v16/T08=v17 禁越界，
+ *   v17 保留给 T08（round-3 的 v17 追加步已撤销）。
  * - fill_event：逐笔（UNIQUE(run_id,seq)；方向/价格/数量/费用/现金余额/拒绝原因）；
  * - equity：逐日净值（UNIQUE(run_id,day)）；
  * - cost_rule：成本规则版本行（etf-w3 / stock-default 种子两行，D08/D10 口径）——
@@ -1094,6 +1098,14 @@ const v16: MigrationStep = {
         code            TEXT,
         strategy        TEXT,
         params_json     TEXT,
+        -- P1 run 复现性（PM 二轮复检深化+三轮复检阻塞 4）：canonical 参数快照 digest
+        -- （SHA-256(canonical params_json)）——run 行可独立复验、重放前置校验依据。
+        -- 与 data_source/degraded_reason 一并在 v16 建表定义（一次到位，v17 留给 T08）。
+        params_digest   TEXT,
+        -- P0 数据源 provenance（PM 三轮复检阻塞 3）：frozen=冻结载荷消费 / live=活表显式降级；
+        -- degraded_reason=降级原因（冻结路径为 NULL）——GET/replay 信封与 POST 一致的持久化依据。
+        data_source     TEXT CHECK (data_source IS NULL OR data_source IN ('frozen', 'live')),
+        degraded_reason TEXT,
         initial_capital REAL    NOT NULL,
         final_equity    REAL,
         created_at      TEXT    NOT NULL
@@ -1211,27 +1223,8 @@ const v16: MigrationStep = {
   },
 };
 
-/**
- * v17：run 参数 digest 持久化（S2-T07 PM 二轮复检，msg_26809187f338 P1 run 复现性闭环深化）。
- * 选型说明（任务书允许实施者裁定并留痕）：v16 已随「待修基线」tag s2-t07-integrated
- * 发布——已建 v16 库不能重写历史步骤，故按「版本号只增不减」规范追加 v17，而非改写 v16。
- * - run.params_digest TEXT 可空列：SHA-256(canonical params_json)——run 行可独立复验、
- *   DB 重放（POST /api/v2/backtests/:id/replay）按 digest 校验参数快照未被篡改。
- * - 历史存量 run 行（params_json 非 NULL 但 digest NULL）不回填（append-only 账本不篡改）。
- * - 幂等：加列前查表结构（PRAGMA table_info），重复执行不报错不重复变更。
- * 事务：runMigrations 统一包事务，最后推进 user_version 16→17。
- */
-const v17: MigrationStep = {
-  version: 17,
-  name: "run-params-digest-v17",
-  up: (d) => {
-    const cols = (d.prepare("PRAGMA table_info(run)").all() as { name: string }[]).map((c) => c.name);
-    if (!cols.includes("params_digest")) d.exec("ALTER TABLE run ADD COLUMN params_digest TEXT;");
-  },
-};
-
 /** 按版本号升序排列的迁移步骤 */
-const MIGRATIONS: MigrationStep[] = [v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17];
+const MIGRATIONS: MigrationStep[] = [v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16];
 
 /**
  * 执行迁移：从 user_version 逐级推进到 TARGET_SCHEMA_VERSION。

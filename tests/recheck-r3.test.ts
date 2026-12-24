@@ -17,7 +17,8 @@
  *    （round-2 已把 SZ159995 移出 shared T0 白名单，故本组验证测试到位即绿；
  *    其先红证据由破坏变异日志 t07r3-break-p1-t0-whitelist.log 提供：白名单加回 → 全组红。）
  *
- * 3. P1 run 复现性闭环（深化）：①run 表增 params_digest 列（v17 迁移，版本只增不减）；
+ * 3. P1 run 复现性闭环（深化）：①run 表增 params_digest 列（v16 定义一次到位——round-4 修正：
+ *    T07 占用 v17 违反任务书冻结契约，v17 留给 T08）；
  *    ②DB 重放 POST /api/v2/backtests/:id/replay：读 run 行 params_json 重放，
  *    重放语义=历史复现——不回读 registry 当前值、不触发 VERSION_CHANGED 409；
  *    ③改 registry（行内 params_json + strategies.params_version）后重放逐位一致；
@@ -370,13 +371,15 @@ test("P1 重放（引擎面）：paramsJsonLocked 重放语义=历史复现—�
   }
 });
 
-test("P1 v17 schema：TARGET_SCHEMA_VERSION=17 只增不减；run 表含 params_digest 列；幂等复跑+16→17 增量推进", () => {
+test("P1 schema：TARGET_SCHEMA_VERSION=16（T07=v16 契约，v17 留给 T08）；run 表 v16 一次到位含 params_digest；幂等复跑+15→16 增量推进", () => {
   const db = freshMigratedDb();
   try {
-    assert.equal(TARGET_SCHEMA_VERSION, 17, "v17=T07 run 参数 digest 持久化（PM 二轮复检）；版本只增不减");
-    assert.equal(Number(db.pragma("user_version", { simple: true })), 17);
+    // PM 三轮复检（msg_f2d014a80d27 阻塞 4）：T07 占用 v17 违反任务书 v1.2 已冻结契约——
+    // round-3 的 v17 追加步撤销，params_digest/provenance 并入 v16 建表 DDL（一次到位）。
+    assert.equal(TARGET_SCHEMA_VERSION, 16, "任务书 v1.2 §1/§3.8/§6/§7：T07=v16/T08=v17 禁越界");
+    assert.equal(Number(db.pragma("user_version", { simple: true })), 16);
     const cols = (db.pragma("table_info(run)") as { name: string }[]).map((c) => c.name);
-    assert.ok(cols.includes("params_digest"), "run 表必须有 params_digest 列（v17）");
+    assert.ok(cols.includes("params_digest"), "run 表必须有 params_digest 列（v16 一次到位）");
     // 幂等复跑：schema 零变化
     const before = (db.prepare(`SELECT type,name,sql FROM sqlite_master ORDER BY name`).all() as unknown[]).map((r) => JSON.stringify(r)).join("\n");
     runMigrations(db);
@@ -385,14 +388,14 @@ test("P1 v17 schema：TARGET_SCHEMA_VERSION=17 只增不减；run 表含 params_
   } finally {
     db.close();
   }
-  // 增量推进：v16 中点 → 17
-  const t = makeTempDb("mig-v17-");
+  // 增量推进：v15 中点 → 16（不再有 v17）
+  const t = makeTempDb("mig-v16-");
   const d = openDbFile(t.file);
   try {
-    runMigrations(d, { targetVersion: 16 });
-    assert.equal(Number(d.pragma("user_version", { simple: true })), 16, "v16 中点库应为 16");
+    runMigrations(d, { targetVersion: 15 });
+    assert.equal(Number(d.pragma("user_version", { simple: true })), 15, "v15 中点库应为 15");
     runMigrations(d);
-    assert.equal(Number(d.pragma("user_version", { simple: true })), 17, "v16→v17 增量推进应成功");
+    assert.equal(Number(d.pragma("user_version", { simple: true })), 16, "v15→v16 增量推进应成功（目标 16）");
     const cols = (d.pragma("table_info(run)") as { name: string }[]).map((c) => c.name);
     assert.ok(cols.includes("params_digest"), "增量推进后 run 也有 params_digest");
   } finally {
@@ -510,13 +513,13 @@ test("P1 重放（DB 面）：run 行 params_digest 落库非 NULL；GET 返回 
     const createdBody = (await created.json()) as { data: { jobId: number } };
     const jobId = createdBody.data.jobId;
 
-    // DB 面：run 行 params_digest 落库（v17 列；persistRun 写入）
+    // DB 面：run 行 params_digest 落库（v16 一次到位列；persistRun 写入）
     const row = db.prepare(`SELECT params_json, params_digest FROM run WHERE id = ?`).get(jobId) as {
       params_json: string | null;
       params_digest: string | null;
     };
     assert.ok(row.params_json != null, "run.params_json 非 NULL");
-    assert.ok(row.params_digest != null, "run.params_digest 非 NULL（v17 列；persistRun 必须写入）");
+    assert.ok(row.params_digest != null, "run.params_digest 非 NULL（v16 列；persistRun 必须写入）");
     assert.equal(row.params_digest, sha256Hex(row.params_json!), "digest=SHA-256(canonical params_json) 可独立复验");
 
     // API 面：GET 返回参数快照 + digest

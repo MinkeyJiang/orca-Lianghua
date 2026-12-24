@@ -39,6 +39,8 @@ interface RunDbRow {
   strategy: string | null;
   params_json: string | null;
   params_digest: string | null;
+  data_source: string | null;
+  degraded_reason: string | null;
   initial_capital: number;
   final_equity: number | null;
   created_at: string;
@@ -164,10 +166,13 @@ export function createBacktestV2Router(deps: BacktestV2RouterDeps): Router {
     const equity = (
       db.prepare(`SELECT day, equity FROM equity WHERE run_id = ? ORDER BY day`).all(id) as { day: string; equity: number }[]
     ).map((e) => ({ day: e.day, equity: e.equity }));
+    // P0 provenance（PM 三轮复检阻塞 3）：GET degraded/reason 读 run 行持久化值（不再硬编码）——
+    // POST 201 degraded=true 的 run，GET 200 同样 degraded=true（审计信息不丢）。
+    const degraded = run.data_source === "live";
     res.json({
       ok: true,
-      degraded: false,
-      reason: null,
+      degraded,
+      reason: degraded ? (run.degraded_reason ?? `行情来自活表降级：${run.code ?? ""}`) : null,
       data: {
         id: run.id,
         snapshotId: run.snapshot_id,
@@ -184,6 +189,9 @@ export function createBacktestV2Router(deps: BacktestV2RouterDeps): Router {
         // P1 run 复现性（PM 二轮复检）：GET 必须返回参数快照 + digest——run 行可独立复验/重放
         paramsJson: run.params_json,
         paramsDigest: run.params_digest,
+        // P0 provenance（PM 三轮复检阻塞 3）：GET 与 POST/replay 同源——降级状态读 run 行持久化值
+        dataSource: run.data_source,
+        degradedReason: run.degraded_reason,
         fills,
         rejects: fills.filter((f) => f.rejectReason != null),
         equity,
@@ -274,10 +282,13 @@ export function createBacktestV2Router(deps: BacktestV2RouterDeps): Router {
   ).map((e) => ({ day: e.day, equity: e.equity }));
   const matches =
     canonicalJson(result.fills) === canonicalJson(origFills) && canonicalJson(result.equity) === canonicalJson(origEquity);
+  // P0 provenance（PM 三轮复检阻塞 3）：replay 信封与 GET 同源——降级状态读 run 行持久化值，
+  // 不再由重放现场 dataSource 推导（历史 run 的 provenance 不会随当前快照状态漂移）。
+  const degraded = run.data_source === "live";
   res.status(200).json({
     ok: true,
-    degraded: result.dataSource === "live",
-    reason: result.dataSource === "live" ? `行情来自活表降级（快照无该标的冻结清单）：${code}` : null,
+    degraded,
+    reason: degraded ? (run.degraded_reason ?? `行情来自活表降级：${code}`) : null,
     data: {
       runId: id,
       matches,
@@ -306,8 +317,8 @@ function persistRun(
   const tx = db.transaction(() => {
     const head = db
       .prepare(
-        `INSERT INTO run (snapshot_id, revision_id, cost_id, rules_id, engine_id, status, code, strategy, params_json, params_digest, initial_capital, final_equity, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO run (snapshot_id, revision_id, cost_id, rules_id, engine_id, status, code, strategy, params_json, params_digest, data_source, degraded_reason, initial_capital, final_equity, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         result.snapshotId,
@@ -321,8 +332,11 @@ function persistRun(
         // P1 run 复现性（PM 复检）：canonical 参数快照持久化（不再写 NULL）——
         // 后续读取/重放只认 run 内快照，不回读 registry（strategy_revision 行无 append-only 保障）
         result.paramsJson,
-        // v17（PM 二轮复检）：digest 同落库——run 行可独立复验，重放前置校验依据
+        // v16 一次到位（PM 三轮复检阻塞 4）：digest 同落库——run 行可独立复验，重放前置校验依据
         result.paramsDigest,
+        // P0 provenance（PM 三轮复检阻塞 3）：数据源/降级原因持久化——GET/replay 与 POST 一致的依据
+        result.dataSource,
+        result.degradedReason,
         initialCapital,
         result.finalEquity,
         createdAt,

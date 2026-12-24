@@ -22,6 +22,7 @@
  */
 
 import type Database from "better-sqlite3";
+import crypto from "node:crypto";
 import { createHash } from "node:crypto";
 import { createSignalEvaluator, isEtfCode, type BacktestStrategy } from "../backtest.js";
 import { pointInTimeQuery } from "../snapshot/store.js";
@@ -103,6 +104,8 @@ export interface ExecutionResult {
   dataSource: "frozen" | "live";
   /** P0 显式降级标记：dataSource="live"（活表兜底）时 true——不静默吞（PM：仅作显式降级兜底） */
   degraded: boolean;
+  /** P0 降级审计（PM 三轮复检阻塞 3）：降级原因（落库 run.degraded_reason；冻结路径 null） */
+  degradedReason: string | null;
   error?: string;
 }
 
@@ -301,19 +304,83 @@ export function executeRun(input: ExecutionInput): ExecutionResult {
   // D08 双检第二口径：总笔数 ≤16/月（固定契约值，不随快照 limit 缩放）；规则被快照禁用时一并放开
   const monthlyTotalCap = rules.max_monthly_trades?.enabled === false ? Number.POSITIVE_INFINITY : EXEC_MAX_MONTHLY_ROUNDS * 2;
 
-  // ---- K 线（P0 快照时点隔离，PM 二轮复检深化）：优先消费冻结载荷 ----
-  // 1) 冻结路径：pointInTimeQuery 读 snapshot_item（domain=daily-kline，instrument=code）
-  //    → clean_revision.payload_std（store.ts 点时语义已保证：ingested/published ≤ decision_at
-  //    且 event_at 市场日 ≤ as_of；同日更晚入库/事后改写活表均不影响冻结载荷）。
-  //    payload_std 约定：JSON 数组，逐行 {date, open, high, low, close, volume?}（整段日 K 序列）；
-  //    或单行 {date, open, high, low, close, volume?}（单根；与 scan.ts parseFrozenKlinePayload 同源）。
-  // 2) 降级路径：快照无该标的冻结清单（历史夹具/未冻结域）→ 显式降级读活表 kline_day
-  //    （date ≤ as_of），dataSource="live" + degraded=true（不静默，PM：活表仅作显式降级兜底）。
+  // ---- K 线（P0 快照时点隔离，PM 二轮复检深化+三轮复检阻塞 1/2）：严格冻结消费 ----
+  // 1) 严格主路径：pointInTimeQuery 读 snapshot_item（domain=daily-kline，instrument=code）→
+  //    clean_revision.payload_std。仅 reconstruction='actual' 可进主回测（PM 阻塞 1：
+  //    rebuilt=回补历史不冒充当时可用——rebuilt 清单拒绝执行，RECONSTRUCTION_ONLY 422，
+  //    不得静默降级活表（防回补数据经活表后门泄漏进「严格冻结」语义）。
+  //    payload_std 约定：JSON 数组逐行 {date, open, high, low, close, volume?}（整段日 K 序列）。
+  // 2) 完整性校验（PM 阻塞 2）：逐行复算 digest_partial（store.ts digestPartialOf 同口径：
+  //    cleanId+rawId+domain+instrument+eventAt+reconstruction+payload 的 canonical SHA-256）
+  //    + 快照头 digest 复算；被 SQL 篡改 → 409 SNAPSHOT_DIGEST_MISMATCH 拒绝（不返回旧结果）。
+  // 3) 降级路径：快照无该标的冻结清单（历史夹具/未冻结域）→ 显式降级读活表 kline_day
+  //    （date ≤ as_of），dataSource="live" + degraded=true（不静默）。
   let allRows: KlineDayRow[] = [];
   let dataSource: "frozen" | "live" = "live";
+  let degradedReason: string | null = null;
   const frozenItems = pointInTimeQuery({ snapshotId: input.snapshotId, db, domain: "daily-kline", instrumentId: input.code });
+  // PM 阻塞 1：rebuilt 清单拒绝执行（严格主路径只认 actual）
+  const rebuiltItem = frozenItems.find((it) => it.reconstruction === "rebuilt");
+  if (rebuiltItem) {
+    const e = new Error(
+      `RECONSTRUCTION_ONLY：snapshotId=${input.snapshotId} 下 ${input.code} 为回补历史（reconstruction=rebuilt，最早采集晚于判定时点）——不冒充当时可用，不进严格主回测`,
+    ) as Error & { code: string; status: number };
+    e.code = "RECONSTRUCTION_ONLY";
+    e.status = 422;
+    throw e;
+  }
+  // PM 阻塞 2：逐行完整性校验（复算 digest_partial；含 payload 本体）
+  if (frozenItems.length > 0) {
+    const partials: string[] = [];
+    for (const it of frozenItems) {
+      if (it.digestPartial == null) {
+        const e = new Error(
+          `SNAPSHOT_DIGEST_MISMATCH：snapshotId=${input.snapshotId} 下 ${input.code} 冻结行缺 digest_partial——完整性不可验，拒绝执行`,
+        ) as Error & { code: string; status: number };
+        e.code = "SNAPSHOT_DIGEST_MISMATCH";
+        e.status = 409;
+        throw e;
+      }
+      partials.push(it.digestPartial);
+    }
+    const headDigest = db.prepare(`SELECT digest FROM snapshot WHERE snapshot_id = ?`).get(input.snapshotId) as
+      | { digest: string }
+      | undefined;
+    const recomputed = createHash("sha256").update(canonicalJson([...partials].sort())).digest("hex");
+    if (headDigest && headDigest.digest !== recomputed) {
+      const e = new Error(
+        `SNAPSHOT_DIGEST_MISMATCH：snapshotId=${input.snapshotId} 冻结清单被篡改（头 digest ${headDigest.digest} ≠ 行摘要复算 ${recomputed}）——拒绝执行`,
+      ) as Error & { code: string; status: number };
+      e.code = "SNAPSHOT_DIGEST_MISMATCH";
+      e.status = 409;
+      throw e;
+    }
+  }
   for (const item of frozenItems) {
     if (item.payloadStd == null) continue;
+    // PM 阻塞 2：逐行 payload 级校验——digest_partial 复算必须与存储一致（篡改 payload_std 即失配）
+    const recomputedPartial = crypto
+      .createHash("sha256")
+      .update(
+        canonicalJson({
+          cleanRevisionId: item.cleanRevisionId,
+          rawRevisionId: item.rawRevisionId,
+          domain: item.domain,
+          instrumentId: item.instrumentId,
+          eventAt: item.eventAt,
+          reconstruction: item.reconstruction,
+          payload: item.payloadStd,
+        }),
+      )
+      .digest("hex");
+    if (item.digestPartial != null && recomputedPartial !== item.digestPartial) {
+      const e = new Error(
+        `SNAPSHOT_DIGEST_MISMATCH：snapshotId=${input.snapshotId} 下 ${input.code} 冻结载荷被篡改（digest_partial ${item.digestPartial} ≠ 复算 ${recomputedPartial}）——拒绝执行`,
+      ) as Error & { code: string; status: number };
+      e.code = "SNAPSHOT_DIGEST_MISMATCH";
+      e.status = 409;
+      throw e;
+    }
     let parsed: unknown;
     try {
       parsed = JSON.parse(item.payloadStd);
@@ -345,6 +412,7 @@ export function executeRun(input: ExecutionInput): ExecutionResult {
       .prepare(`SELECT code, date, open, high, low, close FROM kline_day WHERE code = ? AND date <= ? ORDER BY date ASC LIMIT ?`)
       .all(input.code, asOf, input.count ?? 250) as unknown as KlineDayRow[];
     dataSource = "live";
+    degradedReason = `行情来自活表降级（快照无该标的冻结清单）：${input.code}`;
   }
   // 冻结行按 date 排序去重（多 payload 段拼接时同日以先见为准；date ASC 引擎主循环依赖）
   if (dataSource === "frozen") {
@@ -369,7 +437,7 @@ export function executeRun(input: ExecutionInput): ExecutionResult {
   const byDate = new Map(allRows.map((r) => [r.date, r]));
   const dates = allRows.map((r) => r.date);
   const klineDateSet = new Set(dates); // 停牌顺延检测：有行日期全集
-  void dataSource; // 结果面引用（函数尾 return）
+  void degradedReason; // 结果面引用（函数尾 return）
 
   // ---- 信号源（确定性脚本 > 算法判定器） ----
   const evaluator = input.signalScript
@@ -588,6 +656,7 @@ export function executeRun(input: ExecutionInput): ExecutionResult {
     paramsDigest,
     dataSource,
     degraded: dataSource === "live",
+    degradedReason,
   };
 }
 
