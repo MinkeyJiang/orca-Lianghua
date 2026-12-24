@@ -139,17 +139,23 @@ function renderPositions() {
 
   const s = state.summary;
   if (s) {
-    $("#sum-mv").textContent = fmtMoney(s.totalMarketValue);
-    $("#sum-mv").innerHTML = `${fmtMoney(s.totalMarketValue)} <small>CNY等值（各币种原值合计）</small>`;
+    // T09（C09-1/C09-3）：全量未知 → 总市值/总盈亏显式未知（不冒充 0）；
+    // 现金未核 → 独立「现金未核」状态展示（PM 口径），不计入总权益权重。
+    const mvUnknown = s.totalMarketValue == null;
+    $("#sum-mv").textContent = mvUnknown ? "未知" : fmtMoney(s.totalMarketValue);
+    $("#sum-mv").innerHTML = mvUnknown
+      ? `未知 <small>（行情缺失，不冒充 0）</small>`
+      : `${fmtMoney(s.totalMarketValue)} <small>CNY等值（各币种原值合计）</small>`;
     $("#sum-cost").textContent = fmtMoney(s.totalCost);
-    $("#sum-pnl").textContent = signNum(s.totalPnl);
-    $("#sum-pnl").className = "value " + cls(s.totalPnl);
-    $("#sum-pnl-pct").textContent = s.totalPnlPercent ? fmtPctValue(s.totalPnlPercent) : "0.00%";
-    $("#sum-pnl-pct").className = "value " + cls(s.totalPnlPercent);
+    $("#sum-pnl").textContent = s.totalPnl == null ? "未知" : signNum(s.totalPnl);
+    $("#sum-pnl").className = "value muted";
+    $("#sum-pnl-pct").textContent = s.totalPnl == null ? "--" : s.totalPnlPercent ? fmtPctValue(s.totalPnlPercent) : "0.00%";
+    $("#sum-pnl-pct").className = "value " + (s.totalPnl == null ? "muted" : cls(s.totalPnlPercent));
     const miss = s.missingQuoteCodes || [];
+    const cashNote = `现金未核`;
     $("#positions-meta").textContent = miss.length
-      ? `（行情缺失：${miss.join("、")}）`
-      : `（${state.positions.length} 只）`;
+      ? `（行情缺失：${miss.join("、")} · ${cashNote}）`
+      : `（${state.positions.length} 只 · ${cashNote}）`;
   }
 }
 

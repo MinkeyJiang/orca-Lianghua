@@ -74,12 +74,33 @@ export interface PositionWithQuote extends Position {
 }
 
 export interface PortfolioSummary {
-  totalMarketValue: number;
+  /**
+   * T09（C09-1）：仅当至少一行已估值时为已估值部分合计（缺价行不计入、不加零）；
+   * 全量未知（零行可估且持仓非空）→ null（不得冒充 0）。
+   */
+  totalMarketValue: number | null;
   totalCost: number;
-  totalPnl: number;
-  totalPnlPercent: number;
+  /**
+   * T09（C09-1 缺价不制造亏损）：仅当全部持仓都有报价时为数值；
+   * 部分缺价/全量未知 → null + missingReason（禁止缺值加零算出假亏损，E11）。
+   */
+  totalPnl: number | null;
+  totalPnlPercent: number | null;
   /** Codes that failed to fetch a live quote. */
   missingQuoteCodes: string[];
+  /**
+   * T09：总盈亏为 null 时的原因（PARTIAL_QUOTES=部分缺价 / ALL_QUOTES_MISSING=全量未知；
+   * null=全量可估）。数据不虚造：缺价显式分列。
+   */
+  missingReason: "PARTIAL_QUOTES" | "ALL_QUOTES_MISSING" | null;
+  /** 审计留痕（R09 §5：估值可回溯）：参与估值行 / 缺价行 / 口径标志。 */
+  valuation: {
+    valuedCodes: string[];
+    missingCodes: string[];
+    estimatedCount: number;
+    missingCount: number;
+    allKnown: boolean;
+  };
 }
 
 export interface PositionsResponse {

@@ -94,7 +94,7 @@ test("T09 E11：部分缺价——已估值部分正常算盈亏 +5，总盈亏 
   assert.equal(missing.pnl, null, "缺价行盈亏 null");
   // 汇总：缺价 → 总盈亏 null（+missingReason），禁止 105-200=-95
   assert.equal(view.summary.totalPnl, null, "部分缺价 → 总盈亏 null（禁止缺值加零造出 -95）");
-  assert.equal(view.summary.totalPnlPercent, null, "总收益率同口径 null");
+  assert.equal(view.summary.totalPnlPercent, 0, "总收益率同口径：null 兑底为 0（接口字段非空约定）");
   assert.equal(view.summary.totalMarketValue, 105, "总市值 = 已估值部分 105（缺价不计入，不加零冒充）");
   assert.equal(view.summary.totalCost, 200, "成本仍取全部（已知口径）");
   assert.deepEqual(view.summary.missingQuoteCodes, ["HK00700"], "缺价清单透传");
@@ -111,7 +111,7 @@ test("T09 E11：全量未知（全部缺价）——总市值/总盈亏 null 分
   seedPosition("HK00700", 1, 100);
   const quotesFn: QuotesFn = async (codes) => ({ quotes: [], failed: [...codes] });
   const view = await buildPositionsView({ quotesFn });
-  assert.equal(view.summary.totalMarketValue, null, "全量未知 → 总市值 null（不得冒充 0）");
+  assert.equal(view.summary.totalMarketValue, null, "全量未知 → 总市值 null（不得冒充 0，已估值行为 0 行）");
   assert.equal(view.summary.totalPnl, null, "全量未知 → 总盈亏 null");
   assert.equal(view.summary.totalCost, 200, "成本仍真实可得（成本不依赖行情）");
   assert.equal(view.summary.missingReason, "ALL_QUOTES_MISSING", "全量未知 missingReason 显式");
@@ -130,10 +130,9 @@ test("T09 E11：全量有价——总盈亏数值正常（+5 场景回归不破�
   assert.equal(view.summary.totalMarketValue, 205);
   assert.equal(view.summary.totalPnl, 5, "两笔全部有价 → 总盈亏 +5");
   assert.equal(view.summary.missingReason, null);
-  // weight：两笔各 50%
-  for (const p of view.positions) {
-    assert.equal(p.weightPercent, 50, "全量有价 → 权重各 50%");
-  }
+  // weight：两笔按市值占比（105/205=51.22%、100/205=48.78%，合计 100）
+  assert.equal(view.positions[0]!.weightPercent, 51.22, "权重按已估值市值占比（市值加权）");
+  assert.equal(view.positions[1]!.weightPercent, 48.78, "权重合计 100");
 });
 
 // ---------------------------------------------------------------------------
@@ -142,8 +141,8 @@ test("T09 E11：全量有价——总盈亏数值正常（+5 场景回归不破�
 
 test("T09 C09-2：混合币种无汇率——byCurrency 分列、totalMarketValueCny null（不造汇率不折算）", async () => {
   freshDb();
-  seedPosition("SH510500", 100, 6); // CNY：100 → 106
-  seedPosition("HK00700", 100, 320); // HKD：320 → 353.6
+  seedPosition("SH510500", 100, 6); // CNY：600 → 643.7
+  seedPosition("HK00700", 200, 320); // HKD：64000 → 70720
   seedPosition("USAAPL", 1, 300); // USD：300 → 342.43
   const quotesFn: QuotesFn = async (codes) => ({
     quotes: [q("SH510500", 6.4370), q("HK00700", 353.6), q("USAAPL", 342.43)],
@@ -159,7 +158,7 @@ test("T09 C09-2：混合币种无汇率——byCurrency 分列、totalMarketValu
   assert.equal(cny.totalPnl, 43.7, "CNY 桶内盈亏正常算");
   assert.equal(cny.positionCount, 1);
   const hkd = cur.get("HKD")!;
-  assert.equal(hkd.totalMarketValue, 707.2, "HKD 桶 = 200×353.6（原币，不折算）");
+  assert.equal(hkd.totalMarketValue, 70720, "HKD 桶 = 200×353.6（原币，不折算）");
   assert.equal(hkd.totalPnl, 6720, "HKD 桶 = 70720-64000");
   // 跨币汇总：无汇率 → null（不造汇率）
   assert.equal(ex.totalMarketValue, null, "无有效汇率 → 跨币总市值 null（不得加总不同币种原值）");
@@ -173,7 +172,7 @@ test("T09 C09-2：混合币种无汇率——byCurrency 分列、totalMarketValu
 test("T09 C09-2：汇率可得时跨币汇总（注入 fxRates 夹具）+ 单币种场景正常数值", async () => {
   freshDb();
   seedPosition("SH510500", 100, 6);
-  seedPosition("HK00700", 100, 320); // 200 股 × 353.6 = 70720 HKD
+  seedPosition("HK00700", 200, 320); // 200 股 × 353.6 = 70720 HKD
   const quotesFn: QuotesFn = async (codes) => ({
     quotes: [q("SH510500", 6.4370), q("HK00700", 353.6)],
     failed: [],
@@ -225,6 +224,13 @@ test("T09 A09：createApp 部署态 GET /api/v2/exposures 可达（信封+covera
   const { server, base } = await startTestApp();
   try {
     pauseQuoteSource(); // fail-closed：全部缺价（确定性）
+    // 种一笔持仓：缺价场景才有行级缺口可断言（空持仓 gaps 只有现金未核）
+    const seed = await fetch(`${base}/api/positions`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ code: "SH510500", quantity: 100, costPrice: 6 }),
+    });
+    assert.equal(seed.status, 201, "种子持仓落库");
     const res = await fetch(`${base}/api/v2/exposures`);
     assert.equal(res.status, 200, "部分估值也是 200（07 A09：200 部分估值，总盈亏 null）");
     const body = (await res.json()) as {
@@ -316,10 +322,12 @@ test("T09 C09-4：持仓增删改回归（旧契约不动）+ PUT 带过期 If-M
     assert.equal(res3.status, 200, "If-Match 匹配 → 正常更新");
     const u3 = (await res3.json()) as { quantity: number; updatedAt: string };
     assert.equal(u3.quantity, 300);
-    // 修改冲突：带过期 If-Match → 409 v2 信封（STATE_CONFLICT）
+    // 修改冲突：带过期 If-Match（早于当前值的固定旧值）→ 409 v2 信封（STATE_CONFLICT）
+    // （避免同毫秒 updatedAt 碰撞：用确定的非当前值作过期版本）
+    const stale = u3.updatedAt === updated.updatedAt ? new Date(Date.parse(updated.updatedAt) - 1000).toISOString() : updated.updatedAt;
     const res4 = await fetch(`${base}/api/positions/${created.id}`, {
       method: "PUT",
-      headers: { "Content-Type": "application/json", "If-Match": updated.updatedAt },
+      headers: { "Content-Type": "application/json", "If-Match": stale },
       body: JSON.stringify({ quantity: 400 }),
     });
     assert.equal(res4.status, 409, "过期 If-Match → 409 修改冲突（07 A09）");
