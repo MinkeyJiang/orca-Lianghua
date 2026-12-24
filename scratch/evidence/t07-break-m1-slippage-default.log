@@ -1,0 +1,11 @@
+# M1 破坏：DEFAULT_SLIPPAGE_RATE 摘 import（改为字面量 0）——预期 守护5-1 红
+$ sed -i 's/export const DEFAULT_SLIPPAGE_RATE = SLIPPAGE_RATE;/...= 0 .../' src/server/execution/costs.ts
+✖ 守护 5-1：默认 import 接线锁——DEFAULT_SLIPPAGE_RATE≡backtestDefaults.SLIPPAGE_RATE=0.002（摘 import/改默认→红） (0.375625ms)
+ℹ pass 9
+ℹ fail 1
+✖ failing tests:
+✖ 守护 5-1：默认 import 接线锁——DEFAULT_SLIPPAGE_RATE≡backtestDefaults.SLIPPAGE_RATE=0.002（摘 import/改默认→红） (0.375625ms)
+  AssertionError [ERR_ASSERTION]: 引擎默认滑点必须 import 自 backtestDefaults
+# M1 恢复后（预期全绿）
+ℹ pass 10
+ℹ fail 0

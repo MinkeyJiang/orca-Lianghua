@@ -1,0 +1,13 @@
+# P1 破坏：SZ159995 重新加入 shared T0_WHITELIST——预期交易制度用例红
+✖ P1 交易制度：SZ159995（W3 池）legacy/shared 判 T+1（与 execution-v1 一致） (0.345084ms)
+✖ P1 交易制度：W3 池 14 只逐一核对——legacy t0 标记与 execution-v1 T+1 全一致 (2.333583ms)
+ℹ pass 9
+ℹ fail 2
+✖ failing tests:
+✖ P1 交易制度：SZ159995（W3 池）legacy/shared 判 T+1（与 execution-v1 一致） (0.345084ms)
+  AssertionError [ERR_ASSERTION]: W3 池 SZ159995 必须判 T+1（从 shared T0 白名单移除）
+✖ P1 交易制度：W3 池 14 只逐一核对——legacy t0 标记与 execution-v1 T+1 全一致 (2.333583ms)
+  AssertionError [ERR_ASSERTION]: W3 池 SZ159995 在 legacy/shared 必须判 T+1（isT0Instrument=false）——与 execution-v1 的 T+1 全池口径一致
+# P1 恢复后（预期全绿）
+ℹ pass 11
+ℹ fail 0

@@ -32,6 +32,7 @@ import { listRiskRules, updateRiskRule } from "./risk.js";
 import { createQualityRouter } from "./quality/routes.js";
 import { createSnapshotRouter } from "./snapshot/routes.js";
 import { createObservationRouter } from "./observation/routes.js";
+import { createBacktestV2Router } from "./execution/routes.js";
 import { buildWorkspace } from "./workspace.js";
 import { listTrackerRows, trackerSummary, trackingBatchQuery } from "./signal-tracker.js";
 import { latestPushMessage, listPushMessages, markPushRead, generateAndStorePush } from "./postclose.js";
@@ -82,6 +83,9 @@ export function createApp(
   // S1-T12（A12 PM 硬条件，T11 批2 挂载）：观察 router 挂载——/api/v2/observations 部署可达
   // （T12 报告 §4 两行步骤；挂载是接线不是改语义——红线：observation 引擎零改动）
   app.use(createObservationRouter({ db: getDb() }));
+
+  // S2-T07（A07）：统一撮合回测 router 挂载——/api/v2/backtests 部署可达（T05-B 教训：不挂载 = 404）
+  app.use(createBacktestV2Router({ db: getDb() }));
 
   const wrap =
     (fn: (req: Request, res: Response) => Promise<unknown>) =>
@@ -334,7 +338,9 @@ export function createApp(
       }
       const rows = getStoredKlines(norm.code, count);
       const result = runBacktest(rows, { ...body, code: norm.code, strategy, initialCapital });
-      res.json({ ...result, code: norm.code });
+      // §2.4 legacy 保留（S2 内不下线）：行为零改动（零滑点、无费用版本化），响应加标签字段；
+      // run 表双跑隔离靠 engine 字段硬区分（legacy run 不写 run 表——旧入口无成本版本化引用）。
+      res.json({ ...result, code: norm.code, legacy: true, engine: "legacy-zero-slippage" });
     }),
   );
 

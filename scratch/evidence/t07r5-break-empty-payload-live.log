@@ -1,0 +1,71 @@
+✔ R5-1 前置：同快照两条 actual 冻结行（SH510300+SH510050）——头 digest=整张清单摘要（store 语义在案） (5.825ms)
+✔ R5-1 P0：多标的同快照执行 SH510300——不得误判 SNAPSHOT_DIGEST_MISMATCH（头 digest=整清单复算） (6.490584ms)
+✔ R5-1 P0：多标的同快照执行 SH510050 同样通过（两标的互不干扰，W3 快照不被阻断） (2.913292ms)
+✔ R5-1 P0：多域快照（daily-kline+factor）单标的执行不被误判（域过滤后头 digest 仍整清单复算） (2.763792ms)
+✔ R5-1 直接破坏测试：多标的快照篡改其中非执行标的的载荷 → 执行标的仍必须拒绝（整清单校验不放松） (2.789125ms)
+✖ R5-2 P0：冻结清单存在但 payload_std=[] → fail-closed（UNAVAILABLE_AT_TIME），绝不 dataSource=live (3.240583ms)
+✖ R5-2 P0：载荷不可解析（非法 JSON）→ 同样 fail-closed 不得 live (2.74975ms)
+✖ R5-2 P0：载荷全非法行（缺 close 数值）→ fail-closed 不得 live (2.742209ms)
+✔ R5-2 对照：快照确无该标的冻结清单（frozenItems.length===0）→ 显式降级 live 保持不变 (2.385166ms)
+✔ R5-3 维持锁：单标的 actual 快照（round-3/4 夹具）执行照常 frozen（头 digest 口径修复零误伤） (2.689667ms)
+ℹ tests 10
+ℹ suites 0
+ℹ pass 7
+ℹ fail 3
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 103.038375
+
+✖ failing tests:
+
+test at tests/recheck-r5.test.ts:243:1
+✖ R5-2 P0：冻结清单存在但 payload_std=[] → fail-closed（UNAVAILABLE_AT_TIME），绝不 dataSource=live (3.240583ms)
+  AssertionError [ERR_ASSERTION]: Missing expected exception: 冻结清单存在但载荷为零行 → 必须 UNAVAILABLE_AT_TIME fail-closed（round-4 静默 live 此处红）
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/tests/recheck-r5.test.ts:253:12)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19)
+      at Test.run (node:internal/test_runner/test:1512:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: undefined,
+    operator: 'throws',
+    diff: 'simple'
+  }
+
+test at tests/recheck-r5.test.ts:266:1
+✖ R5-2 P0：载荷不可解析（非法 JSON）→ 同样 fail-closed 不得 live (2.74975ms)
+  AssertionError [ERR_ASSERTION]: Missing expected exception: 载荷不可解析 → UNAVAILABLE_AT_TIME（不静默 live）
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/tests/recheck-r5.test.ts:275:12)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19)
+      at Test.run (node:internal/test_runner/test:1512:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: undefined,
+    operator: 'throws',
+    diff: 'simple'
+  }
+
+test at tests/recheck-r5.test.ts:285:1
+✖ R5-2 P0：载荷全非法行（缺 close 数值）→ fail-closed 不得 live (2.742209ms)
+  AssertionError [ERR_ASSERTION]: Missing expected exception: 载荷全非法行（零可用行）→ UNAVAILABLE_AT_TIME（不静默 live）
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/tests/recheck-r5.test.ts:299:12)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19)
+      at Test.run (node:internal/test_runner/test:1512:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: undefined,
+    operator: 'throws',
+    diff: 'simple'
+  }

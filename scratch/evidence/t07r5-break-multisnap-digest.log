@@ -1,0 +1,65 @@
+✔ R5-1 前置：同快照两条 actual 冻结行（SH510300+SH510050）——头 digest=整张清单摘要（store 语义在案） (5.78625ms)
+✖ R5-1 P0：多标的同快照执行 SH510300——不得误判 SNAPSHOT_DIGEST_MISMATCH（头 digest=整清单复算） (3.262584ms)
+✖ R5-1 P0：多标的同快照执行 SH510050 同样通过（两标的互不干扰，W3 快照不被阻断） (2.721625ms)
+✖ R5-1 P0：多域快照（daily-kline+factor）单标的执行不被误判（域过滤后头 digest 仍整清单复算） (2.682917ms)
+✔ R5-1 直接破坏测试：多标的快照篡改其中非执行标的的载荷 → 执行标的仍必须拒绝（整清单校验不放松） (2.765041ms)
+✔ R5-2 P0：冻结清单存在但 payload_std=[] → fail-closed（UNAVAILABLE_AT_TIME），绝不 dataSource=live (2.687958ms)
+✔ R5-2 P0：载荷不可解析（非法 JSON）→ 同样 fail-closed 不得 live (2.785ms)
+✔ R5-2 P0：载荷全非法行（缺 close 数值）→ fail-closed 不得 live (2.697666ms)
+✔ R5-2 对照：快照确无该标的冻结清单（frozenItems.length===0）→ 显式降级 live 保持不变 (2.862833ms)
+✔ R5-3 维持锁：单标的 actual 快照（round-3/4 夹具）执行照常 frozen（头 digest 口径修复零误伤） (5.753708ms)
+ℹ tests 10
+ℹ suites 0
+ℹ pass 7
+ℹ fail 3
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 103.784334
+
+✖ failing tests:
+
+test at tests/recheck-r5.test.ts:135:1
+✖ R5-1 P0：多标的同快照执行 SH510300——不得误判 SNAPSHOT_DIGEST_MISMATCH（头 digest=整清单复算） (3.262584ms)
+  Error: SNAPSHOT_DIGEST_MISMATCH：snapshotId=snap-20260309-001 冻结清单被篡改（头 digest be0496fd56a4e727e2c0c10353bd71255842148dea09ef86d75ea286392af0cb ≠ 整清单行摘要复算 ac2aca0c14241fd79ee008cbc5e6726d1cbc762dce27529e7f325201441c24cb）——拒绝执行
+      at executeRun (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/src/server/execution/engine.ts:394:19)
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/tests/recheck-r5.test.ts:149:17)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19)
+      at Test.run (node:internal/test_runner/test:1512:12)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:358:3) {
+    code: 'SNAPSHOT_DIGEST_MISMATCH',
+    status: 409
+  }
+
+test at tests/recheck-r5.test.ts:158:1
+✖ R5-1 P0：多标的同快照执行 SH510050 同样通过（两标的互不干扰，W3 快照不被阻断） (2.721625ms)
+  Error: SNAPSHOT_DIGEST_MISMATCH：snapshotId=snap-20260309-001 冻结清单被篡改（头 digest be0496fd56a4e727e2c0c10353bd71255842148dea09ef86d75ea286392af0cb ≠ 整清单行摘要复算 799bae5469c66ca0df2db35ba211791228841ecb627b82e07f8caddd283c2b74）——拒绝执行
+      at executeRun (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/src/server/execution/engine.ts:394:19)
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/tests/recheck-r5.test.ts:170:17)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19)
+      at Test.run (node:internal/test_runner/test:1512:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    code: 'SNAPSHOT_DIGEST_MISMATCH',
+    status: 409
+  }
+
+test at tests/recheck-r5.test.ts:178:1
+✖ R5-1 P0：多域快照（daily-kline+factor）单标的执行不被误判（域过滤后头 digest 仍整清单复算） (2.682917ms)
+  Error: SNAPSHOT_DIGEST_MISMATCH：snapshotId=snap-20260309-001 冻结清单被篡改（头 digest b9f5b9ebe0e850ecc853b435fffc663ece4ce68fd6b39b5ef189ad7b2874d533 ≠ 整清单行摘要复算 ac2aca0c14241fd79ee008cbc5e6726d1cbc762dce27529e7f325201441c24cb）——拒绝执行
+      at executeRun (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/src/server/execution/engine.ts:394:19)
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/tests/recheck-r5.test.ts:191:17)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19)
+      at Test.run (node:internal/test_runner/test:1512:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    code: 'SNAPSHOT_DIGEST_MISMATCH',
+    status: 409
+  }

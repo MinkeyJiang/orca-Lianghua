@@ -1,0 +1,36 @@
+✔ R4-1 前置：跨日回补（ingested 03-10 > decision 03-09 15:00）冻结为 rebuilt+RECONSTRUCTION_ONLY（store 语义在案） (5.715916ms)
+✔ R4-1 P0：rebuilt 冻结不进严格主回测——拒绝（RECONSTRUCTION_ONLY 422）或显式降级，绝不 dataSource=frozen (3.219042ms)
+✔ R4-1 P0：actual 与 rebuilt 混合清单——主回测只消费 actual 行（rebuilt 行被排除） (6.518083ms)
+✖ R4-2 P0：直接 SQL 改被引用 clean_revision.payload_std → executeRun 必须拒绝（SNAPSHOT_DIGEST_MISMATCH），不返回旧结果 (3.405833ms)
+✔ R4-2 P0：未篡改快照 digest 校验零误伤（正常 actual 冻结路径照常执行） (2.833208ms)
+✔ R4-3 API 锁定：POST 降级 run（degraded=true）→ GET 同样 degraded=true + reason 非空（provenance 持久化） (60.654958ms)
+✔ R4-3 API 锁定：冻结 run GET degraded=false/dataSource=frozen；replay 信封与 GET 同源一致 (7.34525ms)
+✔ R4-4 schema：TARGET_SCHEMA_VERSION=16（v17 留给 T08 禁越界）；run 表 v16 定义一次到位（params_digest+data_source+degraded_reason） (7.31275ms)
+✔ R4-4 直改破坏测试：缺任一 provenance/digest 列的 v16 库 → 直接 SQL INSERT 缺列失败（DDL 一次到位证明） (2.548ms)
+ℹ tests 9
+ℹ suites 0
+ℹ pass 8
+ℹ fail 1
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 168.094042
+
+✖ failing tests:
+
+test at tests/recheck-r4.test.ts:235:1
+✖ R4-2 P0：直接 SQL 改被引用 clean_revision.payload_std → executeRun 必须拒绝（SNAPSHOT_DIGEST_MISMATCH），不返回旧结果 (3.405833ms)
+  AssertionError [ERR_ASSERTION]: Missing expected exception: 载荷被篡改后 executeRun 必须抛 SNAPSHOT_DIGEST_MISMATCH（返回变化结果=红）
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/tests/recheck-r4.test.ts:266:12)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19)
+      at Test.run (node:internal/test_runner/test:1512:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: undefined,
+    operator: 'throws',
+    diff: 'simple'
+  }

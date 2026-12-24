@@ -1,0 +1,10 @@
+# M2 破坏：§5-2 etfFirstLot 显式路由移除（统一用 stock_first_lot）——预期 守护5-2 红
+✖ 守护 5-2：stockFirstLot 异值（300）后 ETF 首笔仍=etfFirstLot=200（显式路由不复用 stockBuyMin） (2.783916ms)
+ℹ pass 9
+ℹ fail 1
+✖ failing tests:
+✖ 守护 5-2：stockFirstLot 异值（300）后 ETF 首笔仍=etfFirstLot=200（显式路由不复用 stockBuyMin） (2.783916ms)
+  AssertionError [ERR_ASSERTION]: ETF 首笔必须取 etf_first_lot=200（显式路由），不受 stockFirstLot=300 污染
+# M2 恢复后（预期全绿）
+ℹ pass 10
+ℹ fail 0

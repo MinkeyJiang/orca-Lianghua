@@ -1,0 +1,202 @@
+✖ P0 快照边界：快照之后新增的 K 线不可见（as_of 之后行不进回测） (12.103042ms)
+✖ P0 快照边界：decision_at 晚于 as_of 当日多根（日内决策时点）仍只认 as_of 边界 (2.705625ms)
+✖ P0 破坏测试：删除边界过滤（直接 SQL 注入未来行后重跑）→ 未来行必须仍被拒 (2.744625ms)
+✖ P0 A07 面：POST 受理后 run 落库的逐日序列止于 as_of（API 路径同锁） (2.789083ms)
+✖ P1 交易制度：SZ159995（W3 池）legacy/shared 判 T+1（与 execution-v1 一致） (0.057125ms)
+✖ P1 交易制度：W3 池 14 只逐一核对——legacy t0 标记与 execution-v1 T+1 全一致 (2.352083ms)
+✔ P1 交易制度：legacy 引擎对 T0 白名单外 ETF 强制 T+1（同日买卖拒），与 execution-v1 同语义 (2.486167ms)
+✖ P1 run 复现：persistRun 落库 params_json=canonical 快照（非 NULL）且 digest 可验 (2.388542ms)
+✖ P1 run 复现：改 registry 当前行（strategy_revision.params_json）后同 run 重放逐位不变 (2.406291ms)
+✖ P1 run 复现：run 行 params_json 落库可回读，digest 与 run 内快照一致（DB 面闭环） (2.405291ms)
+✖ P1 run 复现破坏测试：显式传参与 registry 当前值不同的两跑——重放只认 run 内快照口径 (2.357084ms)
+ℹ tests 11
+ℹ suites 0
+ℹ pass 1
+ℹ fail 10
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 142.257625
+
+✖ failing tests:
+
+test at tests/recheck-fixes.test.ts:52:1
+✖ P0 快照边界：快照之后新增的 K 线不可见（as_of 之后行不进回测） (12.103042ms)
+  AssertionError [ERR_ASSERTION]: 快照 as_of 之后新增的 K 线（99 元）不得进入回测（未来函数=0 容忍）
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/tests/recheck-fixes.test.ts:64:12)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.start (node:internal/test_runner/test:1307:17)
+      at startSubtestAfterBootstrap (node:internal/test_runner/harness:358:17) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }
+
+test at tests/recheck-fixes.test.ts:74:1
+✖ P0 快照边界：decision_at 晚于 as_of 当日多根（日内决策时点）仍只认 as_of 边界 (2.705625ms)
+  AssertionError [ERR_ASSERTION]: as_of=03-02 之后的 03-03 行（50 元）不可见：逐日序列不得越过边界
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/tests/recheck-fixes.test.ts:87:12)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19)
+      at Test.run (node:internal/test_runner/test:1512:12)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:358:3) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }
+
+test at tests/recheck-fixes.test.ts:93:1
+✖ P0 破坏测试：删除边界过滤（直接 SQL 注入未来行后重跑）→ 未来行必须仍被拒 (2.744625ms)
+  AssertionError [ERR_ASSERTION]: 直接 SQL 注入快照后行：重跑逐日数必须不变（边界过滤生效）——实现直接读全表时此处红
+  
+  6 !== 5
+  
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/tests/recheck-fixes.test.ts:107:12)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19)
+      at Test.run (node:internal/test_runner/test:1512:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 6,
+    expected: 5,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests/recheck-fixes.test.ts:114:1
+✖ P0 A07 面：POST 受理后 run 落库的逐日序列止于 as_of（API 路径同锁） (2.789083ms)
+  AssertionError [ERR_ASSERTION]: API 同引擎路径：逐日必须止于 as_of
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/tests/recheck-fixes.test.ts:124:12)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19)
+      at Test.run (node:internal/test_runner/test:1512:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }
+
+test at tests/recheck-fixes.test.ts:135:1
+✖ P1 交易制度：SZ159995（W3 池）legacy/shared 判 T+1（与 execution-v1 一致） (0.057125ms)
+  AssertionError [ERR_ASSERTION]: W3 池 SZ159995 必须判 T+1（从 shared T0 白名单移除）
+  
+  true !== false
+  
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/tests/recheck-fixes.test.ts:137:10)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19)
+      at Test.run (node:internal/test_runner/test:1512:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: true,
+    expected: false,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests/recheck-fixes.test.ts:140:1
+✖ P1 交易制度：W3 池 14 只逐一核对——legacy t0 标记与 execution-v1 T+1 全一致 (2.352083ms)
+  AssertionError [ERR_ASSERTION]: W3 池 SZ159995 在 legacy/shared 必须判 T+1（isT0Instrument=false）——与 execution-v1 的 T+1 全池口径一致
+  
+  true !== false
+  
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/tests/recheck-fixes.test.ts:148:14)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19)
+      at Test.run (node:internal/test_runner/test:1512:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: true,
+    expected: false,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests/recheck-fixes.test.ts:188:1
+✖ P1 run 复现：persistRun 落库 params_json=canonical 快照（非 NULL）且 digest 可验 (2.388542ms)
+  AssertionError [ERR_ASSERTION]: ExecutionResult 必须携带 canonical 参数快照（persistRun 落库用）
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/tests/recheck-fixes.test.ts:194:12)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19)
+      at Test.run (node:internal/test_runner/test:1512:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }
+
+test at tests/recheck-fixes.test.ts:204:1
+✖ P1 run 复现：改 registry 当前行（strategy_revision.params_json）后同 run 重放逐位不变 (2.406291ms)
+  AssertionError [ERR_ASSERTION]: fast=2/slow=3 应有金叉成交
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/tests/recheck-fixes.test.ts:214:12)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19)
+      at Test.run (node:internal/test_runner/test:1512:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }
+
+test at tests/recheck-fixes.test.ts:228:1
+✖ P1 run 复现：run 行 params_json 落库可回读，digest 与 run 内快照一致（DB 面闭环） (2.405291ms)
+  AssertionError [ERR_ASSERTION]: run.params_json 必须落 canonical 快照（非 NULL）
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/tests/recheck-fixes.test.ts:243:12)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19)
+      at Test.run (node:internal/test_runner/test:1512:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }
+
+test at tests/recheck-fixes.test.ts:251:1
+✖ P1 run 复现破坏测试：显式传参与 registry 当前值不同的两跑——重放只认 run 内快照口径 (2.357084ms)
+  SyntaxError [Error]: "undefined" is not valid JSON
+      at JSON.parse (<anonymous>)
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/tests/recheck-fixes.test.ts:259:25)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19)
+      at Test.run (node:internal/test_runner/test:1512:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7)

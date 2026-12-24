@@ -1,0 +1,226 @@
+✔ P0 冻结载荷：executeRun 消费 snapshot_item.payload_std——同日更晚入库行不改回测（直接破坏用例①） (10.068083ms)
+✔ P0 冻结载荷：原 kline_day 行被改写（UPDATE 全表 99 元）→ 冻结回测逐位不变（直接破坏用例②） (3.1965ms)
+✔ P0 降级兜底：snapshot 无冻结清单（仅活表夹具）→ 显式标记 dataSource=live + degraded=true（不静默） (2.691458ms)
+[api:error] SqliteError: table run has no column named data_source
+    at Database.prepare (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/node_modules/.pnpm/better-sqlite3@13.2.0/node_modules/better-sqlite3/lib/methods/wrappers.js:5:21)
+    at <anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/src/server/execution/routes.ts:319:8)
+    at sqliteTransaction (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/node_modules/.pnpm/better-sqlite3@13.2.0/node_modules/better-sqlite3/lib/methods/transaction.js:65:24)
+    at persistRun (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/src/server/execution/routes.ts:358:10)
+    at <anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/src/server/execution/routes.ts:127:19)
+    at Layer.handleRequest (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/node_modules/.pnpm/router@2.3.0/node_modules/router/lib/layer.js:169:33)
+    at next (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/node_modules/.pnpm/router@2.3.0/node_modules/router/lib/route.js:163:13)
+    at Route.dispatch (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/node_modules/.pnpm/router@2.3.0/node_modules/router/lib/route.js:123:3)
+    at handle (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/node_modules/.pnpm/router@2.3.0/node_modules/router/index.js:449:11)
+    at Layer.handleRequest (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/node_modules/.pnpm/router@2.3.0/node_modules/router/lib/layer.js:169:33) {
+  code: 'SQLITE_ERROR'
+}
+✖ P0 A07 面：冻结快照下 POST 两跑夹活表改写 → 两 run 结果逐位一致 + 信封非降级 (64.466875ms)
+✔ P1 legacy 真路径：runBacktest(rows, params).t0 —— SZ159995 判 T+1（t0=false），SH511010 阳性对照判 T+0 (0.460875ms)
+✔ P1 三路同判锁：W3 池 14 只 shared(isT0Instrument)/legacy(runBacktest.t0)/execution-v1(T+1 拒单) 同标的同制度 (4.61575ms)
+✔ P1 重放（引擎面）：paramsJsonLocked 重放语义=历史复现——registry 版本漂移不触发 VERSION_CHANGED 409 (2.896417ms)
+✔ P1 schema：TARGET_SCHEMA_VERSION=16（T07=v16 契约，v17 留给 T08）；run 表 v16 一次到位含 params_digest；幂等复跑+15→16 增量推进 (7.469209ms)
+[api:error] SqliteError: table run has no column named data_source
+    at Database.prepare (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/node_modules/.pnpm/better-sqlite3@13.2.0/node_modules/better-sqlite3/lib/methods/wrappers.js:5:21)
+    at <anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/src/server/execution/routes.ts:319:8)
+    at sqliteTransaction (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/node_modules/.pnpm/better-sqlite3@13.2.0/node_modules/better-sqlite3/lib/methods/transaction.js:65:24)
+    at persistRun (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/src/server/execution/routes.ts:358:10)
+    at <anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/src/server/execution/routes.ts:127:19)
+    at Layer.handleRequest (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/node_modules/.pnpm/router@2.3.0/node_modules/router/lib/layer.js:169:33)
+    at next (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/node_modules/.pnpm/router@2.3.0/node_modules/router/lib/route.js:163:13)
+    at Route.dispatch (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/node_modules/.pnpm/router@2.3.0/node_modules/router/lib/route.js:123:3)
+    at handle (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/node_modules/.pnpm/router@2.3.0/node_modules/router/index.js:449:11)
+    at Layer.handleRequest (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/node_modules/.pnpm/router@2.3.0/node_modules/router/lib/layer.js:169:33) {
+  code: 'SQLITE_ERROR'
+}
+✖ P1 重放（DB 面）：POST /:id/replay 改 registry 当前行+版本号后重放逐位复现（不受 409/当前 registry 影响） (7.89025ms)
+[api:error] SqliteError: table run has no column named data_source
+    at Database.prepare (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/node_modules/.pnpm/better-sqlite3@13.2.0/node_modules/better-sqlite3/lib/methods/wrappers.js:5:21)
+    at <anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/src/server/execution/routes.ts:319:8)
+    at sqliteTransaction (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/node_modules/.pnpm/better-sqlite3@13.2.0/node_modules/better-sqlite3/lib/methods/transaction.js:65:24)
+    at persistRun (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/src/server/execution/routes.ts:358:10)
+    at <anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/src/server/execution/routes.ts:127:19)
+    at Layer.handleRequest (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/node_modules/.pnpm/router@2.3.0/node_modules/router/lib/layer.js:169:33)
+    at next (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/node_modules/.pnpm/router@2.3.0/node_modules/router/lib/route.js:163:13)
+    at Route.dispatch (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/node_modules/.pnpm/router@2.3.0/node_modules/router/lib/route.js:123:3)
+    at handle (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/node_modules/.pnpm/router@2.3.0/node_modules/router/index.js:449:11)
+    at Layer.handleRequest (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/node_modules/.pnpm/router@2.3.0/node_modules/router/lib/layer.js:169:33) {
+  code: 'SQLITE_ERROR'
+}
+✖ P1 重放（DB 面）：run 行 params_digest 落库非 NULL；GET 返回 paramsJson+paramsDigest 与 run 行一致 (4.603833ms)
+✔ R4-1 前置：跨日回补（ingested 03-10 > decision 03-09 15:00）冻结为 rebuilt+RECONSTRUCTION_ONLY（store 语义在案） (6.174584ms)
+✔ R4-1 P0：rebuilt 冻结不进严格主回测——拒绝（RECONSTRUCTION_ONLY 422）或显式降级，绝不 dataSource=frozen (3.29575ms)
+✔ R4-1 P0：actual 与 rebuilt 混合清单——主回测只消费 actual 行（rebuilt 行被排除） (6.613833ms)
+✔ R4-2 P0：直接 SQL 改被引用 clean_revision.payload_std → executeRun 必须拒绝（SNAPSHOT_DIGEST_MISMATCH），不返回旧结果 (3.179958ms)
+✔ R4-2 P0：未篡改快照 digest 校验零误伤（正常 actual 冻结路径照常执行） (2.89175ms)
+[api:error] SqliteError: table run has no column named data_source
+    at Database.prepare (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/node_modules/.pnpm/better-sqlite3@13.2.0/node_modules/better-sqlite3/lib/methods/wrappers.js:5:21)
+    at <anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/src/server/execution/routes.ts:319:8)
+    at sqliteTransaction (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/node_modules/.pnpm/better-sqlite3@13.2.0/node_modules/better-sqlite3/lib/methods/transaction.js:65:24)
+    at persistRun (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/src/server/execution/routes.ts:358:10)
+    at <anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/src/server/execution/routes.ts:127:19)
+    at Layer.handleRequest (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/node_modules/.pnpm/router@2.3.0/node_modules/router/lib/layer.js:169:33)
+    at next (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/node_modules/.pnpm/router@2.3.0/node_modules/router/lib/route.js:163:13)
+    at Route.dispatch (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/node_modules/.pnpm/router@2.3.0/node_modules/router/lib/route.js:123:3)
+    at handle (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/node_modules/.pnpm/router@2.3.0/node_modules/router/index.js:449:11)
+    at Layer.handleRequest (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/node_modules/.pnpm/router@2.3.0/node_modules/router/lib/layer.js:169:33) {
+  code: 'SQLITE_ERROR'
+}
+✖ R4-3 API 锁定：POST 降级 run（degraded=true）→ GET 同样 degraded=true + reason 非空（provenance 持久化） (62.24725ms)
+[api:error] SqliteError: table run has no column named data_source
+    at Database.prepare (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/node_modules/.pnpm/better-sqlite3@13.2.0/node_modules/better-sqlite3/lib/methods/wrappers.js:5:21)
+    at <anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/src/server/execution/routes.ts:319:8)
+    at sqliteTransaction (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/node_modules/.pnpm/better-sqlite3@13.2.0/node_modules/better-sqlite3/lib/methods/transaction.js:65:24)
+    at persistRun (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/src/server/execution/routes.ts:358:10)
+    at <anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/src/server/execution/routes.ts:127:19)
+    at Layer.handleRequest (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/node_modules/.pnpm/router@2.3.0/node_modules/router/lib/layer.js:169:33)
+    at next (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/node_modules/.pnpm/router@2.3.0/node_modules/router/lib/route.js:163:13)
+    at Route.dispatch (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/node_modules/.pnpm/router@2.3.0/node_modules/router/lib/route.js:123:3)
+    at handle (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/node_modules/.pnpm/router@2.3.0/node_modules/router/index.js:449:11)
+    at Layer.handleRequest (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/node_modules/.pnpm/router@2.3.0/node_modules/router/lib/layer.js:169:33) {
+  code: 'SQLITE_ERROR'
+}
+✖ R4-3 API 锁定：冻结 run GET degraded=false/dataSource=frozen；replay 信封与 GET 同源一致 (6.65175ms)
+✖ R4-4 schema：TARGET_SCHEMA_VERSION=16（v17 留给 T08 禁越界）；run 表 v16 定义一次到位（params_digest+data_source+degraded_reason） (2.849833ms)
+✖ R4-4 直改破坏测试：缺任一 provenance/digest 列的 v16 库 → 直接 SQL INSERT 缺列失败（DDL 一次到位证明） (2.972958ms)
+ℹ tests 19
+ℹ suites 0
+ℹ pass 12
+ℹ fail 7
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 185.918708
+
+✖ failing tests:
+
+test at tests/recheck-r3.test.ts:229:1
+✖ P0 A07 面：冻结快照下 POST 两跑夹活表改写 → 两 run 结果逐位一致 + 信封非降级 (64.466875ms)
+  AssertionError [ERR_ASSERTION]: 首跑应 201，实际 500
+  
+  500 !== 201
+  
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/tests/recheck-r3.test.ts:263:12)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1454:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 500,
+    expected: 201,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests/recheck-r3.test.ts:452:1
+✖ P1 重放（DB 面）：POST /:id/replay 改 registry 当前行+版本号后重放逐位复现（不受 409/当前 registry 影响） (7.89025ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  500 !== 201
+  
+      at <anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/tests/recheck-r3.test.ts:464:12)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async withApp (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/tests/recheck-r3.test.ts:424:5)
+      at async TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/tests/recheck-r3.test.ts:453:3)
+      at async Test.run (node:internal/test_runner/test:1454:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 500,
+    expected: 201,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests/recheck-r3.test.ts:497:1
+✖ P1 重放（DB 面）：run 行 params_digest 落库非 NULL；GET 返回 paramsJson+paramsDigest 与 run 行一致 (4.603833ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  500 !== 201
+  
+      at <anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/tests/recheck-r3.test.ts:512:12)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async withApp (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/tests/recheck-r3.test.ts:424:5)
+      at async TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/tests/recheck-r3.test.ts:498:3)
+      at async Test.run (node:internal/test_runner/test:1454:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 500,
+    expected: 201,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests/recheck-r4.test.ts:349:1
+✖ R4-3 API 锁定：POST 降级 run（degraded=true）→ GET 同样 degraded=true + reason 非空（provenance 持久化） (62.24725ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  500 !== 201
+  
+      at <anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/tests/recheck-r4.test.ts:365:12)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async withApp (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/tests/recheck-r4.test.ts:321:5)
+      at async TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/tests/recheck-r4.test.ts:350:3)
+      at async Test.run (node:internal/test_runner/test:1454:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 500,
+    expected: 201,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests/recheck-r4.test.ts:394:1
+✖ R4-3 API 锁定：冻结 run GET degraded=false/dataSource=frozen；replay 信封与 GET 同源一致 (6.65175ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  500 !== 201
+  
+      at <anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/tests/recheck-r4.test.ts:418:12)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async withApp (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/tests/recheck-r4.test.ts:321:5)
+      at async TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/tests/recheck-r4.test.ts:395:3)
+      at async Test.run (node:internal/test_runner/test:1454:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 500,
+    expected: 201,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests/recheck-r4.test.ts:449:1
+✖ R4-4 schema：TARGET_SCHEMA_VERSION=16（v17 留给 T08 禁越界）；run 表 v16 定义一次到位（params_digest+data_source+degraded_reason） (2.849833ms)
+  AssertionError [ERR_ASSERTION]: run 表 v16 定义必须含 data_source（一次到位，v17 留给 T08）
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/tests/recheck-r4.test.ts:456:14)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19)
+      at Test.run (node:internal/test_runner/test:1512:12)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }
+
+test at tests/recheck-r4.test.ts:484:1
+✖ R4-4 直改破坏测试：缺任一 provenance/digest 列的 v16 库 → 直接 SQL INSERT 缺列失败（DDL 一次到位证明） (2.972958ms)
+  Error [SqliteError]: table run has no column named data_source
+      at Database.prepare (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/node_modules/.pnpm/better-sqlite3@13.2.0/node_modules/better-sqlite3/lib/methods/wrappers.js:5:21)
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/tests/recheck-r4.test.ts:489:8)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19)
+      at Test.run (node:internal/test_runner/test:1512:12)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    code: 'SQLITE_ERROR'
+  }

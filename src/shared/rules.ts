@@ -105,13 +105,23 @@ export const T0_WHITELIST: ReadonlySet<string> = new Set([
   "SZ159969", "SZ159970", "SZ159971", "SZ159972", "SZ159973", "SZ159975", "SZ159977",
   "SZ159979", "SZ159980", "SZ159981", "SZ159982", "SZ159983", "SZ159984", "SZ159985",
   "SZ159986", "SZ159987", "SZ159988", "SZ159989", "SZ159990", "SZ159991", "SZ159992",
-  "SZ159993", "SZ159994", "SZ159995", "SZ159996", "SZ159997", "SZ159998", "SZ159999",
+  "SZ159993", "SZ159994", "SZ159996", "SZ159997", "SZ159998", "SZ159999",
 ]);
 
 /** 判断某 A 股市场代码是否为 T+0 品种（债券/货币/黄金/跨境 ETF）。 */
 export function isT0Instrument(code: string): boolean {
   return T0_WHITELIST.has(code.toUpperCase());
 }
+
+/**
+ * W3 池（S2 统一撮合池，批0）：14 只全部按 T+1 执行——与 execution-v1 的 T+1 口径一致。
+ * PM 复检（msg_1e9a63801427 P1）：SZ159995 曾在本白名单判 T+0，与 W3 池/execution-v1 冲突，
+ * 已移除（宽基/行业 ETF 不属 T+0 回转品种）；同标的不得在两条路径判成不同交易制度。
+ */
+export const W3_POOL_T_PLUS_1: ReadonlySet<string> = new Set([
+  "SH510300", "SH510050", "SH510310", "SZ159901", "SZ159919", "SZ159922", "SH512690",
+  "SH512800", "SH512480", "SH512170", "SH512760", "SZ159995", "SH512000", "SZ159928",
+]);
 
 const A_SHARE_PREFIX_RE = /^(?:S[HZ]|BJ)/;
 

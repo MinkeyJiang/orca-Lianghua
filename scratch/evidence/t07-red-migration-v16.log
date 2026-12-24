@@ -1,0 +1,178 @@
+✖ v16 迁移：目标版本 16，五张新表字段齐全（run/fill_event/equity/cost_rule/rules_version） (5.392208ms)
+✖ v16 迁移：UNIQUE(run_id,seq) / UNIQUE(run_id,day) / engine_id CHECK 执行语义 (2.340916ms)
+✖ v16 迁移：cost_rule/rules_version append-only 触发器四枚齐全（BEFORE UPDATE/DELETE） (2.52425ms)
+✖ v16 种子：cost_rule 两行 etf-w3/stock-default，D08 口径逐项核对 (2.189041ms)
+✖ v16 种子：rules_version 一行 = risk_rules 六规则 canonical 快照 + digest=SHA-256(canonical) (2.103583ms)
+✖ v16 迁移：幂等复跑零变化（重复 runMigrations 不报错不重复变更） (2.162458ms)
+✖ v16 迁移：中途失败原子回滚（v14 断言模式：DDL+版本推进同事务） (3.839417ms)
+✖ 破坏①：直接 SQL UPDATE cost_rule 种子行 → 触发器 ABORT 必红 (2.168583ms)
+✖ 破坏②：直接 SQL DELETE rules_version 行 → 触发器 ABORT 必红 (2.061ms)
+✖ 破坏③④准备：INSERT 新版本行可行（新 id），旧行原值不动 (2.044333ms)
+ℹ tests 10
+ℹ suites 0
+ℹ pass 0
+ℹ fail 10
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 82.21775
+
+✖ failing tests:
+
+test at tests/migration-v16.test.ts:47:1
+✖ v16 迁移：目标版本 16，五张新表字段齐全（run/fill_event/equity/cost_rule/rules_version） (5.392208ms)
+  AssertionError [ERR_ASSERTION]: T07：v16 预分配（任务书 §1，禁撞号）
+  
+  15 !== 16
+  
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/tests/migration-v16.test.ts:50:12)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.start (node:internal/test_runner/test:1307:17)
+      at startSubtestAfterBootstrap (node:internal/test_runner/harness:358:17) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 15,
+    expected: 16,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests/migration-v16.test.ts:86:1
+✖ v16 迁移：UNIQUE(run_id,seq) / UNIQUE(run_id,day) / engine_id CHECK 执行语义 (2.340916ms)
+  Error [SqliteError]: no such table: run
+      at Database.exec (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/node_modules/.pnpm/better-sqlite3@13.2.0/node_modules/better-sqlite3/lib/methods/wrappers.js:9:14)
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/tests/migration-v16.test.ts:90:7)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19)
+      at Test.run (node:internal/test_runner/test:1512:12)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:358:3) {
+    code: 'SQLITE_ERROR'
+  }
+
+test at tests/migration-v16.test.ts:116:1
+✖ v16 迁移：cost_rule/rules_version append-only 触发器四枚齐全（BEFORE UPDATE/DELETE） (2.52425ms)
+  AssertionError [ERR_ASSERTION]: 应有 append-only 触发器 cost_rule_no_update（DB 级强制，不接受应用层二选一）
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/tests/migration-v16.test.ts:122:14)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19)
+      at Test.run (node:internal/test_runner/test:1512:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }
+
+test at tests/migration-v16.test.ts:136:1
+✖ v16 种子：cost_rule 两行 etf-w3/stock-default，D08 口径逐项核对 (2.189041ms)
+  Error [SqliteError]: no such table: cost_rule
+      at Database.prepare (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/node_modules/.pnpm/better-sqlite3@13.2.0/node_modules/better-sqlite3/lib/methods/wrappers.js:5:21)
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/tests/migration-v16.test.ts:139:19)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19)
+      at Test.run (node:internal/test_runner/test:1512:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    code: 'SQLITE_ERROR'
+  }
+
+test at tests/migration-v16.test.ts:158:1
+✖ v16 种子：rules_version 一行 = risk_rules 六规则 canonical 快照 + digest=SHA-256(canonical) (2.103583ms)
+  Error [SqliteError]: no such table: rules_version
+      at Database.prepare (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/node_modules/.pnpm/better-sqlite3@13.2.0/node_modules/better-sqlite3/lib/methods/wrappers.js:5:21)
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/tests/migration-v16.test.ts:161:20)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19)
+      at Test.run (node:internal/test_runner/test:1512:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    code: 'SQLITE_ERROR'
+  }
+
+test at tests/migration-v16.test.ts:188:1
+✖ v16 迁移：幂等复跑零变化（重复 runMigrations 不报错不重复变更） (2.162458ms)
+  Error [SqliteError]: no such table: cost_rule
+      at Database.prepare (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/node_modules/.pnpm/better-sqlite3@13.2.0/node_modules/better-sqlite3/lib/methods/wrappers.js:5:21)
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/tests/migration-v16.test.ts:192:27)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19)
+      at Test.run (node:internal/test_runner/test:1512:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    code: 'SQLITE_ERROR'
+  }
+
+test at tests/migration-v16.test.ts:203:1
+✖ v16 迁移：中途失败原子回滚（v14 断言模式：DDL+版本推进同事务） (3.839417ms)
+  AssertionError [ERR_ASSERTION]: v15→v16 增量推进应成功
+  
+  15 !== 16
+  
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/tests/migration-v16.test.ts:211:12)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19)
+      at Test.run (node:internal/test_runner/test:1512:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 15,
+    expected: 16,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests/migration-v16.test.ts:225:1
+✖ 破坏①：直接 SQL UPDATE cost_rule 种子行 → 触发器 ABORT 必红 (2.168583ms)
+  Error [SqliteError]: no such table: cost_rule
+      at Database.prepare (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/node_modules/.pnpm/better-sqlite3@13.2.0/node_modules/better-sqlite3/lib/methods/wrappers.js:5:21)
+      at seededCostRuleId (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/tests/execution-helpers.ts:61:16)
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/tests/migration-v16.test.ts:228:16)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19)
+      at Test.run (node:internal/test_runner/test:1512:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    code: 'SQLITE_ERROR'
+  }
+
+test at tests/migration-v16.test.ts:239:1
+✖ 破坏②：直接 SQL DELETE rules_version 行 → 触发器 ABORT 必红 (2.061ms)
+  Error [SqliteError]: no such table: rules_version
+      at Database.prepare (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/node_modules/.pnpm/better-sqlite3@13.2.0/node_modules/better-sqlite3/lib/methods/wrappers.js:5:21)
+      at seededRulesVersionId (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/tests/execution-helpers.ts:66:16)
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/tests/migration-v16.test.ts:242:16)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19)
+      at Test.run (node:internal/test_runner/test:1512:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    code: 'SQLITE_ERROR'
+  }
+
+test at tests/migration-v16.test.ts:260:1
+✖ 破坏③④准备：INSERT 新版本行可行（新 id），旧行原值不动 (2.044333ms)
+  Error [SqliteError]: no such table: cost_rule
+      at Database.prepare (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/node_modules/.pnpm/better-sqlite3@13.2.0/node_modules/better-sqlite3/lib/methods/wrappers.js:5:21)
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/tests/migration-v16.test.ts:263:22)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19)
+      at Test.run (node:internal/test_runner/test:1512:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    code: 'SQLITE_ERROR'
+  }

@@ -1,0 +1,101 @@
+✖ 版本化：旧 run 重放结果在 INSERT 新 cost_rule/rules_version 行后逐位一致（不被新行污染） (5.317709ms)
+✖ 版本化：新 run 引用新 costId → 成交价反映新滑点 40bp（10 元买 10.04，与主判定 10.02 区分） (2.471542ms)
+✖ 回读守护：rules_version.canonical_rules_json 快照驱动（改 risk_rules 当前表不影响旧 run 重放） (2.318042ms)
+✖ 版本化：costId/rulesId 不存在 → 400 语义拒绝（executeRun 前置校验） (2.533375ms)
+✖ 同版本判定器：params 只读 revisionId 锁定的 params_json 快照（registry 改参不影响旧判定） (2.788792ms)
+ℹ tests 5
+ℹ suites 0
+ℹ pass 0
+ℹ fail 5
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 72.998459
+
+✖ failing tests:
+
+test at tests/execution-versioning.test.ts:44:1
+✖ 版本化：旧 run 重放结果在 INSERT 新 cost_rule/rules_version 行后逐位一致（不被新行污染） (5.317709ms)
+  Error [SqliteError]: UNIQUE constraint failed: strategy_revision.name, strategy_revision.params_version
+      at seedRevision (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/tests/execution-helpers.ts:122:6)
+      at input (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/tests/execution-versioning.test.ts:27:17)
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/tests/execution-versioning.test.ts:49:26)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.start (node:internal/test_runner/test:1307:17)
+      at startSubtestAfterBootstrap (node:internal/test_runner/harness:358:17) {
+    code: 'SQLITE_CONSTRAINT_UNIQUE'
+  }
+
+test at tests/execution-versioning.test.ts:64:1
+✖ 版本化：新 run 引用新 costId → 成交价反映新滑点 40bp（10 元买 10.04，与主判定 10.02 区分） (2.471542ms)
+  Error [SqliteError]: no such table: cost_rule
+      at Database.prepare (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/node_modules/.pnpm/better-sqlite3@13.2.0/node_modules/better-sqlite3/lib/methods/wrappers.js:5:21)
+      at insertCostRule (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/tests/execution-helpers.ts:85:6)
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/tests/execution-versioning.test.ts:69:23)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19)
+      at Test.run (node:internal/test_runner/test:1512:12)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:358:3) {
+    code: 'SQLITE_ERROR'
+  }
+
+test at tests/execution-versioning.test.ts:79:1
+✖ 回读守护：rules_version.canonical_rules_json 快照驱动（改 risk_rules 当前表不影响旧 run 重放） (2.318042ms)
+  Error [SqliteError]: UNIQUE constraint failed: strategy_revision.name, strategy_revision.params_version
+      at seedRevision (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/tests/execution-helpers.ts:122:6)
+      at input (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/tests/execution-versioning.test.ts:27:17)
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/tests/execution-versioning.test.ts:84:26)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19)
+      at Test.run (node:internal/test_runner/test:1512:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    code: 'SQLITE_CONSTRAINT_UNIQUE'
+  }
+
+test at tests/execution-versioning.test.ts:104:1
+✖ 版本化：costId/rulesId 不存在 → 400 语义拒绝（executeRun 前置校验） (2.533375ms)
+  AssertionError [ERR_ASSERTION]: costId 不存在必须拒绝
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/tests/execution-versioning.test.ts:107:12)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19)
+      at Test.run (node:internal/test_runner/test:1512:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: SqliteError: UNIQUE constraint failed: strategy_revision.name, strategy_revision.params_version
+        at seedRevision (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/tests/execution-helpers.ts:122:6)
+        at input (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/tests/execution-versioning.test.ts:27:17)
+        at <anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/tests/execution-versioning.test.ts:107:36)
+        at getActual (node:assert:580:5)
+        at strict.throws (node:assert:728:24)
+        at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/tests/execution-versioning.test.ts:107:12)
+        at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+        at Test.run (node:internal/test_runner/test:1447:25)
+        at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+        at Test.postRun (node:internal/test_runner/test:1587:19),
+    expected: /cost_rule/i,
+    operator: 'throws',
+    diff: 'simple'
+  }
+
+test at tests/execution-versioning.test.ts:121:1
+✖ 同版本判定器：params 只读 revisionId 锁定的 params_json 快照（registry 改参不影响旧判定） (2.788792ms)
+  Error [SqliteError]: UNIQUE constraint failed: strategy_revision.name, strategy_revision.params_version
+      at seedRevision (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/tests/execution-helpers.ts:122:6)
+      at input (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/tests/execution-versioning.test.ts:27:17)
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/tests/execution-versioning.test.ts:130:26)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19)
+      at Test.run (node:internal/test_runner/test:1512:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    code: 'SQLITE_CONSTRAINT_UNIQUE'
+  }

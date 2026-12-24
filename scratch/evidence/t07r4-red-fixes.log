@@ -1,0 +1,131 @@
+✔ R4-1 前置：跨日回补（ingested 03-10 > decision 03-09 15:00）冻结为 rebuilt+RECONSTRUCTION_ONLY（store 语义在案） (12.155208ms)
+✖ R4-1 P0：rebuilt 冻结不进严格主回测——拒绝（RECONSTRUCTION_ONLY 422）或显式降级，绝不 dataSource=frozen (6.808209ms)
+✖ R4-1 P0：actual 与 rebuilt 混合清单——主回测只消费 actual 行（rebuilt 行被排除） (3.420417ms)
+✖ R4-2 P0：直接 SQL 改被引用 clean_revision.payload_std → executeRun 必须拒绝（SNAPSHOT_DIGEST_MISMATCH），不返回旧结果 (3.024667ms)
+✔ R4-2 P0：未篡改快照 digest 校验零误伤（正常 actual 冻结路径照常执行） (2.780667ms)
+✖ R4-3 API 锁定：POST 降级 run（degraded=true）→ GET 同样 degraded=true + reason 非空（provenance 持久化） (112.966417ms)
+✖ R4-3 API 锁定：冻结 run GET degraded=false/dataSource=frozen；replay 信封与 GET 同源一致 (3.001125ms)
+✖ R4-4 schema：TARGET_SCHEMA_VERSION=16（v17 留给 T08 禁越界）；run 表 v16 定义一次到位（params_digest+data_source+degraded_reason） (2.543458ms)
+✖ R4-4 直改破坏测试：缺任一 provenance/digest 列的 v16 库 → 直接 SQL INSERT 缺列失败（DDL 一次到位证明） (2.354334ms)
+ℹ tests 9
+ℹ suites 0
+ℹ pass 2
+ℹ fail 7
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 267.615958
+
+✖ failing tests:
+
+test at tests/recheck-r4.test.ts:140:1
+✖ R4-1 P0：rebuilt 冻结不进严格主回测——拒绝（RECONSTRUCTION_ONLY 422）或显式降级，绝不 dataSource=frozen (6.808209ms)
+  AssertionError [ERR_ASSERTION]: rebuilt 回补不得标记 dataSource=frozen（冒充当时可用）
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/tests/recheck-r4.test.ts:173:14)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19)
+      at Test.run (node:internal/test_runner/test:1512:12)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:358:3) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 'frozen',
+    expected: 'frozen',
+    operator: 'notStrictEqual',
+    diff: 'simple'
+  }
+
+test at tests/recheck-r4.test.ts:183:1
+✖ R4-1 P0：actual 与 rebuilt 混合清单——主回测只消费 actual 行（rebuilt 行被排除） (3.420417ms)
+  AssertionError [ERR_ASSERTION]: rebuilt 快照不得 frozen
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/tests/recheck-r4.test.ts:220:14)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19)
+      at Test.run (node:internal/test_runner/test:1512:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 'frozen',
+    expected: 'frozen',
+    operator: 'notStrictEqual',
+    diff: 'simple'
+  }
+
+test at tests/recheck-r4.test.ts:234:1
+✖ R4-2 P0：直接 SQL 改被引用 clean_revision.payload_std → executeRun 必须拒绝（SNAPSHOT_DIGEST_MISMATCH），不返回旧结果 (3.024667ms)
+  AssertionError [ERR_ASSERTION]: Missing expected exception: 载荷被篡改后 executeRun 必须抛 SNAPSHOT_DIGEST_MISMATCH（返回变化结果=红）
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/tests/recheck-r4.test.ts:265:12)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19)
+      at Test.run (node:internal/test_runner/test:1512:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: undefined,
+    operator: 'throws',
+    diff: 'simple'
+  }
+
+test at tests/recheck-r4.test.ts:349:1
+✖ R4-3 API 锁定：POST 降级 run（degraded=true）→ GET 同样 degraded=true + reason 非空（provenance 持久化） (112.966417ms)
+  ReferenceError [Error]: require is not defined
+      at seedR4Api (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/tests/recheck-r4.test.ts:336:28)
+      at <anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/tests/recheck-r4.test.ts:351:16)
+      at withApp (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/tests/recheck-r4.test.ts:320:11)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/tests/recheck-r4.test.ts:350:3)
+      at async Test.run (node:internal/test_runner/test:1454:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7)
+
+test at tests/recheck-r4.test.ts:394:1
+✖ R4-3 API 锁定：冻结 run GET degraded=false/dataSource=frozen；replay 信封与 GET 同源一致 (3.001125ms)
+  ReferenceError [Error]: require is not defined
+      at seedR4Api (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/tests/recheck-r4.test.ts:336:28)
+      at <anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/tests/recheck-r4.test.ts:396:16)
+      at withApp (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/tests/recheck-r4.test.ts:320:11)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/tests/recheck-r4.test.ts:395:3)
+      at async Test.run (node:internal/test_runner/test:1454:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7)
+
+test at tests/recheck-r4.test.ts:449:1
+✖ R4-4 schema：TARGET_SCHEMA_VERSION=16（v17 留给 T08 禁越界）；run 表 v16 定义一次到位（params_digest+data_source+degraded_reason） (2.543458ms)
+  AssertionError [ERR_ASSERTION]: 任务书 v1.2 §1/§3.8/§6/§7：T07=v16/T08=v17 禁越界——params_digest/provenance 并入 v16 表定义
+  
+  17 !== 16
+  
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/tests/recheck-r4.test.ts:452:12)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19)
+      at Test.run (node:internal/test_runner/test:1512:12)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 17,
+    expected: 16,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests/recheck-r4.test.ts:484:1
+✖ R4-4 直改破坏测试：缺任一 provenance/digest 列的 v16 库 → 直接 SQL INSERT 缺列失败（DDL 一次到位证明） (2.354334ms)
+  Error [SqliteError]: table run has no column named data_source
+      at Database.prepare (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/node_modules/.pnpm/better-sqlite3@13.2.0/node_modules/better-sqlite3/lib/methods/wrappers.js:5:21)
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/tests/recheck-r4.test.ts:489:8)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19)
+      at Test.run (node:internal/test_runner/test:1512:12)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    code: 'SQLITE_ERROR'
+  }

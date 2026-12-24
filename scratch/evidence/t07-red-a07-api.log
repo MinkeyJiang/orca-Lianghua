@@ -1,0 +1,118 @@
+✖ A07：POST /api/v2/backtests 201 → jobId+status=queued（契约信封） (5.309666ms)
+✖ A07：400 非法参数（缺字段/revisionId 不存在） (5.604875ms)
+✖ A07：409 VERSION_CHANGED（revisionId 与 registry 当前 paramsVersion 不符） (18.701917ms)
+✖ A07：422 RULE_GAP（非 ETF/非 A 股股票池标的）+ 422 UNAVAILABLE_AT_TIME（snapshotId 缺行） (3.095625ms)
+✖ A07：GET /api/v2/backtests/:id → run 头+fills+rejects+equity；404 未登记 (2.785042ms)
+✖ legacy 标签：POST /api/backtest 响应含 legacy:true + engine:legacy-zero-slippage（永久保留） (2706.853791ms)
+✔ legacy 锁：tests/backtest.test.ts 既有零滑点断言保留不动（源文件检查） (0.54625ms)
+✖ run 表双跑隔离：engine 字段硬区分，A07 只读 execution-v1 run (6.226041ms)
+✔ 反向锁 20bp：新 execution 断言文件存在且锁默认滑点（§5-1 回归锁） (0.35375ms)
+ℹ tests 9
+ℹ suites 0
+ℹ pass 2
+ℹ fail 7
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 2850.58175
+
+✖ failing tests:
+
+test at tests/backtest-v2-api.test.ts:55:1
+✖ A07：POST /api/v2/backtests 201 → jobId+status=queued（契约信封） (5.309666ms)
+  Error [SqliteError]: UNIQUE constraint failed: strategy_revision.name, strategy_revision.params_version
+      at seedRevision (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/tests/execution-helpers.ts:122:6)
+      at seedA07Fixture (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/tests/backtest-v2-api.test.ts:33:19)
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/tests/backtest-v2-api.test.ts:56:14)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.start (node:internal/test_runner/test:1307:17)
+      at startSubtestAfterBootstrap (node:internal/test_runner/harness:358:17) {
+    code: 'SQLITE_CONSTRAINT_UNIQUE'
+  }
+
+test at tests/backtest-v2-api.test.ts:94:1
+✖ A07：400 非法参数（缺字段/revisionId 不存在） (5.604875ms)
+  Error [SqliteError]: UNIQUE constraint failed: strategy_revision.name, strategy_revision.params_version
+      at seedRevision (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/tests/execution-helpers.ts:122:6)
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/tests/backtest-v2-api.test.ts:99:19)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1454:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    code: 'SQLITE_CONSTRAINT_UNIQUE'
+  }
+
+test at tests/backtest-v2-api.test.ts:121:1
+✖ A07：409 VERSION_CHANGED（revisionId 与 registry 当前 paramsVersion 不符） (18.701917ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  404 !== 409
+  
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/tests/backtest-v2-api.test.ts:134:12)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1454:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 404,
+    expected: 409,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests/backtest-v2-api.test.ts:143:1
+✖ A07：422 RULE_GAP（非 ETF/非 A 股股票池标的）+ 422 UNAVAILABLE_AT_TIME（snapshotId 缺行） (3.095625ms)
+  Error [SqliteError]: UNIQUE constraint failed: strategy_revision.name, strategy_revision.params_version
+      at seedRevision (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/tests/execution-helpers.ts:122:6)
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/tests/backtest-v2-api.test.ts:148:19)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1454:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    code: 'SQLITE_CONSTRAINT_UNIQUE'
+  }
+
+test at tests/backtest-v2-api.test.ts:185:1
+✖ A07：GET /api/v2/backtests/:id → run 头+fills+rejects+equity；404 未登记 (2.785042ms)
+  Error [SqliteError]: UNIQUE constraint failed: strategy_revision.name, strategy_revision.params_version
+      at seedRevision (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/tests/execution-helpers.ts:122:6)
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/tests/backtest-v2-api.test.ts:190:19)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1454:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    code: 'SQLITE_CONSTRAINT_UNIQUE'
+  }
+
+test at tests/backtest-v2-api.test.ts:223:1
+✖ legacy 标签：POST /api/backtest 响应含 legacy:true + engine:legacy-zero-slippage（永久保留） (2706.853791ms)
+  AssertionError [ERR_ASSERTION]: 旧入口响应必须带 legacy:true
+  + actual - expected
+  
+  + undefined
+  - true
+  
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/tests/backtest-v2-api.test.ts:234:14)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1454:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: undefined,
+    expected: true,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests/backtest-v2-api.test.ts:251:1
+✖ run 表双跑隔离：engine 字段硬区分，A07 只读 execution-v1 run (6.226041ms)
+  Error [SqliteError]: no such table: run
+      at Database.prepare (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/node_modules/.pnpm/better-sqlite3@13.2.0/node_modules/better-sqlite3/lib/methods/wrappers.js:5:21)
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/tests/backtest-v2-api.test.ts:256:8)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19)
+      at Test.run (node:internal/test_runner/test:1512:12)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    code: 'SQLITE_ERROR'
+  }

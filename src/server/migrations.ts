@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import type Database from "better-sqlite3";
 
 /**
@@ -13,7 +14,7 @@ import type Database from "better-sqlite3";
  */
 
 /** 当前 schema 目标版本（新增迁移时递增，并在 MIGRATIONS 追加对应步骤） */
-export const TARGET_SCHEMA_VERSION = 15;
+export const TARGET_SCHEMA_VERSION = 16;
 
 type MigrationStep = {
   version: number;
@@ -1057,8 +1058,173 @@ const v15: MigrationStep = {
   },
 };
 
+/**
+ * v16：统一撮合引擎（S2-T07）——五张新表 + append-only DB 级触发器 + 种子三行。
+ * 对照任务书 §2.1～§2.5（迁号 v16=T07 预分配，禁撞号）：
+ * - run：回测执行头（snapshot/revision/cost/rules 四引用 + engine_id 硬区分双跑
+ *   'legacy-zero-slippage' vs 'execution-v1'，A07 只读 execution-v1 run）。
+ *   PM 三轮复检（msg_f2d014a80d27 阻塞 4）：run 表定义**一次到位**——params_digest
+ *   （P1 run 复现性）与 data_source/degraded_reason（P0 数据源 provenance 审计）
+ *   均在 v16 建表 DDL 内；任务书 v1.2 §1/§3.8/§6/§7 契约 T07=v16/T08=v17 禁越界，
+ *   v17 保留给 T08（round-3 的 v17 追加步已撤销）。
+ * - fill_event：逐笔（UNIQUE(run_id,seq)；方向/价格/数量/费用/现金余额/拒绝原因）；
+ * - equity：逐日净值（UNIQUE(run_id,day)）；
+ * - cost_rule：成本规则版本行（etf-w3 / stock-default 种子两行，D08/D10 口径）——
+ *   ★ append-only=DB 级 SQLite 触发器强制（§2.3 v1.2 修订：不接受应用层二选一）：
+ *   BEFORE UPDATE/DELETE RAISE(ABORT,'append-only: …')，任何直接 SQL 也被拒绝；
+ *   调参只能 INSERT 新版本行（新 id）；
+ * - rules_version：规则参数版本行（canonical_rules_json=六规则全量参数快照 canonical
+ *   序列化 + digest=SHA-256(canonical)，§5-3 接线防漏：执行读被引用快照，禁止回读当前
+ *   risk_rules）——同样 append-only 触发器四枚强制；种子一行（当前 risk_rules 快照）。
+ * 幂等：CREATE TABLE IF NOT EXISTS + INSERT OR IGNORE 种子（已存在行不覆盖）。
+ * 事务：本步骤由 runMigrations 统一包在事务内，最后推进 user_version 15→16；
+ * 中途失败整体回滚且不推进版本。
+ */
+const v16: MigrationStep = {
+  version: 16,
+  name: "execution-engine-v16",
+  up: (d) => {
+    d.exec(`
+      -- 回测执行头：四引用 + 双跑 engine 硬区分
+      CREATE TABLE IF NOT EXISTS run (
+        id              INTEGER PRIMARY KEY AUTOINCREMENT,
+        snapshot_id     TEXT    NOT NULL,
+        revision_id     INTEGER NOT NULL REFERENCES strategy_revision(id),
+        cost_id         INTEGER NOT NULL REFERENCES cost_rule(id),
+        rules_id        INTEGER NOT NULL REFERENCES rules_version(id),
+        engine_id       TEXT    NOT NULL CHECK (engine_id IN ('legacy-zero-slippage', 'execution-v1')),
+        status          TEXT    NOT NULL DEFAULT 'queued'
+                        CHECK (status IN ('queued', 'running', 'done', 'failed')),
+        code            TEXT,
+        strategy        TEXT,
+        params_json     TEXT,
+        -- P1 run 复现性（PM 二轮复检深化+三轮复检阻塞 4）：canonical 参数快照 digest
+        -- （SHA-256(canonical params_json)）——run 行可独立复验、重放前置校验依据。
+        -- 与 data_source/degraded_reason 一并在 v16 建表定义（一次到位，v17 留给 T08）。
+        params_digest   TEXT,
+        -- P0 数据源 provenance（PM 三轮复检阻塞 3）：frozen=冻结载荷消费 / live=活表显式降级；
+        -- degraded_reason=降级原因（冻结路径为 NULL）——GET/replay 信封与 POST 一致的持久化依据。
+        data_source     TEXT CHECK (data_source IS NULL OR data_source IN ('frozen', 'live')),
+        degraded_reason TEXT,
+        initial_capital REAL    NOT NULL,
+        final_equity    REAL,
+        created_at      TEXT    NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_run_snapshot ON run (snapshot_id);
+      CREATE INDEX IF NOT EXISTS idx_run_revision ON run (revision_id);
+      CREATE INDEX IF NOT EXISTS idx_run_engine ON run (engine_id, created_at);
+
+      -- 逐笔成交/拒单：序号/方向/价格/数量/费用/现金余额/拒绝原因
+      CREATE TABLE IF NOT EXISTS fill_event (
+        id            INTEGER PRIMARY KEY AUTOINCREMENT,
+        run_id        INTEGER NOT NULL REFERENCES run(id),
+        seq           INTEGER NOT NULL CHECK (seq >= 0),
+        trade_date    TEXT    NOT NULL,
+        action        TEXT    NOT NULL CHECK (action IN ('buy', 'sell')),
+        shares        INTEGER NOT NULL CHECK (shares >= 0),
+        price         REAL    NOT NULL CHECK (price >= 0),
+        fee           REAL    NOT NULL DEFAULT 0 CHECK (fee >= 0),
+        cash_after    REAL,
+        reject_reason TEXT,
+        reason        TEXT,
+        created_at    TEXT    NOT NULL,
+        UNIQUE (run_id, seq)
+      );
+      CREATE INDEX IF NOT EXISTS idx_fill_event_run ON fill_event (run_id, seq);
+
+      -- 逐日净值：UNIQUE(run_id, day)
+      CREATE TABLE IF NOT EXISTS equity (
+        id       INTEGER PRIMARY KEY AUTOINCREMENT,
+        run_id   INTEGER NOT NULL REFERENCES run(id),
+        day      TEXT    NOT NULL,
+        equity   REAL    NOT NULL,
+        UNIQUE (run_id, day)
+      );
+      CREATE INDEX IF NOT EXISTS idx_equity_run ON equity (run_id, day);
+
+      -- 成本规则版本行（append-only；种子两行 D08/D10 口径）
+      CREATE TABLE IF NOT EXISTS cost_rule (
+        id               INTEGER PRIMARY KEY AUTOINCREMENT,
+        provider         TEXT    NOT NULL,
+        commission_rate  REAL    NOT NULL,
+        min_commission   REAL    NOT NULL DEFAULT 0,
+        stamp_tax_rate   REAL    NOT NULL DEFAULT 0,
+        slippage_rate    REAL    NOT NULL,
+        etf_first_lot    INTEGER NOT NULL DEFAULT 200,
+        stock_first_lot  INTEGER NOT NULL DEFAULT 200,
+        created_at       TEXT    NOT NULL
+      );
+
+      -- 规则参数版本行（append-only；canonical 快照 + digest，§5-3）
+      CREATE TABLE IF NOT EXISTS rules_version (
+        id                   INTEGER PRIMARY KEY AUTOINCREMENT,
+        version_tag          TEXT    NOT NULL,
+        canonical_rules_json TEXT    NOT NULL,
+        digest               TEXT    NOT NULL,
+        created_at           TEXT    NOT NULL
+      );
+
+      -- ★ append-only DB 级强制（§2.3）：任何 UPDATE/DELETE 直接 SQL 也被拒绝；
+      -- 调参只能 INSERT 新版本行（新 id）。四枚触发器各表 BEFORE UPDATE/DELETE。
+      CREATE TRIGGER IF NOT EXISTS cost_rule_no_update
+        BEFORE UPDATE ON cost_rule
+      BEGIN
+        SELECT RAISE(ABORT, 'append-only: cost_rule 行不可 UPDATE（调参=INSERT 新版本行）');
+      END;
+      CREATE TRIGGER IF NOT EXISTS cost_rule_no_delete
+        BEFORE DELETE ON cost_rule
+      BEGIN
+        SELECT RAISE(ABORT, 'append-only: cost_rule 行不可 DELETE');
+      END;
+      CREATE TRIGGER IF NOT EXISTS rules_version_no_update
+        BEFORE UPDATE ON rules_version
+      BEGIN
+        SELECT RAISE(ABORT, 'append-only: rules_version 行不可 UPDATE（升版=INSERT 新行）');
+      END;
+      CREATE TRIGGER IF NOT EXISTS rules_version_no_delete
+        BEFORE DELETE ON rules_version
+      BEGIN
+        SELECT RAISE(ABORT, 'append-only: rules_version 行不可 DELETE');
+      END;
+    `);
+
+    // ---- 种子三行（幂等：INSERT OR IGNORE 语义，已存在行不覆盖） ----
+    // cost_rule etf-w3（D10 终裁：ETF 佣金 0/印花税 0/单边滑点 20bp；D08：首笔 200 股=2 手）
+    // cost_rule stock-default（万 2.5 最低 5 元 + 印花税万 5 + 滑点 20bp；STOCK_BUY_MIN=200）
+    // rules_version 一行（当前 risk_rules 六规则全量参数 canonical 快照 + digest）
+    const seededAt = new Date().toISOString();
+    const seedCost = d.prepare(
+      `INSERT INTO cost_rule
+         (provider, commission_rate, min_commission, stamp_tax_rate, slippage_rate, etf_first_lot, stock_first_lot, created_at)
+       SELECT ?, ?, ?, ?, ?, ?, ?, ?
+       WHERE NOT EXISTS (SELECT 1 FROM cost_rule WHERE provider = ?)`,
+    );
+    const seedTx = d.transaction(() => {
+      seedCost.run("etf-w3", 0, 0, 0, 0.002, 200, 200, seededAt, "etf-w3");
+      seedCost.run("stock-default", 0.00025, 5, 0.0005, 0.002, 200, 200, seededAt, "stock-default");
+      if (!d.prepare(`SELECT 1 AS x FROM rules_version LIMIT 1`).get()) {
+        // canonical 快照：六规则全量参数（risk_rules 行 → canonical 序列化 → SHA-256）
+        const rows = d.prepare(`SELECT name, params_json FROM risk_rules ORDER BY name`).all() as {
+          name: string;
+          params_json: string | null;
+        }[];
+        const snapshot: Record<string, unknown> = {};
+        for (const r of rows) {
+          snapshot[r.name] = { enabled: true, params: r.params_json != null ? JSON.parse(r.params_json) : {} };
+        }
+        const cj = canonicalJson(snapshot);
+        const digest = crypto.createHash("sha256").update(cj).digest("hex");
+        d.prepare(
+          `INSERT INTO rules_version (version_tag, canonical_rules_json, digest, created_at) VALUES ('seed-v1', ?, ?, ?)`,
+        ).run(cj, digest, seededAt);
+      }
+    });
+    seedTx();
+  },
+};
+
 /** 按版本号升序排列的迁移步骤 */
-const MIGRATIONS: MigrationStep[] = [v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15];
+const MIGRATIONS: MigrationStep[] = [v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16];
 
 /**
  * 执行迁移：从 user_version 逐级推进到 TARGET_SCHEMA_VERSION。
