@@ -1032,6 +1032,30 @@ if (leftT.n !== 0) { console.error('cleanup incomplete:', leftT.n); process.exit
     console.log("[verify] total market value:", sumMv.replace(/\s+/g, " "));
     if (!/\d/.test(sumMv)) failures.push("总市值未渲染");
 
+    // F2（PM 终审）：独立「现金未核」状态徽章——独立元素、可见、读 A09 availableCash、
+    // 不与 #positions-meta 行情缺失文案混排。
+    {
+      const badge = page.locator("#cash-status-badge");
+      if ((await badge.count()) !== 1) {
+        failures.push("首页缺独立现金状态元素 #cash-status-badge（F2：PM 口径要求独立 badge/status）");
+      } else {
+        // A09 availableCash.status=UNKNOWN（无现金账本数据源）→ 徽章可见且文案=现金未核
+        await badge.waitFor({ state: "visible", timeout: 10000 });
+        const badgeText = (await badge.innerText()).trim();
+        if (badgeText !== "现金未核") failures.push(`现金状态徽章文案异常："${badgeText}"，应为「现金未核」（A09 availableCash.status=UNKNOWN）`);
+        const badgeClass = await badge.getAttribute("class");
+        if (!/cash-badge\s+unknown/.test(badgeClass || "")) failures.push(`现金状态徽章未标注 unknown 状态类："${badgeClass}"`);
+        // 独立性：#positions-meta（h2 hint）不得再拼「现金未核」（修复前拼进普通文案）
+        const metaText = await page.locator("#positions-meta").innerText();
+        if (metaText.includes("现金未核")) failures.push(`现金未核仍与 #positions-meta 行情文案混排（F2 未修复）："${metaText}"`);
+        // 数据源一致性：A09 availableCash.status=UNKNOWN ↔ 徽章 unknown 态
+        const exp = await (await fetch(`${BASE}/api/v2/exposures`)).json();
+        const cashStatus = exp?.data?.availableCash?.status;
+        if (cashStatus !== "UNKNOWN") failures.push(`A09 availableCash.status 应为 UNKNOWN，实际 ${cashStatus}`);
+        console.log(`[verify] cash badge: "${badgeText}" class=${badgeClass} a09Status=${cashStatus}`);
+      }
+    }
+
     await page.screenshot({ path: path.join(SHOT_DIR, "dashboard.png"), fullPage: true });
     console.log("[verify] screenshot saved: scratch/shots/dashboard.png");
 

@@ -368,12 +368,19 @@ export async function buildExposures(opts: {
   // - 单币种：原币合计（唯一币种无需汇率，不造汇率）；totalPnl 仅全量可估时给；
   // - 多币种+汇率齐备：折算 CNY 汇总；
   // - 多币种缺汇率：跨币口径 null（gaps 显式列 FX_RATE_UNAVAILABLE）。
+  // PM 终审 O-1（有持仓全缺价不冒充 0）：
+  // - 空持仓：唯一允许 0 的场景（真实零语义，非缺失冒充）；
+  // - 有持仓但零行可估值（全缺价）→ 顶层 null（与 byCurrency 桶同口径：桶级 quoted=0 → null）；
+  //   修复前：跨币 crossOk=单币种分支 sumInCny(空已估值集)=0，顶层与桶级口径不一致（冒充归零）。
   const quotedRows = rows.filter((r) => r.marketValue != null);
   let totalMarketValue: number | null;
   let totalPnl: number | null;
   if (rows.length === 0) {
-    totalMarketValue = 0; // 空持仓：零值真实语义
+    totalMarketValue = 0; // 空持仓：零值真实语义（O-1 唯一允许 0 的场景）
     totalPnl = 0;
+  } else if (quotedRows.length === 0) {
+    totalMarketValue = null; // 有持仓但全缺价：无一行可估值 → null（不冒充 0；桶级同口径）
+    totalPnl = null;
   } else if (crossOk) {
     totalMarketValue = round2(sumInCny(quotedRows.map((r) => ({ amount: r.marketValue as number, currency: r.currency })), fxRates));
     totalPnl = allQuotesKnown
