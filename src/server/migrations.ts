@@ -13,7 +13,7 @@ import type Database from "better-sqlite3";
  */
 
 /** 当前 schema 目标版本（新增迁移时递增，并在 MIGRATIONS 追加对应步骤） */
-export const TARGET_SCHEMA_VERSION = 13;
+export const TARGET_SCHEMA_VERSION = 14;
 
 type MigrationStep = {
   version: number;
@@ -962,8 +962,75 @@ const v13: MigrationStep = {
   },
 };
 
+/**
+ * v14：观察与偏好（S1 T12 observation 模块本体，07 v10 实体行「新增 observation、preferences」）。
+ * 对照 07 A12 接口 + 05 留存语义 + 任务书 §1：
+ * - observation：观察条件行（instrument_id 标的 / source_ref 条件来源引用 / condition
+ *   JSON 条件结构 / condition_digest canonical SHA-256 幂等键 / expires_at 到期时刻 /
+ *   review_note 到期复核提示（只出提示不触发扫描——C12）/ revision 修订号 / status active|archived）；
+ *   UNIQUE(instrument_id, condition_digest)：同标的同条件重复创建返回原记录（07 A12）。
+ *   留存语义（05）：行永不物理删除——归档只改 status（archived），条件/来源/创建时间原样保留。
+ * - preferences：用户偏好键值（密度 density 等）；UNIQUE(user_key, pref_key)——
+ *   同键覆盖写入不重复建行。单用户部署 user_key 恒 'local'，留列支持多用户扩展。
+ * 红线（C12）：观察与自选独立（不触碰 watchlist 表）；零 scan_results/scan_jobs 写入；
+ * 规则写权限独立（观察不需要 risk_rules 写权限——本迁移不涉及 risk_rules）。
+ * legacy/种子：无（全新表，v13 数据零迁移；升级零丢失由 v14 夹具断言）。
+ * 事务：本步骤由 runMigrations 统一包在事务内，最后推进 user_version 13→14；
+ * 中途失败整体回滚且不推进版本。
+ */
+const v14: MigrationStep = {
+  version: 14,
+  name: "observation-preferences-v14",
+  up: (d) => {
+    d.exec(`
+      -- 观察条件行：07 A12 字段面 + 05 留存语义
+      CREATE TABLE IF NOT EXISTS observation (
+        id               INTEGER PRIMARY KEY AUTOINCREMENT,
+        instrument_id    TEXT    NOT NULL,
+        source_ref       TEXT,
+        condition        TEXT    NOT NULL,
+        condition_canonical TEXT NOT NULL,
+        condition_digest TEXT    NOT NULL,
+        expires_at       TEXT,
+        review_note      TEXT,
+        revision         INTEGER NOT NULL DEFAULT 0 CHECK (revision >= 0),
+        status           TEXT    NOT NULL DEFAULT 'active'
+                         CHECK (status IN ('active', 'archived')),
+        created_at       TEXT    NOT NULL,
+        updated_at       TEXT    NOT NULL
+        -- 注：同标的同条件幂等不落 UNIQUE(instrument_id, condition_digest)——
+        -- 重复条件只对 active 行返回原记录（归档后同条件可重建新行），
+        -- 存储键用下方部分唯一索引（WHERE status = 'active'）。存档行仍保留旧 digest，
+        -- 旧新行共存不违反留存语义。
+      );
+      CREATE INDEX IF NOT EXISTS idx_observation_instrument
+        ON observation (instrument_id, status);
+      CREATE INDEX IF NOT EXISTS idx_observation_condition_digest
+        ON observation (instrument_id, condition_digest);
+      -- 重复条件返回原记录的存储键：仅约束 active 行（归档后同条件可重建）
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_observation_active_unique
+        ON observation (instrument_id, condition_digest) WHERE status = 'active';
+      CREATE INDEX IF NOT EXISTS idx_observation_expires
+        ON observation (expires_at);
+
+      -- 用户偏好键值（密度等）；UNIQUE(user_key, pref_key) 同键覆盖不重复建行
+      CREATE TABLE IF NOT EXISTS preferences (
+        id         INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_key   TEXT    NOT NULL DEFAULT 'local',
+        pref_key   TEXT    NOT NULL,
+        pref_value TEXT    NOT NULL,
+        created_at TEXT    NOT NULL,
+        updated_at TEXT    NOT NULL,
+        UNIQUE (user_key, pref_key)
+      );
+      CREATE INDEX IF NOT EXISTS idx_preferences_user_key
+        ON preferences (user_key, pref_key);
+    `);
+  },
+};
+
 /** 按版本号升序排列的迁移步骤 */
-const MIGRATIONS: MigrationStep[] = [v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13];
+const MIGRATIONS: MigrationStep[] = [v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14];
 
 /**
  * 执行迁移：从 user_version 逐级推进到 TARGET_SCHEMA_VERSION。

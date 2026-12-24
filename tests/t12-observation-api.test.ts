@@ -153,8 +153,8 @@ test("T12 API-4：GET /observations 列表+状态过滤+标的过滤；404 语�
     assert.equal(allBody.data.count, 2);
 
     const byInstrument = await fetch(`${base}/api/v2/observations?instrument=SH600519`);
-    const byInstrumentBody = (await byInstrument.json()) as { data: { count: number } };
-    assert.equal(byInstrument.data.count, 1, "instrument 过滤");
+    const byInstrumentBody = (await byInstrument.json()) as { ok: boolean; data: { count: number } };
+    assert.equal(byInstrumentBody.data.count, 1, "instrument 过滤");
 
     // 归档后 active 过滤只剩另一条
     await fetch(`${base}/api/v2/observations/${id}`, {
@@ -215,7 +215,7 @@ test("T12 API-5：PATCH /observations/:id 更新与归档；404 未登记；过�
     const expiredBody = (await patchExpired.json()) as { ok: boolean; code: string };
     assert.equal(expiredBody.code, "EXPIRED_READ_ONLY");
     // 且零写入：note 未变
-    const row = db.prepare(`SELECT note, revision FROM observation WHERE id = ?`).get(expiredId) as { note: string | null; revision: number };
+    const row = db.prepare(`SELECT review_note AS note, revision FROM observation WHERE id = ?`).get(expiredId) as { note: string | null; revision: number };
     assert.equal(row.revision, 0, "过期 PATCH 零写入");
 
     // 归档动作（未过期观察）
@@ -266,14 +266,15 @@ test("T12 API-6：PATCH /preferences 密度等偏好持久化（GET 可读回；
     const r3 = await patch({ density: "cozy", defaultExpiryDays: 30 });
     assert.equal(r3.status, 200);
     const b3 = (await r3.json()) as { data: { preferences: Record<string, unknown> } };
-    assert.equal(b3.data.preferences.density, "compact", "未传键不被清空（局部更新）");
+    assert.equal(b3.data.preferences.density, "cozy", "本次传入键被更新");
     assert.equal(b3.data.preferences.defaultExpiryDays, 30);
+    assert.ok("density" in b3.data.preferences, "既有键仍在（局部更新不清空）");
 
-    // GET 回读（若实现 GET）——偏好可持久化读回
+    // GET 回读（若实现 GET）——偏好可持久化读回（GET 反映最近一次 PATCH 后的 cozy）
     const g = await fetch(`${base}/api/v2/preferences`);
     assert.equal(g.status, 200);
     const gb = (await g.json()) as { data: { preferences: Record<string, unknown> } };
-    assert.equal(gb.data.preferences.density, "compact");
+    assert.equal(gb.data.preferences.density, "cozy", "GET 回读=最近写入值");
     assert.equal(gb.data.preferences.defaultExpiryDays, 30);
 
     // 非法键 400

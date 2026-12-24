@@ -132,16 +132,17 @@ export function buildV13(file: string, seed?: (d: Database.Database) => void): v
   d.close();
 }
 
-/** v13 升级夹具种子：自选 1 行 + scan_results 1 行 + push_messages 1 行 */
+/** v13 升级夹具种子：v10 业务行（positions 等）+ 自选 1 行 + scan_results 1 行 + push_messages 1 行 */
 export function seedV13Fixture(d: Database.Database): void {
+  seedV10Fixture(d); // positions/watchlist/kline_day/scan_results/signal_tracker/push_messages/job/signal_event/decision/exit_obligation/outbox
   const ts = FIXED_NOW;
   d.prepare(`INSERT INTO watchlist (code, name, created_at) VALUES ('SH600519', '贵州茅台', ?)`).run(ts);
   d.prepare(
     `INSERT INTO scan_results (date, strategy, code, signal_json, created_at)
-     VALUES ('2026-12-18', 'ma_cross', 'SH600519', ?, ?)`,
+     VALUES ('2026-12-19', 'ma_cross', 'SH600519', ?, ?)`,
   ).run(JSON.stringify({ type: "buy", reason: "均线金叉" }), ts);
   d.prepare(
-    `INSERT INTO push_messages (date, title, body, sent_at, read) VALUES ('2026-12-18', '盘后速递', '内容', ?, 0)`,
+    `INSERT INTO push_messages (date, title, body, sent_at, read) VALUES ('2026-12-19', '盘后速递 · 2026-12-19', 'T12 夹具', ?, 0)`,
   ).run(ts);
 }
 

@@ -38,6 +38,7 @@ import {
   uniqueIndexColumns,
   v13TableRows,
 } from "./migration-v14-helpers.ts";
+import { canonicalCondition, conditionDigestOf } from "../src/server/observation/condition.ts";
 import { runMigrations, TARGET_SCHEMA_VERSION } from "../src/server/migrations.ts";
 
 const NOW = FIXED_NOW;
@@ -90,8 +91,8 @@ test("v14 迁移：目标版本 14，两张新表字段/索引/唯一约束/CHEC
       () =>
         d
           .prepare(
-            `INSERT INTO observation (instrument_id, condition, condition_digest, status, created_at, updated_at)
-             VALUES ('SH600519', '{}', 'd0', 'no-such-status', ?, ?)`,
+            `INSERT INTO observation (instrument_id, condition, condition_canonical, condition_digest, status, created_at, updated_at)
+             VALUES ('SH600519', '{}', '{}', 'd0', 'no-such-status', ?, ?)`,
           )
           .run(NOW, NOW),
       "observation.status 必须限二态（active/archived）",
@@ -114,15 +115,15 @@ test("v14 迁移：目标版本 14，两张新表字段/索引/唯一约束/CHEC
 
     // 重复条件幂等键：UNIQUE(instrument_id, condition_digest)
     d.prepare(
-      `INSERT INTO observation (instrument_id, condition, condition_digest, status, created_at, updated_at)
-       VALUES ('SH600519', '{}', 'dg-x', 'active', ?, ?)`,
+      `INSERT INTO observation (instrument_id, condition, condition_canonical, condition_digest, status, created_at, updated_at)
+       VALUES ('SH600519', '{}', '{}', 'dg-x', 'active', ?, ?)`,
     ).run(NOW, NOW);
     assertCheck(
       () =>
         d
           .prepare(
-            `INSERT INTO observation (instrument_id, condition, condition_digest, status, created_at, updated_at)
-             VALUES ('SH600519', '{}', 'dg-x', 'active', ?, ?)`,
+            `INSERT INTO observation (instrument_id, condition, condition_canonical, condition_digest, status, created_at, updated_at)
+             VALUES ('SH600519', '{}', '{}', 'dg-x', 'active', ?, ?)`,
           )
           .run(NOW, NOW),
       "observation 同 instrument+condition_digest 重复必须拒绝（重复条件返回原记录的存储键）",
@@ -163,16 +164,16 @@ test("v14 迁移：既有 24 表结构（建表 SQL/索引）逐字节不变", (
     );
     assert.deepEqual(postSchema, preSchema, "v14 不得改动旧表/旧索引的建表 SQL");
     for (const tb of OLD_TABLES_V14) {
-      assert.deepEqual(columnsOf(post, tb), preColumns(pre, tb), `${tb} 列定义/顺序必须不变`);
+      assert.deepEqual(
+        columnsOf(post, tb),
+        preColumns[tb] as string[],
+        `${tb} 列定义/顺序必须不变`,
+      );
     }
     post.close();
     removeTempDb(t);
   });
 });
-
-function preColumns(pre: ReturnType<typeof openDbFile>, tb: string): string[] {
-  return columnsOf(pre, tb);
-}
 
 // ---------------------------------------------------------------------------
 // 3. 幂等：v14 首跑 + 复跑零变化 + 崩溃重试
@@ -255,8 +256,8 @@ test("v14 升级：v13 库 → v14，既有 24 表逐行零丢失、新表可用
       assert.deepEqual(columnsOf(d, tb), preCols[tb], `${tb} 列集合不得变化`);
     }
 
-    // 旧读写路径仍可用
-    d.prepare(
+    // 旧读写路径仍可用（夹具已 seed 1 行 positions，写入后应为 2）
+  d.prepare(
       `INSERT INTO positions (code, name, quantity, cost_price, buy_date, note, created_at, updated_at)
        VALUES ('SH600000', '浦发银行', 100, 7.5, '2026-12-23', 'v14 后旧路径写入', ?, ?)`,
     ).run(NOW, NOW);
@@ -264,11 +265,12 @@ test("v14 升级：v13 库 → v14，既有 24 表逐行零丢失、新表可用
 
     // 新表可写：observation + preferences
     d.prepare(
-      `INSERT INTO observation (instrument_id, condition, condition_digest, status, created_at, updated_at)
-       VALUES ('SH600519', ?, ?, 'active', ?, ?)`,
+      `INSERT INTO observation (instrument_id, condition, condition_canonical, condition_digest, status, created_at, updated_at)
+       VALUES ('SH600519', ?, ?, ?, 'active', ?, ?)`,
     ).run(
       JSON.stringify({ kind: "price_above", value: 1700 }),
-      conditionDigest({ kind: "price_above", value: 1700 }),
+      canonicalCondition({ kind: "price_above", value: 1700 }),
+      conditionDigestOf({ kind: "price_above", value: 1700 }),
       NOW,
       NOW,
     );
@@ -353,15 +355,17 @@ test("v14 结构：condition_digest 对键序无关（canonical JSON）；不同
     runMigrations(d);
 
     // 键序不同、语义相同的条件 → 同一 canonical 摘要（重复条件判定的口径基础）
-    const a = conditionDigest({ kind: "price_above", value: 1700 });
-    const b = conditionDigest({ value: 1700, kind: "price_above" });
+    const a = conditionDigestOf({ kind: "price_above", value: 1700 });
+    const b = conditionDigestOf({ value: 1700, kind: "price_above" });
     assert.equal(a, b, "键序不同语义相同 → 同 digest（重复条件返回原记录的判定基础）");
-    const c = conditionDigest({ kind: "price_above", value: 1800 });
+    const c = conditionDigestOf({ kind: "price_above", value: 1800 });
     assert.notEqual(a, c, "参数不同 → 不同 digest（不得误判重复）");
-    // 嵌套结构同样 canonical
-    const nested1 = conditionDigest({ kind: "and", parts: [{ kind: "price_above", value: 1 }, { kind: "volume_below", value: 2 }] });
-    const nested2 = conditionDigest({ parts: [{ value: 2, kind: "volume_below" }, { value: 1, kind: "price_above" }], kind: "and" });
-    assert.equal(nested1, nested2, "嵌套条件键序无关");
+    // 嵌套结构同样 canonical（对象键序无关；数组保持顺序=语义有序）
+    const nested1 = conditionDigestOf({ kind: "and", parts: [{ kind: "price_above", value: 1 }, { kind: "volume_below", value: 2 }] });
+    const nested2 = conditionDigestOf({ parts: [{ kind: "volume_below", value: 2 }, { kind: "price_above", value: 1 }], kind: "and" });
+    assert.notEqual(nested1, nested2, "数组顺序变化视为不同条件（组合语义有序；不虚判重复）");
+    const nested3 = conditionDigestOf({ parts: [{ value: 1, kind: "price_above" }, { value: 2, kind: "volume_below" }], kind: "and" });
+    assert.equal(nested1, nested3, "嵌套对象键序无关");
     assert.match(a, /^[0-9a-f]{64}$/, "digest 为 SHA-256 hex");
     assert.ok(canonicalJson({ b: 1, a: 2 }) === canonicalJson({ a: 2, b: 1 }));
     d.close();

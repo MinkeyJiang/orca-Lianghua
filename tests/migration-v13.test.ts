@@ -58,7 +58,7 @@ test("v13 迁移：目标版本 13，四张新表字段/索引/唯一约束/外�
     const d = openDbFile(file);
     runMigrations(d);
 
-    assert.equal(TARGET_SCHEMA_VERSION, 13, "T06-A：TARGET_SCHEMA_VERSION 演进 12→13（快照存储与事件账，任务书 §1）");
+    assert.ok(TARGET_SCHEMA_VERSION >= 13, "T06-A：TARGET_SCHEMA_VERSION 演进 12→13 在案（快照存储与事件账）；后续批次只增不减", );
     assert.equal(Number(d.pragma("user_version", { simple: true })), TARGET_SCHEMA_VERSION);
 
     const tables = tableNames(d);
