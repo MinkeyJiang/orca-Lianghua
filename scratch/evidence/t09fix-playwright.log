@@ -1,0 +1,41 @@
+[verify] starting server on http://localhost:3990
+[verify] server up
+[verify] position rows: 3
+[verify] SH510500 live price cell: 6.45
+[verify] SH510500 pnl% shown=4.05 expected=4.05
+[verify] HK00700 pnl% shown=12.19 expected=12.19
+[verify] USAAPL pnl% shown=14.14 expected=14.14
+[verify] signals page checks
+[verify] screenshot saved: scratch/shots/signals.png
+[verify] scan_results fixture cleaned: cleanup-scan-fixture {"n":0}
+[verify] advice & recommend page checks
+[verify] screenshot saved: scratch/shots/advice-home.png
+[verify] screenshot saved: scratch/shots/recommend.png
+[verify] advice fixture cleaned: cleanup-adv-fixture {"n":0,"pos":0}
+[verify] spot rank & anomaly card checks
+[verify] spot rank degrade state OK (实时数据不可用)
+[verify] screenshot saved: scratch/shots/spot-rank.png
+[verify] spot/anomaly checks done, main server restored + homepage reloaded
+[verify] risk rules card checks
+[verify] screenshot saved: scratch/shots/risk-rules.png
+[verify] risk rule single_position restored to default (30)
+[verify] signal tracker checks
+[verify] screenshot saved: scratch/shots/signals-tracking.png
+[verify] signal_tracker fixture cleaned: cleanup-tracker-fixture {"tracker":0,"scan":0}
+[verify] postclose push checks
+[verify] push bar visible (unread)
+[verify] screenshot saved: scratch/shots/push-dialog.png
+[verify] push bar hidden after mark-read
+[verify] push history dialog ok
+[verify] push_messages fixture cleaned: cleanup-push-fixture {"push":0}
+[verify] strategy board checks
+[verify] screenshot saved: scratch/shots/strategy-board.png
+[verify] strategy-board fixture cleaned: cleanup-board-fixture {"tracker":0}
+[verify] total market value: 153,441.50 CNY等值（各币种原值合计）
+[verify] cash badge: "现金未核" class=cash-badge unknown a09Status=UNKNOWN
+[verify] screenshot saved: scratch/shots/dashboard.png
+[verify] screenshot saved: scratch/shots/kline-hk00700.png
+[verify] screenshot saved: scratch/shots/workspace.png
+[verify] screenshot saved: scratch/shots/workspace-360.png
+
+[verify] ALL CHECKS PASSED ✓

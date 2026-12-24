@@ -1,0 +1,9 @@
+# T09fix 生产库零写入核验 · 后置快照（PM 终审修复批 2026-12-24 13:56）
+
+- file: /Users/minkey/智能体工作空间/orca-Lianghua/data/dashboard.db（主仓）
+- SHA-256: 3c943d05d83c9bf89a395f4181517b818100f7f7b56228bcff286dacb307ec64
+- 与前置快照（t09fix-prod-before.txt）一致：✅ 3c943d05d83c9bf89a395f4181517b818100f7f7b56228bcff286dacb307ec64
+- mtime/size: 2026-12-17T16:44:31+0800 (1187840 bytes) —— 与前置一致（主文件未动）
+- uv: 13 —— 与前置一致（13，无迁移写入）
+
+结论：SHA-256/mtime/size/uv 前后一致 → 本修复批生产库零写入（Playwright/自测均走 DB_DIR 隔离临时库）。

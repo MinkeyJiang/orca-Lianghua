@@ -6,6 +6,7 @@ const $ = (sel) => document.querySelector(sel);
 const state = {
   positions: [],
   summary: null,
+  exposures: null, // F2：A09 /api/v2/exposures 载荷（现金状态徽章数据源）
   watchlist: [],
   watchQuotes: new Map(), // code -> quote
   kline: { code: null, rows: [], range: 120 },
@@ -152,11 +153,48 @@ function renderPositions() {
     $("#sum-pnl-pct").textContent = s.totalPnl == null ? "--" : s.totalPnlPercent ? fmtPctValue(s.totalPnlPercent) : "0.00%";
     $("#sum-pnl-pct").className = "value " + (s.totalPnl == null ? "muted" : cls(s.totalPnlPercent));
     const miss = s.missingQuoteCodes || [];
-    const cashNote = `现金未核`;
     $("#positions-meta").textContent = miss.length
-      ? `（行情缺失：${miss.join("、")} · ${cashNote}）`
-      : `（${state.positions.length} 只 · ${cashNote}）`;
+      ? `（行情缺失：${miss.join("、")}）`
+      : `（${state.positions.length} 只）`;
   }
+  renderCashStatusBadge();
+}
+
+/**
+ * F2（PM 终审）：独立「现金未核」状态徽章（#cash-status-badge）。
+ * - 读 A09 GET /api/v2/exposures 的 availableCash.status（UNKNOWN/VERIFIED），不与行情缺失文案混排；
+ * - 独立于 #positions-meta（h2 hint）的独立元素；A09 不可达时隐藏（不虚造状态）。
+ */
+function renderCashStatusBadge() {
+  const el = $("#cash-status-badge");
+  if (!el) return;
+  const cash = state.exposures?.availableCash;
+  if (!cash || !cash.status) {
+    el.hidden = true; // A09 未取得：不虚造状态（不显示也不冒充已核）
+    return;
+  }
+  if (cash.status === "VERIFIED") {
+    el.hidden = false;
+    el.className = "cash-badge verified";
+    el.textContent = `现金已核${cash.amount != null ? `：${fmtMoney(cash.amount)}${cash.currency ? " " + cash.currency : ""}` : ""}`;
+  } else {
+    el.hidden = false;
+    el.className = "cash-badge unknown";
+    el.textContent = "现金未核";
+  }
+}
+
+/** F2：拉取 A09 exposures（现金状态徽章数据源；失败不阻塞持仓渲染，不虚造状态） */
+async function loadExposuresStatus() {
+  try {
+    const res = await fetch("/api/v2/exposures");
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const body = await res.json();
+    state.exposures = body?.data ?? null;
+  } catch {
+    state.exposures = null; // 不可达：徽章隐藏（不虚造）
+  }
+  renderCashStatusBadge();
 }
 
 // ---------- 自选 ----------
@@ -928,7 +966,7 @@ async function saveRiskRule(name) {
 
 // ---------- 刷新 ----------
 async function refreshAll() {
-  await Promise.all([loadPositions(), loadWatchlist(), loadRules()]);
+  await Promise.all([loadPositions(), loadWatchlist(), loadRules(), loadExposuresStatus()]);
   // N3/N4（批2e）：自动刷新时同步轮询涨幅榜与异动流（Node 侧 30s 进程缓存控频）
   loadSpotRank();
   loadAnomaly();
@@ -1068,8 +1106,8 @@ function bindEvents() {
 // ---------- 启动 ----------
 async function init() {
   bindEvents();
-  // 首屏展示三只示例行情（若自选为空且持仓为空）
-  await Promise.all([loadWatchlist(), loadPositions()]);
+  // 首屏展示三只示例行情（若自选为空且持仓为空）；F2：A09 现金状态同拉（徽章数据源）
+  await Promise.all([loadWatchlist(), loadPositions(), loadExposuresStatus()]);
   loadRules();
   loadAdvice();
   loadSpotRank();

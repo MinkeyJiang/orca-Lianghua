@@ -274,7 +274,7 @@ test("signal-tracker：K线全部到齐（5个市场日）→ T+5 回填并 done
   closeDb();
 });
 
-test("signal-tracker：trigger_price 缺失 → 不回填不虚造（保持 tracking）", () => {
+test("signal-tracker：trigger_price 缺失 → 不回填不虚造（保持 tracking）+ F3 缺因落库回归", () => {
   freshDb();
   seedTrackerRow("SH600519", T0, { missing: true });
   [11, 12, 13, 14, 15].forEach((c, i) => seedKline("SH600519", `2026-12-${17 + i}`, c));
@@ -284,6 +284,15 @@ test("signal-tracker：trigger_price 缺失 → 不回填不虚造（保持 trac
   const row = getDb().prepare("SELECT * FROM signal_tracker WHERE id = 1").get() as Record<string, unknown>;
   assert.equal(row.status, "tracking");
   assert.equal(row.t1_return, null);
+  // F3（PM 终审）：缺价分支必须触达 13 占位的 UPDATE 并把缺因落库；
+  // 修复前 11 实参对 13 占位 → better-sqlite3 RangeError，被 catch 吞掉 → 死代码。
+  assert.equal(
+    row.t1_missing_reason,
+    "信号价缺失（trigger_price_missing=1）不回填不虚造",
+    "缺因落库 t1_missing_reason（不再是不写入的死代码）",
+  );
+  assert.equal(row.t5_missing_reason, null, "t5_missing_reason 保持 null（该分支只指认 T+1 缺因，不虚造 T+5）");
+  assert.ok(String(row.updated_at) > NOW, "缺价分支触达 UPDATE（updated_at 前进；修复前异常被吞 updated_at 不变）");
   closeDb();
 });
 

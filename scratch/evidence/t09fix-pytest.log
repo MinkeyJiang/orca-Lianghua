@@ -1,0 +1,5 @@
+# T09fix sidecar pytest 回归（PM 终审修复批，2026-12-24 13:50）
+# 命令：cd sidewinder/akshare-sidecar && .venv/bin/pytest test_app.py -q
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+56 passed, 1 warning in 44.34s

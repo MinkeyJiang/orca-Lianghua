@@ -1,0 +1,47 @@
+✔ signal-tracker：迁移 v6 建 signal_tracker 表与索引（T10 起 v14 只增追加批次/缺因列） (6.13225ms)
+✔ signal-tracker：重复迁移幂等 (2.507833ms)
+✔ signal-tracker：UNIQUE(code,signal_date,strategy) 拒绝重复登记 (2.439ms)
+✔ signal-tracker：registerSignalsFromScan 只登 buy、幂等、risk_downgraded 与信号价缺失标注 (2.492333ms)
+✔ signal-tracker：closeAfterTradingDays 交易日序（停牌顺延 / 不足→null / 严格晚于信号日） (3.532875ms)
+✔ signal-tracker：loadKlineCloses 返回日期升序 (2.688292ms)
+✔ signal-tracker：backfillTrackerReturns T+1/T+5 收益与 done 判定（T10 市场日口径） (2.600459ms)
+✔ signal-tracker：仅1根后续K线 → T+1 回填、保持 tracking（数据不足不虚造，二次回填不空转） (2.427959ms)
+✔ signal-tracker：K线全部到齐（5个市场日）→ T+5 回填并 done (2.454292ms)
+✔ signal-tracker：trigger_price 缺失 → 不回填不虚造（保持 tracking）+ F3 缺因落库回归 (2.349416ms)
+✔ signal-tracker：maybeBackfillTracker 同日去重 + 次日可再回填 (2.285167ms)
+✔ signal-tracker：trackerSeriesByStrategy 按策略分组 + riskDowngraded 标注 (2.214625ms)
+✔ signal-tracker：listTrackerRows 日期过滤与 limit 裁剪 (2.377208ms)
+✔ signal-tracker：trackerSummary 胜率分母=已回填数，空库显式说明 (2.296125ms)
+[scan] 快照冻结：snap-20261216-001（digest=4f53cda18c2b…，excluded=3）
+[scan] job 1（ma_cross）attempt=0 state=succeeded events=3
+[scan] job 2（breakout）attempt=0 state=succeeded events=3
+[scan] 信号跟踪登记 2 条（date=2026-12-16）
+[scan] 扫描完成 2026-12-16 策略=[ma_cross,breakout] exitOnly=[] universe=2 过滤={} 扫描=2 信号=2 3ms
+[scan] 快照冻结：snap-20261216-001（digest=4f53cda18c2b…，excluded=3）
+[scan] job 1（ma_cross）已被其他 worker 认领，本次跳过提交
+[scan] job 2（breakout）已被其他 worker 认领，本次跳过提交
+[scan] 扫描完成 2026-12-16 策略=[ma_cross,breakout] exitOnly=[] universe=2 过滤={} 扫描=2 信号=2 0ms
+✔ signal-tracker API：track 列表/日期过滤/limit、summary、非法 date 400 (46.644834ms)
+✔ signal-tracker：runScan 后自动登记 buy 信号（含幂等重扫） (6.685167ms)
+✔ N1：advice 非持仓强买条目透传当日扫描 riskFlags/riskDowngraded (3.341125ms)
+✔ N2：spot ok:true 空快照不当有效数据缓存（第二次请求重新取数） (6.126709ms)
+✔ T09 E11：部分缺价——已估值部分正常算盈亏 +5，总盈亏 null+missingReason（禁止缺值加零） (5.465334ms)
+✔ T09 E11：全量未知（全部缺价）——总市值/总盈亏 null 分列，不得算 0 或负数 (2.574167ms)
+✔ T09 E11：全量有价——总盈亏数值正常（+5 场景回归不破） (2.36675ms)
+✔ T09 C09-2：混合币种无汇率——byCurrency 分列、totalMarketValueCny null（不造汇率不折算） (2.58625ms)
+✔ T09 C09-2：汇率可得时跨币汇总（注入 fxRates 夹具）+ 单币种场景正常数值 (2.536458ms)
+✔ T09 C09-3：现金未核——availableCash 独立状态 UNKNOWN，不入总权益、不造 0 (3.159875ms)
+✔ T09 A09：createApp 部署态 GET /api/v2/exposures 可达（信封+coverage+riskVersion+gaps） (22.130792ms)
+✔ T09 A09：asOf 参数非法 → 400（INVALID_ASOF）；空持仓 → 200 空集（全零真实语义） (6.561875ms)
+✔ T09 C09-4：持仓增删改回归（旧契约不动）+ PUT 带过期 If-Match → 409 VERSION_CONFLICT (318.806ms)
+✔ T09 O-1：有持仓+全缺价——顶层 totalMarketValue/totalPnl=null、byCurrency 桶 null（不冒充 0） (9.092334ms)
+✔ T09 O-1：空持仓——顶层 totalMarketValue=0/totalPnl=0（真实零语义）、byCurrency 空集 (6.871959ms)
+✔ T09 C09-4：PUT /api/risk/rules/:name 保留（A09 语义：固定纪律高于自定义配置——估值侧应用不变） (8.507625ms)
+ℹ tests 30
+ℹ suites 0
+ℹ pass 30
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 489.559167
