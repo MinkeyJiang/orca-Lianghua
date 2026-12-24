@@ -1,0 +1,158 @@
+✖ 黄金账本·10元开盘样例：ETF 200股 成交价 10.02 / 费用 0 / 现金 7996.00（逐分） (5.09575ms)
+✖ 黄金账本·股票首笔：STOCK_BUY_MIN=200 且佣金万2.5 最低5元（stock-default 路由） (2.315083ms)
+✖ 黄金账本·同日买卖：T+1 当日买入当日卖出被拒 T_PLUS_1；次日可售；卖出资金当日可再买 (2.175292ms)
+✖ 黄金账本·涨停买：涨停日买入拒单 LIMIT_UP_BUY_REJECTED（ETF ±10%） (2.311916ms)
+✖ 黄金账本·跌停卖：跌停日卖出拒单 LIMIT_DOWN_SELL_REJECTED；离场信号不受月频/资金约束拒绝（离场保留） (2.078625ms)
+✖ 黄金账本·停牌：无 K 线日全部操作拒单 SUSPENDED，复牌日恢复 (2.05ms)
+✖ 黄金账本·月频双检：同月第 9 回合买入拒单 MONTHLY_CAP，信号降级仅观察 (2.090375ms)
+✖ 守护 5-1：不传 slippageRate（无 cost_rule 覆盖路径）→ 成交价仍含 20bp 滑点（默认 import SLIPPAGE_RATE） (2.215292ms)
+✖ 守护 5-2：stockFirstLot 异值（300）后 ETF 首笔仍=etfFirstLot=200（显式路由不复用 stockBuyMin） (2.267666ms)
+✖ 守护 5-2 双向：stockFirstLot=300 时股票首笔取 300（路由按资产类型各自生效） (2.118916ms)
+ℹ tests 10
+ℹ suites 0
+ℹ pass 0
+ℹ fail 10
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 80.6375
+
+✖ failing tests:
+
+test at tests/execution-golden.test.ts:51:1
+✖ 黄金账本·10元开盘样例：ETF 200股 成交价 10.02 / 费用 0 / 现金 7996.00（逐分） (5.09575ms)
+  Error [SqliteError]: UNIQUE constraint failed: strategy_revision.name, strategy_revision.params_version
+      at seedRevision (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/tests/execution-helpers.ts:122:6)
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/tests/execution-golden.test.ts:54:19)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.start (node:internal/test_runner/test:1307:17)
+      at startSubtestAfterBootstrap (node:internal/test_runner/harness:358:17) {
+    code: 'SQLITE_CONSTRAINT_UNIQUE'
+  }
+
+test at tests/execution-golden.test.ts:81:1
+✖ 黄金账本·股票首笔：STOCK_BUY_MIN=200 且佣金万2.5 最低5元（stock-default 路由） (2.315083ms)
+  Error [SqliteError]: UNIQUE constraint failed: strategy_revision.name, strategy_revision.params_version
+      at seedRevision (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/tests/execution-helpers.ts:122:6)
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/tests/execution-golden.test.ts:84:19)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19)
+      at Test.run (node:internal/test_runner/test:1512:12)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:358:3) {
+    code: 'SQLITE_CONSTRAINT_UNIQUE'
+  }
+
+test at tests/execution-golden.test.ts:114:1
+✖ 黄金账本·同日买卖：T+1 当日买入当日卖出被拒 T_PLUS_1；次日可售；卖出资金当日可再买 (2.175292ms)
+  Error [SqliteError]: UNIQUE constraint failed: strategy_revision.name, strategy_revision.params_version
+      at seedRevision (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/tests/execution-helpers.ts:122:6)
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/tests/execution-golden.test.ts:117:19)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19)
+      at Test.run (node:internal/test_runner/test:1512:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    code: 'SQLITE_CONSTRAINT_UNIQUE'
+  }
+
+test at tests/execution-golden.test.ts:159:1
+✖ 黄金账本·涨停买：涨停日买入拒单 LIMIT_UP_BUY_REJECTED（ETF ±10%） (2.311916ms)
+  Error [SqliteError]: UNIQUE constraint failed: strategy_revision.name, strategy_revision.params_version
+      at seedRevision (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/tests/execution-helpers.ts:122:6)
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/tests/execution-golden.test.ts:162:19)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19)
+      at Test.run (node:internal/test_runner/test:1512:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    code: 'SQLITE_CONSTRAINT_UNIQUE'
+  }
+
+test at tests/execution-golden.test.ts:183:1
+✖ 黄金账本·跌停卖：跌停日卖出拒单 LIMIT_DOWN_SELL_REJECTED；离场信号不受月频/资金约束拒绝（离场保留） (2.078625ms)
+  Error [SqliteError]: UNIQUE constraint failed: strategy_revision.name, strategy_revision.params_version
+      at seedRevision (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/tests/execution-helpers.ts:122:6)
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/tests/execution-golden.test.ts:186:19)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19)
+      at Test.run (node:internal/test_runner/test:1512:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    code: 'SQLITE_CONSTRAINT_UNIQUE'
+  }
+
+test at tests/execution-golden.test.ts:213:1
+✖ 黄金账本·停牌：无 K 线日全部操作拒单 SUSPENDED，复牌日恢复 (2.05ms)
+  Error [SqliteError]: UNIQUE constraint failed: strategy_revision.name, strategy_revision.params_version
+      at seedRevision (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/tests/execution-helpers.ts:122:6)
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/tests/execution-golden.test.ts:216:19)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19)
+      at Test.run (node:internal/test_runner/test:1512:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    code: 'SQLITE_CONSTRAINT_UNIQUE'
+  }
+
+test at tests/execution-golden.test.ts:244:1
+✖ 黄金账本·月频双检：同月第 9 回合买入拒单 MONTHLY_CAP，信号降级仅观察 (2.090375ms)
+  Error [SqliteError]: UNIQUE constraint failed: strategy_revision.name, strategy_revision.params_version
+      at seedRevision (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/tests/execution-helpers.ts:122:6)
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/tests/execution-golden.test.ts:247:19)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19)
+      at Test.run (node:internal/test_runner/test:1512:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    code: 'SQLITE_CONSTRAINT_UNIQUE'
+  }
+
+test at tests/execution-golden.test.ts:281:1
+✖ 守护 5-1：不传 slippageRate（无 cost_rule 覆盖路径）→ 成交价仍含 20bp 滑点（默认 import SLIPPAGE_RATE） (2.215292ms)
+  Error [SqliteError]: UNIQUE constraint failed: strategy_revision.name, strategy_revision.params_version
+      at seedRevision (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/tests/execution-helpers.ts:122:6)
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/tests/execution-golden.test.ts:284:19)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19)
+      at Test.run (node:internal/test_runner/test:1512:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    code: 'SQLITE_CONSTRAINT_UNIQUE'
+  }
+
+test at tests/execution-golden.test.ts:295:1
+✖ 守护 5-2：stockFirstLot 异值（300）后 ETF 首笔仍=etfFirstLot=200（显式路由不复用 stockBuyMin） (2.267666ms)
+  Error [SqliteError]: UNIQUE constraint failed: strategy_revision.name, strategy_revision.params_version
+      at seedRevision (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/tests/execution-helpers.ts:122:6)
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/tests/execution-golden.test.ts:298:19)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19)
+      at Test.run (node:internal/test_runner/test:1512:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    code: 'SQLITE_CONSTRAINT_UNIQUE'
+  }
+
+test at tests/execution-golden.test.ts:313:1
+✖ 守护 5-2 双向：stockFirstLot=300 时股票首笔取 300（路由按资产类型各自生效） (2.118916ms)
+  Error [SqliteError]: UNIQUE constraint failed: strategy_revision.name, strategy_revision.params_version
+      at seedRevision (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/tests/execution-helpers.ts:122:6)
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s2-t07/tests/execution-golden.test.ts:316:19)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19)
+      at Test.run (node:internal/test_runner/test:1512:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    code: 'SQLITE_CONSTRAINT_UNIQUE'
+  }

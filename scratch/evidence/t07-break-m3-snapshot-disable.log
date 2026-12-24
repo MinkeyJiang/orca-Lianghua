@@ -1,0 +1,10 @@
+# M3 破坏：rules_version 快照 enabled=false 分支失效（回读守护失效面）——预期 快照禁用规则 红
+✖ 快照禁用规则：max_monthly_trades.enabled=false → 月频上限放开（不拒 MONTHLY_CAP，回读守护同源） (2.770708ms)
+ℹ pass 5
+ℹ fail 1
+✖ failing tests:
+✖ 快照禁用规则：max_monthly_trades.enabled=false → 月频上限放开（不拒 MONTHLY_CAP，回读守护同源） (2.770708ms)
+  AssertionError [ERR_ASSERTION]: 快照禁用该规则时不得拒 MONTHLY_CAP（enabled=false→∞）
+# M3 恢复后（预期全绿）
+ℹ pass 6
+ℹ fail 0
