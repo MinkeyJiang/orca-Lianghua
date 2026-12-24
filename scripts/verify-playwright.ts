@@ -1052,6 +1052,72 @@ if (leftT.n !== 0) { console.error('cleanup incomplete:', leftT.n); process.exit
     await page.screenshot({ path: path.join(SHOT_DIR, "kline-hk00700.png"), fullPage: false });
     console.log("[verify] screenshot saved: scratch/shots/kline-hk00700.png");
 
+    // ---------- S1-T11：工作台（/workspace.html）—— 聚合页渲染 + 密度偏好 + 窄屏 360px ----------
+    {
+      const wpage = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+      wpage.on("pageerror", (err) => failures.push(`workspace pageerror: ${err.message}`));
+      try {
+        // 旧页导航补链（C11 回归兼容）：四旧页均可点「工作台」
+        for (const p of ["signals.html", "recommend.html", "strategy.html", ""]) {
+          const np = await browser.newPage();
+          await np.goto(`${BASE}/${p}`, { waitUntil: "domcontentloaded" });
+          const hasLink = (await np.locator('nav.page-nav a[href="/workspace.html"]').count()) >= 1;
+          if (!hasLink) failures.push(`${p || "index"} 页导航缺「工作台」链接（T11 回归兼容）`);
+          await np.close();
+        }
+
+        await wpage.goto(`${BASE}/workspace.html`, { waitUntil: "domcontentloaded" });
+        // 聚合响应回来后每模块一卡（10 模块卡片全渲染）
+        await wpage.waitForFunction(
+          () => document.querySelectorAll("#ws-grid .ws-card").length >= 10,
+          { timeout: 30000 },
+        );
+        // 每卡都带 moduleState 标注（正常/降级/不可用）
+        const stateBadges = await wpage.locator("#ws-grid .ws-card .ws-state").count();
+        if (stateBadges < 10) failures.push(`workspace 模块卡缺状态徽章（仅 ${stateBadges} 个）`);
+        // 观察入口卡（T12 入口）：计数 + 明细链接（空库为降级空态，属预期展示）
+        const obsCard = wpage.locator('.ws-card[data-module="observation"]');
+        if ((await obsCard.count()) !== 1) failures.push("workspace 缺观察入口卡（T12）");
+        const obsText = await obsCard.innerText();
+        if (!obsText.includes("暂无观察条件") && !obsText.includes("观察明细")) {
+          failures.push(`观察入口卡空态文案缺失（实际：${obsText.slice(0, 60)}）`);
+        }
+        // 密度切换：cozy → compact（PATCH /api/v2/preferences 持久化）→ GET 回读一致
+        await wpage.selectOption("#density-select", "compact");
+        await wpage.waitForTimeout(400);
+        const bodyClass = await wpage.evaluate(() => document.body.className);
+        if (!bodyClass.includes("density-compact")) failures.push("密度切换未应用 body class");
+        const pref = await (await fetch(`${BASE}/api/v2/preferences`)).json();
+        if (pref?.data?.preferences?.density !== "compact") {
+          failures.push(`密度偏好未持久化（GET 回读=${pref?.data?.preferences?.density}）`);
+        }
+        await wpage.screenshot({ path: path.join(SHOT_DIR, "workspace.png"), fullPage: true });
+        console.log("[verify] screenshot saved: scratch/shots/workspace.png");
+
+        // 窄屏 360px（C11）：无横向滚动 + 焦点可见（focus-visible outline）
+        await wpage.setViewportSize({ width: 360, height: 800 });
+        await wpage.waitForTimeout(400);
+        const scrollW = await wpage.evaluate(() => document.documentElement.scrollWidth);
+        if (scrollW > 360) failures.push(`360px 窄屏横向溢出（scrollWidth=${scrollW} > 360）`);
+        await wpage.keyboard.press("Tab");
+        const focused = await wpage.evaluate(() => {
+          const el = document.activeElement;
+          if (!el) return false;
+          const st = getComputedStyle(el);
+          return st.outlineStyle !== "none" && parseFloat(st.outlineWidth) > 0;
+        });
+        if (!focused) failures.push("键盘 Tab 后焦点样式不可见（focus-visible 缺失）");
+        await wpage.screenshot({ path: path.join(SHOT_DIR, "workspace-360.png"), fullPage: false });
+        console.log("[verify] screenshot saved: scratch/shots/workspace-360.png");
+        // 密度恢复 cozy（不污染后续验证）
+        await wpage.selectOption("#density-select", "cozy");
+        await wpage.waitForTimeout(300);
+        await wpage.close();
+      } finally {
+        // 页面已关闭；失败已记入 failures
+      }
+    }
+
     await browser.close();
   } catch (e) {
     failures.push(String(e?.message || e));
