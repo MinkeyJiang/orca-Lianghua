@@ -350,6 +350,45 @@ test("T09 C09-4：持仓增删改回归（旧契约不动）+ PUT 带过期 If-M
   }
 });
 
+// ---------------------------------------------------------------------------
+// PM 终审 O-1（R09 估值语义裁定）：有持仓但全缺价 → 顶层与 byCurrency 桶
+// totalMarketValue 必须 null（不展示 0）；只有空持仓才允许 0（真实零语义）。
+// 破坏注入点（修复前行为）：跨币口径 crossOk=单币种 → sumInCny(空已估值集)=0
+// → 有持仓全缺价顶层算出 0（冒充已估值归零）；桶级 b.quoted>0?…:null 桶级本对，
+// 顶层-桶级不同口径即红。
+// ---------------------------------------------------------------------------
+
+test("T09 O-1：有持仓+全缺价——顶层 totalMarketValue/totalPnl=null、byCurrency 桶 null（不冒充 0）", async () => {
+  freshDb();
+  seedPosition("SH600519", 1, 100); // 唯一持仓（CNY 桶），但报价全缺
+  const quotesFn: QuotesFn = async (codes) => ({ quotes: [], failed: [...codes] });
+  const ex = await buildExposures({ quotesFn });
+  assert.equal(ex.totalMarketValue, null, "有持仓+全缺价 → 顶层总市值 null（不冒充 0，PM O-1 裁定）");
+  assert.equal(ex.totalPnl, null, "顶层总盈亏 null（无一行可估值，不汇总）");
+  assert.equal(ex.byCurrency.length, 1, "有持仓 → CNY 桶存在");
+  const cny = ex.byCurrency[0]!;
+  assert.equal(cny.totalMarketValue, null, "桶级 totalMarketValue null（与顶层同口径）");
+  assert.equal(cny.totalPnl, null, "桶级 totalPnl null（桶内全缺价）");
+  assert.equal(cny.totalCost, 100, "桶级成本仍真实可得（成本不依赖行情）");
+  assert.deepEqual(cny.coverage, { quoted: 0, total: 1 }, "桶级 coverage 真实（0/1）");
+  assert.ok(
+    ex.gaps.some((g) => g.kind === "ALL_QUOTES_MISSING"),
+    "gaps 显式 ALL_QUOTES_MISSING（全量未知分列）",
+  );
+  assert.deepEqual(ex.coverage, { quoted: 0, expected: 1 }, "顶层 coverage 真实（0/1）");
+  assert.deepEqual(ex.valuation.missingCodes, ["SH600519"], "审计留痕缺价行");
+});
+
+test("T09 O-1：空持仓——顶层 totalMarketValue=0/totalPnl=0（真实零语义）、byCurrency 空集", async () => {
+  freshDb();
+  const ex = await buildExposures({ quotesFn: async (codes) => ({ quotes: [], failed: [...codes] }) });
+  assert.equal(ex.totalMarketValue, 0, "空持仓 → 0（真实零，非缺失冒充；PM O-1 唯一允许 0 的场景）");
+  assert.equal(ex.totalPnl, 0, "空持仓 → 总盈亏 0");
+  assert.equal(ex.byCurrency.length, 0, "无持仓 → 无币种桶（空集，不虚造桶）");
+  assert.deepEqual(ex.coverage, { quoted: 0, expected: 0 }, "coverage 0/0 = 真实零持仓语义");
+  assert.equal(ex.valuation.allQuotesKnown, true, "空持仓视为全可估（无缺口可留）");
+});
+
 test("T09 C09-4：PUT /api/risk/rules/:name 保留（A09 语义：固定纪律高于自定义配置——估值侧应用不变）", async () => {
   const { server, base } = await startTestApp();
   try {

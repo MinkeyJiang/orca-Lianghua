@@ -1,0 +1,91 @@
+[signal-tracker] 回填失败 SH600519@2026-12-16： Too few parameter values were provided
+✔ signal-tracker：迁移 v6 建 signal_tracker 表与索引（T10 起 v14 只增追加批次/缺因列） (7.055375ms)
+✔ signal-tracker：重复迁移幂等 (2.551375ms)
+✔ signal-tracker：UNIQUE(code,signal_date,strategy) 拒绝重复登记 (2.459458ms)
+✔ signal-tracker：registerSignalsFromScan 只登 buy、幂等、risk_downgraded 与信号价缺失标注 (2.47875ms)
+✔ signal-tracker：closeAfterTradingDays 交易日序（停牌顺延 / 不足→null / 严格晚于信号日） (3.229792ms)
+✔ signal-tracker：loadKlineCloses 返回日期升序 (2.389042ms)
+✔ signal-tracker：backfillTrackerReturns T+1/T+5 收益与 done 判定（T10 市场日口径） (2.530875ms)
+✔ signal-tracker：仅1根后续K线 → T+1 回填、保持 tracking（数据不足不虚造，二次回填不空转） (2.365375ms)
+✔ signal-tracker：K线全部到齐（5个市场日）→ T+5 回填并 done (2.318875ms)
+✖ signal-tracker：trigger_price 缺失 → 不回填不虚造（保持 tracking）+ F3 缺因落库回归 (2.755792ms)
+✔ signal-tracker：maybeBackfillTracker 同日去重 + 次日可再回填 (2.380541ms)
+✔ signal-tracker：trackerSeriesByStrategy 按策略分组 + riskDowngraded 标注 (2.122125ms)
+✔ signal-tracker：listTrackerRows 日期过滤与 limit 裁剪 (2.259084ms)
+✔ signal-tracker：trackerSummary 胜率分母=已回填数，空库显式说明 (2.173084ms)
+[scan] 快照冻结：snap-20261216-001（digest=4f53cda18c2b…，excluded=3）
+[scan] job 1（ma_cross）attempt=0 state=succeeded events=3
+[scan] job 2（breakout）attempt=0 state=succeeded events=3
+[scan] 信号跟踪登记 2 条（date=2026-12-16）
+[scan] 扫描完成 2026-12-16 策略=[ma_cross,breakout] exitOnly=[] universe=2 过滤={} 扫描=2 信号=2 3ms
+[scan] 快照冻结：snap-20261216-001（digest=4f53cda18c2b…，excluded=3）
+[scan] job 1（ma_cross）已被其他 worker 认领，本次跳过提交
+[scan] job 2（breakout）已被其他 worker 认领，本次跳过提交
+[scan] 扫描完成 2026-12-16 策略=[ma_cross,breakout] exitOnly=[] universe=2 过滤={} 扫描=2 信号=2 0ms
+✔ signal-tracker API：track 列表/日期过滤/limit、summary、非法 date 400 (47.977833ms)
+✔ signal-tracker：runScan 后自动登记 buy 信号（含幂等重扫） (6.794292ms)
+✔ N1：advice 非持仓强买条目透传当日扫描 riskFlags/riskDowngraded (3.434833ms)
+✔ N2：spot ok:true 空快照不当有效数据缓存（第二次请求重新取数） (5.908916ms)
+✔ T09 E11：部分缺价——已估值部分正常算盈亏 +5，总盈亏 null+missingReason（禁止缺值加零） (5.391416ms)
+✔ T09 E11：全量未知（全部缺价）——总市值/总盈亏 null 分列，不得算 0 或负数 (2.719709ms)
+✔ T09 E11：全量有价——总盈亏数值正常（+5 场景回归不破） (3.113875ms)
+✔ T09 C09-2：混合币种无汇率——byCurrency 分列、totalMarketValueCny null（不造汇率不折算） (2.542875ms)
+✔ T09 C09-2：汇率可得时跨币汇总（注入 fxRates 夹具）+ 单币种场景正常数值 (2.296208ms)
+✔ T09 C09-3：现金未核——availableCash 独立状态 UNKNOWN，不入总权益、不造 0 (2.222208ms)
+✔ T09 A09：createApp 部署态 GET /api/v2/exposures 可达（信封+coverage+riskVersion+gaps） (22.267375ms)
+✔ T09 A09：asOf 参数非法 → 400（INVALID_ASOF）；空持仓 → 200 空集（全零真实语义） (7.181625ms)
+✔ T09 C09-4：持仓增删改回归（旧契约不动）+ PUT 带过期 If-Match → 409 VERSION_CONFLICT (293.122ms)
+✖ T09 O-1：有持仓+全缺价——顶层 totalMarketValue/totalPnl=null、byCurrency 桶 null（不冒充 0） (10.567916ms)
+✔ T09 O-1：空持仓——顶层 totalMarketValue=0/totalPnl=0（真实零语义）、byCurrency 空集 (5.988333ms)
+✔ T09 C09-4：PUT /api/risk/rules/:name 保留（A09 语义：固定纪律高于自定义配置——估值侧应用不变） (7.379375ms)
+ℹ tests 30
+ℹ suites 0
+ℹ pass 28
+ℹ fail 2
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 459.85575
+
+✖ failing tests:
+
+test at tests/signal-tracker.test.ts:277:1
+✖ signal-tracker：trigger_price 缺失 → 不回填不虚造（保持 tracking）+ F3 缺因落库回归 (2.755792ms)
+  AssertionError [ERR_ASSERTION]: 缺因落库 t1_missing_reason（不再是不写入的死代码）
+  + actual - expected
+  
+  + null
+  - '信号价缺失（trigger_price_missing=1）不回填不虚造'
+  
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s1-t09/tests/signal-tracker.test.ts:289:10)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19)
+      at Test.run (node:internal/test_runner/test:1512:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: null,
+    expected: '信号价缺失（trigger_price_missing=1）不回填不虚造',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests/t09-exposures.test.ts:361:1
+✖ T09 O-1：有持仓+全缺价——顶层 totalMarketValue/totalPnl=null、byCurrency 桶 null（不冒充 0） (10.567916ms)
+  AssertionError [ERR_ASSERTION]: 有持仓+全缺价 → 顶层总市值 null（不冒充 0，PM O-1 裁定）
+  
+  0 !== null
+  
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s1-t09/tests/t09-exposures.test.ts:366:10)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1454:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 0,
+    expected: null,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
