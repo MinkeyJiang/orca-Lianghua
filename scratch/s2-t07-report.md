@@ -147,3 +147,76 @@
 - 脚本：scripts/migration-v16-rollback.ts
 - 测试：tests/{migration-v16,execution-golden,execution-versioning,backtest-v2-api}.test.ts + tests/execution-helpers.ts
 - 证据：scratch/evidence/t07-*（红 4 组、绿全量、变异 3 组、回退演练、pytest、Playwright、prod 前后哈希）、scratch/migration-v16-rollback-evidence.json
+
+## PM 二轮复检修复（Round 3，msg_26809187f338）
+
+PM 判定 round-2「601 通过」无效：P0 只做 `date <= as_of` 仍读活表（非冻结载荷）、
+P1 legacy 测试名为 legacy 实则调 executeRun、P1 复现性缺 params_digest 列/DB 重放/GET 快照。
+三项深化修复与证据（先红 t07r3-red-fixes.log：10 用例 8 红 2 绿；实现后 10/10 绿）：
+
+### 1. P0 快照时点隔离（深化：冻结载荷消费）
+- 修复（engine.ts executeRun）：优先 `pointInTimeQuery({snapshotId, db, domain:"daily-kline", instrumentId})`
+  → snapshot_item → clean_revision.payload_std 冻结载荷（store.ts 点时语义：ingested/published ≤
+  decision_at 且 event_at 市场日 ≤ as_of；同日更晚入库=UNAVAILABLE_AT_TIME 缺口，不在清单）。
+  payload_std 约定：JSON 数组逐行 `{date,open,high,low,close,volume?}`（整段日 K 序列；与 scan.ts
+  parseFrozenKlinePayload 同源）。快照无该标的冻结清单 → 显式降级读活表（`dataSource:"live"` +
+  `degraded:true`，POST/GET 信封透出，不静默——PM：活表仅作显式降级兜底）。
+- 直接破坏测试①：冻结后同日 16:05 更晚入库修订 + 活表同步改写 → 回测逐位不变（读活表实现此处红）。
+- 直接破坏测试②：冻结后活表全表 UPDATE 99 元 → 回测逐位不变（逐笔/逐日/终值三断言）。
+- A07 面同锁：冻结快照下两跑夹活表改写 → 两 run 逐位一致 + 信封 degraded=false。
+
+### 2. P1 legacy 路径真验证 + 三路同判锁
+- round-2 缺陷承认：tests/recheck-fixes.test.ts「legacy」用例实调 executeRun（executeRun 冒名 legacy）。
+- 修复（tests/recheck-r3.test.ts）：调用真实 `runBacktest(rows, params)`（src/server/backtest.ts）：
+  `runBacktest(flatDays("SZ159995",…,30), {code:"SZ159995"}).t0 === false`；阳性对照 SH511010
+  `t0 === true`（证明 .t0 由真实实现计算，非恒 false）。
+- 三路同判锁：W3 池 14 只逐一 shared(isT0Instrument)=false ∧ legacy(runBacktest.t0)=false ∧
+  execution-v1(同日 buy+exit 脚本 → T_PLUS_1 拒单)——同标的同交易制度，任一分叉即红。
+- 先红说明：round-2 已修 shared 白名单，故本组验证测试到位即绿（红证据由破坏变异提供：
+  t07r3-break-p1-t0-whitelist.log——SZ159995 回加白名单 → 4 用例红 → 还原 → 21/21 绿）。
+
+### 3. P1 run 复现性闭环（深化：v17 + DB 重放 + GET 快照）
+- **v17 选型说明**：v16 已随待修基线 tag `s2-t07-integrated`（0796846）发布，按「版本号只增不减」
+  规范追加 v17（run.params_digest TEXT 可空列），不改写 v16 历史步骤。存量 run 行 digest NULL
+  不回填（append-only 账本不篡改）。
+- persistRun 落库 params_json + params_digest（routes.ts）；GET /api/v2/backtests/:id 返回
+  paramsJson + paramsDigest（与 run 行逐位一致断言）。
+- **DB 重放** POST /api/v2/backtests/:id/replay：读 run 行内快照重放（paramsJsonLocked）——
+  重放语义=历史复现：不回读 registry 当前值、**绕过 VERSION_CHANGED 409**（engine.ts 重放豁免：
+  `paramsJsonLocked != null` 时跳过版本比对；受理面 409 门禁保持不变）；params_digest 存在时先验
+  SHA-256(params_json) 一致（篡改 → 409 DIGEST_MISMATCH）；重放结果与原 run 落库 fill_event/equity
+  逐位比对，matches 如实返回。
+- 先红：t07r3-red-fixes.log（409 触发红 / replay 路由 404 红 / params_digest 列缺失红 /
+  GET 无 paramsJson 红）。
+- 破坏：t07r3-break-p1-replay409.log（重放豁免移除 → 409 恒生效 → 2 用例红 → 还原绿）+
+  t07r3-break-p1-persist-digest.log（digest 落库恒 NULL → 2 用例红 → 还原绿）。
+
+### Round 3 破坏变异矩阵（均先红 → 还原 → 绿）
+
+| # | 变异靶点 | 红日志 | 红用例 | 还原后 |
+| --- | --- | --- | --- | --- |
+| ① | 冻结路径切断（pointInTimeQuery 恒空 → 强制活表） | t07r3-break-p0-frozen.log | 3 红（P0①②+A07 面） | 10/10 |
+| ② | 重放豁免移除（409 恒生效） | t07r3-break-p1-replay409.log | 2 红（引擎面+DB 面） | 10/10 |
+| ③ | SZ159995 回加 T0 白名单 | t07r3-break-p1-t0-whitelist.log | 4 红（round2+round3 锁） | 21/21 |
+| ④ | persistRun digest 恒 NULL | t07r3-break-p1-persist-digest.log | 2 红（DB 面+GET） | 10/10 |
+
+### Round 3 全量数字
+
+| 项 | 结果 |
+| --- | --- |
+| tsc | 0 错 |
+| Node 全量 | 616 tests / 611 pass / 0 fail / 5 skip（round2 606/601 → 只增不减，+10 用例） |
+| 先红 | t07r3-red-fixes.log：10 用例 8 红 / 2 绿（legacy 组为变异型先红，见上说明） |
+| pytest | 56 passed |
+| Playwright | 见 t07r3-playwright.log |
+| v16→v17 drill | RESULT=PASS（24 checks，含 replayHasParamsDigest/incrementalHasParamsDigest） |
+| 生产库 | sha256 6cdb9bf5…980ffc 前后一致（零写入） |
+
+### Round 3 交付物增量
+- 代码：src/server/execution/engine.ts（冻结载荷消费+重放豁免+dataSource/degraded）、
+  src/server/execution/routes.ts（persist digest+GET 快照+POST :id/replay）、
+  src/server/migrations.ts（v17 + TARGET=17）
+- 测试：tests/recheck-r3.test.ts（10 用例）；版本 pin 更新 6 文件（16→17，附 17 语义注记）；
+  tests/migration-v16.test.ts 目标断言改 ≥16 语义
+- 脚本：scripts/migration-v16-rollback.ts（v17 列校验 replayHasParamsDigest 等 2 checks）
+- 证据：scratch/evidence/t07r3-*（先红、4 组破坏、绿全量、pytest、Playwright、drill、prod 前后哈希）
