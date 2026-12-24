@@ -6,6 +6,7 @@ import { openDb, closeDb, dbPath, getDb } from "./db.js";
 import * as positions from "./positions.js";
 import * as watchlist from "./watchlist.js";
 import { buildPositionsView } from "./portfolio.js";
+import { buildExposures, isValidCalendarDate as isValidExposureAsOf } from "./exposures.js";
 import { getQuotes, getKlines, searchStocks } from "./quotes.js";
 import { getStoredKlines, syncKlines, parseAdjust, applyAdjust } from "./klines.js";
 import { seedEtfMetaRows } from "./quant/etfMetaWhitelist.js";
@@ -102,6 +103,25 @@ export function createApp(
   app.put(
     "/api/positions/:id",
     wrap(async (req, res) => {
+      // S1-T09（07 A09 修改冲突）：带 If-Match 时与当前 updated_at 比对，
+      // 过期（≠当前值）→ 409 STATE_CONFLICT（旧调用不带 If-Match 零变化，兼容）。
+      const ifMatch = req.headers["if-match"];
+      if (ifMatch != null) {
+        const existing = positions.getPosition(Number(req.params.id));
+        if (String(ifMatch) !== existing.updatedAt) {
+          res.status(409).json({
+            ok: false,
+            degraded: false,
+            reason: `修改冲突：持仓 id=${existing.id} 已被其它修改更新（If-Match 过期；期望 ${String(ifMatch)}，当前 ${existing.updatedAt}）`,
+            code: "STATE_CONFLICT",
+            retryable: false,
+            field: "If-Match",
+            traceId: `pos-${Date.now()}`,
+            data: { id: existing.id, currentUpdatedAt: existing.updatedAt },
+          });
+          return;
+        }
+      }
       const updated = positions.updatePosition(Number(req.params.id), req.body ?? {});
       res.json(updated);
     }),
@@ -111,6 +131,42 @@ export function createApp(
     "/api/positions/:id",
     wrap(async (req, res) => {
       res.json(positions.deletePosition(Number(req.params.id)));
+    }),
+  );
+
+  // ---------- S1-T09（A09）：持仓与估值暴露端点 ----------
+  // GET /api/v2/exposures?asOf=：byCurrency（按币种聚合）、coverage（行情覆盖率）、
+  // availableCash（现金未核=独立状态 UNKNOWN，PM 口径）、riskVersion（风控规则摘要）、
+  // gaps（缺价/缺汇率/现金未核显式分列）。部分估值仍 200（总盈亏 null）——不造亏损不造汇率。
+  // 修改冲突语义：旧持仓编辑（POST/PUT/DELETE /api/positions）与 PUT /api/risk/rules/:name
+  // 全部保留（07 A09 兼容约束）；PUT 带 If-Match 过期 → 409 STATE_CONFLICT。
+  app.get(
+    "/api/v2/exposures",
+    wrap(async (req, res) => {
+      const asOfRaw = req.query.asOf != null ? String(req.query.asOf).trim() : "";
+      if (asOfRaw && !isValidExposureAsOf(asOfRaw)) {
+        res.status(400).json({
+          ok: false,
+          degraded: false,
+          reason: `非法的 asOf 参数：${asOfRaw}（应为真实存在的日期，YYYY-MM-DD）`,
+          code: "INVALID_ASOF",
+          retryable: false,
+          field: "asOf",
+          traceId: `exp-${Date.now()}`,
+          data: null,
+        });
+        return;
+      }
+      const data = await buildExposures({ asOf: asOfRaw || undefined });
+      const allQuotesKnown = data.coverage.quoted === data.coverage.expected;
+      const hasGaps = data.gaps.length > 0;
+      res.json({
+        ok: true,
+        degraded: !allQuotesKnown || hasGaps,
+        reason: !allQuotesKnown ? "PARTIAL_VALUATION" : hasGaps ? "HAS_GAPS" : null,
+        traceId: `exp-${Date.now()}`,
+        data,
+      });
     }),
   );
 

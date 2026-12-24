@@ -1,0 +1,13 @@
+# T09 生产库零写入核验 · 读时点 2026-12-24 09:20 (+08:00) 前置快照
+
+前置快照（只读 mode=ro URI/readonly 打开核验；主文件 SHA-256 本机 shasum）：
+- file: /Users/minkey/智能体工作空间/orca-Lianghua/data/dashboard.db（主仓）
+- SHA-256: 3c943d05d83c9bf89a395f4181517b818100f7f7b56228bcff286dacb307ec64
+- mtime: Dec 17 16:44:31 2026（1187840 bytes）
+- user_version: 13（T05/T06 已部署；本批不动生产库、不重启看板/侧车）
+- 行数（readonly）：positions=3 watchlist=3 kline_day=4128 scan_results=12
+  stock_meta=5599 strategies=2 risk_rules=6 signal_tracker=0 snapshot=1
+  event_ledger=0 job=2 source_registry=12 raw_revision=0 clean_revision=0
+- WAL 现存：dashboard.db-wal/-shm（常驻看板服务正常状态，本 worker 不触碰）
+
+后置快照：见 t09-prod-after.txt（worker 完成前复核；SHA-256/mtime/size/uv/行数五重一致 = 零写入）。
