@@ -458,9 +458,25 @@ export function backfillTrackerReturns(): { backfilled: number; examined: number
   const tx = db.transaction(() => {
     for (const row of rows) {
       try {
-        // trigger_price 缺失：显式保持 tracking（不虚造收益），缺因可解释
+        // trigger_price 缺失：显式保持 tracking（不虚造收益），缺因可解释。
+        // F3（PM 终审修复）：v15 加列后 UPDATE 占位 13 个（t1_return/t1_date×2/t5_return/
+        // t5_date×2/t1_missing_reason×2/t5_missing_reason×2/status/updated_at/id），
+        // 修复前仅 11 实参 → better-sqlite3 RangeError 被 catch 吞掉，缺因落库是死代码；
+        // 现补齐 13 实参：缺因正确映射到 t1_missing_reason（CASE ? IS NOT NULL 触发写入），
+        // t5_missing_reason 保持 null（该分支只指认 T+1 缺因，不虚造 T+5 缺因）。
         if (row.trigger_price_missing === 1 || !Number.isFinite(row.trigger_price as number)) {
-          update.run(null, null, null, null, null, null, "信号价缺失（trigger_price_missing=1）不回填不虚造", null, "tracking", now, row.id);
+          update.run(
+            null,                                                     // t1_return = COALESCE(?, t1_return)
+            null, null,                                               // t1_date CASE 条件+取值
+            null,                                                     // t5_return = COALESCE(?, t5_return)
+            null, null,                                               // t5_date CASE 条件+取值
+            "信号价缺失（trigger_price_missing=1）不回填不虚造",       // t1_missing_reason CASE 条件
+            "信号价缺失（trigger_price_missing=1）不回填不虚造",       // t1_missing_reason CASE 取值
+            null, null,                                               // t5_missing_reason CASE 条件+取值（保持 null，不覆写）
+            "tracking",                                               // status
+            now,                                                      // updated_at
+            row.id,                                                   // WHERE id
+          );
           continue;
         }
         // T10 市场日口径：先定位第 1/第 5 个市场日，再看该日有无该股 K 线（停牌不顺延）
