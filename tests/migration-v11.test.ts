@@ -81,7 +81,7 @@ test("v11 迁移：目标版本 11，五张新表字段/索引/唯一约束/外�
     const d = openDbFile(file);
     runMigrations(d);
 
-    assert.equal(TARGET_SCHEMA_VERSION, 13, "T05-C→T06-A：TARGET_SCHEMA_VERSION 历次演进 11→12（v12 修订链）→13（T06-A 快照/事件账）；版本号只增不减");
+    assert.equal(TARGET_SCHEMA_VERSION, 14, "T05-C→T06-A→T10：TARGET_SCHEMA_VERSION 历次演进 11→12（v12 修订链）→13（T06-A 快照/事件账）→14（T10 跟踪批次引用）；版本号只增不减");
     assert.equal(Number(d.pragma("user_version", { simple: true })), TARGET_SCHEMA_VERSION);
 
     const tables = schemaRows(d)
@@ -253,12 +253,15 @@ test("v11 迁移：既有 15 表结构（建表 SQL/索引）逐字节不变", (
     const preColumns = Object.fromEntries(OLD_TABLES.map((t) => [t, columnsOf(pre, t)]));
     pre.close();
 
-    migrateFull(file);
+    // 只迁到 v11（后续批次 v12..v14 各自批内演进；本用例锁定 v11 迁移自身零改动旧表）
+    const mid = openDbFile(file);
+    runMigrations(mid, { targetVersion: 11 });
+    mid.close();
 
     const post = openDbFile(file);
     assert.equal(
       Number(post.pragma("user_version", { simple: true })),
-      TARGET_SCHEMA_VERSION,
+      11,
       "前置：必须已完成 v11 迁移",
     );
     assert.deepEqual(oldSchemaRows(post), preSchema, "v11 不得改动旧表/旧索引的建表 SQL");
@@ -515,10 +518,13 @@ test("v11 升级：v10 库 → v11，既有表与数据零丢失、新表可用�
     const preColumns = Object.fromEntries(OLD_TABLES.map((t) => [t, columnsOf(pre, t)]));
     pre.close();
 
-    migrateFull(file);
+    // 只迁到 v11（v12..v14 后续批次各自演进；本用例锁定 v11 升级零丢失旧数据）
+    const mid = openDbFile(file);
+    runMigrations(mid, { targetVersion: 11 });
+    mid.close();
 
     const d = openDbFile(file);
-    assert.equal(Number(d.pragma("user_version", { simple: true })), TARGET_SCHEMA_VERSION);
+    assert.equal(Number(d.pragma("user_version", { simple: true })), 11, "前置：已完成 v11 升级");
 
     // 既有表逐行零丢失
     assert.deepEqual(oldTableRows(d), preRows, "既有 15 表逐行快照必须完全一致");
@@ -553,10 +559,10 @@ test("v11 升级：v10 库 → v11，既有表与数据零丢失、新表可用�
        VALUES (?, ?, 'fresh', 'pass', 'ok', 12)`,
     ).run(srcId, NOW);
 
-    // 复跑幂等
+    // 复跑幂等（局部复迁到 v11；若复用 runMigrations(d) 会继续执行 v12..v14 改变状态）
     const first = fullState(d);
     const firstDigest = stateDigest(d);
-    runMigrations(d);
+    runMigrations(d, { targetVersion: 11 });
     assert.deepEqual(fullState(d), first, "复跑必须零变化");
     assert.equal(stateDigest(d), firstDigest);
 

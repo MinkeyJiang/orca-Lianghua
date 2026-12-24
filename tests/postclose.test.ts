@@ -88,7 +88,7 @@ test("postclose：迁移 v7 建 push_messages 表与索引（幂等；T04 起目
   freshDb();
   const db = getDb();
   // v9（T03-D 批次留痕）后 TARGET_SCHEMA_VERSION=9：v7 表结构 + push_messages 不受 v8/v9 影响（只增列/新表）
-  assert.equal(TARGET_SCHEMA_VERSION, 13, "T05-C→T06-A：schema 版本历次演进 9→10→11→12→13 在案，版本只增不减（13=T06-A 快照/事件账）");
+  assert.equal(TARGET_SCHEMA_VERSION, 14, "T05-C→T06-A→T10：schema 版本历次演进 9→10→11→12→13→14 在案，版本只增不减（13=T06-A 快照/事件账，14=T10 跟踪批次引用）");
   assert.equal(Number(db.pragma("user_version", { simple: true })), TARGET_SCHEMA_VERSION);
   const cols = (db.prepare("PRAGMA table_info(push_messages)").all() as { name: string }[]).map((c) => c.name);
   assert.deepEqual(cols, ["id", "date", "title", "body", "sent_at", "read"]);

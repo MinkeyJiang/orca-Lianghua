@@ -1,0 +1,24 @@
+/Users/minkey/orca/workspaces/orca-Lianghua/s1-t10/tests/t10-tracking.test.ts:37
+  closeOnMarketDay,
+  ^
+SyntaxError: The requested module '../src/server/signal-tracker.ts' does not provide an export named 'closeOnMarketDay'
+    at ModuleJobSync.instantiateSync (node:internal/modules/esm/module_job:635:19)
+    at ModuleJobSync.run (node:internal/modules/esm/module_job:663:12)
+    at node:internal/modules/esm/loader:698:42
+
+Node.js v26.15.0
+✖ tests/t10-tracking.test.ts (47.090916ms)
+ℹ tests 1
+ℹ suites 0
+ℹ pass 0
+ℹ fail 1
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 49.55925
+
+✖ failing tests:
+
+test at tests/t10-tracking.test.ts:1:1
+✖ tests/t10-tracking.test.ts (47.090916ms)
+  'test failed'

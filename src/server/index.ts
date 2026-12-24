@@ -30,7 +30,7 @@ import { listAnomalies } from "./anomaly.js";
 import { listRiskRules, updateRiskRule } from "./risk.js";
 import { createQualityRouter } from "./quality/routes.js";
 import { createSnapshotRouter } from "./snapshot/routes.js";
-import { listTrackerRows, trackerSummary } from "./signal-tracker.js";
+import { listTrackerRows, trackerSummary, trackingBatchQuery } from "./signal-tracker.js";
 import { latestPushMessage, listPushMessages, markPushRead, generateAndStorePush } from "./postclose.js";
 import { buildStrategyBoard } from "./strategy-board.js";
 import { getDecisionRow, listPendingDecisions } from "./decisionGate.js";
@@ -570,6 +570,65 @@ export function createApp(
         return;
       }
       res.json(trackerSummary(dateRaw || undefined));
+    }),
+  );
+
+  // ---------- T10 A10：跟踪与复盘（分母口径 C10） ----------
+  // GET /api/v2/tracking?jobId=&revisionId=&cursor=&type=&limit=：跟踪分母与记录（v2 信封）。
+  // 分母口径（C10）：eligibleN=登记在册 buy 候选（应回填数）；filledN=各期限已回填数
+  // （独立分母，仅已回填进入各自分母）；胜率分母=已回填数；缺价/停牌保留 null+missingReason
+  // 不推移日期；jobId/revisionId 过滤 → 旧批次分母不因新批次变化（不重计）。
+  app.get(
+    "/api/v2/tracking",
+    wrap(async (req, res) => {
+      const jobIdRaw = req.query.jobId != null ? String(req.query.jobId).trim() : "";
+      let jobId: number | undefined;
+      if (jobIdRaw !== "") {
+        const n = Number(jobIdRaw);
+        if (!Number.isInteger(n) || n <= 0) {
+          res.status(400).json({ ok: false, degraded: false, reason: `非法的 jobId：${jobIdRaw}（应为正整数）`, code: "INVALID_JOB_ID", data: null });
+          return;
+        }
+        jobId = n;
+      }
+      const revRaw = req.query.revisionId != null ? String(req.query.revisionId).trim() : "";
+      let revisionId: number | undefined;
+      if (revRaw !== "") {
+        const n = Number(revRaw);
+        if (!Number.isInteger(n) || n <= 0) {
+          res.status(400).json({ ok: false, degraded: false, reason: `非法的 revisionId：${revRaw}（应为正整数）`, code: "INVALID_REVISION_ID", data: null });
+          return;
+        }
+        revisionId = n;
+      }
+      const typeRaw = req.query.type != null ? String(req.query.type).trim() : "";
+      if (typeRaw !== "" && !/^[a-z_]{1,32}$/i.test(typeRaw)) {
+        res.status(400).json({ ok: false, degraded: false, reason: `非法的 type：${typeRaw}`, code: "INVALID_TYPE", data: null });
+        return;
+      }
+      const cursorRaw = req.query.cursor != null ? String(req.query.cursor).trim() : "";
+      if (cursorRaw !== "" && !/^\d+$/.test(cursorRaw)) {
+        res.status(400).json({ ok: false, degraded: false, reason: `非法的 cursor：${cursorRaw}（应为正整数 id）`, code: "INVALID_CURSOR", data: null });
+        return;
+      }
+      const limitRaw = Number(req.query.limit);
+      const limit = Number.isFinite(limitRaw) && req.query.limit != null && String(req.query.limit).trim() !== "" ? limitRaw : undefined;
+      const result = trackingBatchQuery({
+        ...(jobId != null ? { jobId } : {}),
+        ...(revisionId != null ? { revisionId } : {}),
+        ...(cursorRaw !== "" ? { cursor: cursorRaw } : {}),
+        ...(typeRaw !== "" ? { type: typeRaw } : {}),
+        ...(limit != null ? { limit } : {}),
+      });
+      // 有缺因行（停牌/缺价留空）→ degraded 显式（数据不虚造，差异可见）
+      const hasGaps = result.records.some((r) => r.t1MissingReason != null || r.t5MissingReason != null);
+      res.json({
+        ok: true,
+        degraded: hasGaps,
+        reason: hasGaps ? "HAS_MISSING_REASONS" : null,
+        traceId: null,
+        data: result,
+      });
     }),
   );
 
