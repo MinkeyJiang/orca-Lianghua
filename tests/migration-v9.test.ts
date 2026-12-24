@@ -83,8 +83,8 @@ test("v9 迁移：目标版本 9，六张新表字段/索引/唯一约束/外键
     const d = openDbFile(file);
     runMigrations(d);
 
-    assert.ok(TARGET_SCHEMA_VERSION >= 13, "T05-C→T06-A 批内演进：TARGET_SCHEMA_VERSION 历次 8→9→10→11→12→13 均在案，版本号只增不减（13=T06-A 快照/事件账）");
-    assert.equal(Number(d.pragma("user_version", { simple: true })), TARGET_SCHEMA_VERSION);
+assert.ok(TARGET_SCHEMA_VERSION >= 13, "T05-C→T06-A 批内演进：TARGET_SCHEMA_VERSION 历次 8→9→10→11→12→13 均在案，版本号只增不减（13=T06-A 快照/事件账）");
+  assert.equal(TARGET_SCHEMA_VERSION, 15, "T05-C→T06-A→T10 批内演进：TARGET_SCHEMA_VERSION 历次 8→9→10→11→12→13→14 均在案，版本号只增不减（13=T06-A 快照/事件账，14=T12 observation，15=T10 跟踪批次引用）");    assert.equal(Number(d.pragma("user_version", { simple: true })), TARGET_SCHEMA_VERSION);
 
     const tables = schemaRows(d)
       .filter((r) => r.type === "table")
@@ -226,7 +226,7 @@ test("v9 迁移：目标版本 9，六张新表字段/索引/唯一约束/外键
 // 2. 旧表结构零变化
 // ---------------------------------------------------------------------------
 
-test("v9 迁移：既有九表结构（建表 SQL/索引）逐字节不变", () => {
+test("v9 迁移：既有九表结构在 v9 内零变化（后续批内演进只增不改：v14 追加列见 T10）", () => {
   withTemp("mig-v9-oldschema-", ({ file }) => {
     buildV8(file, (d) => seedFixture(d, "normal"));
     const pre = openDbFile(file);
@@ -234,10 +234,13 @@ test("v9 迁移：既有九表结构（建表 SQL/索引）逐字节不变", () 
     const preColumns = Object.fromEntries(OLD_TABLES.map((t) => [t, columnsOf(pre, t)]));
     pre.close();
 
-    migrateFull(file);
+    // 只迁到 v9（后续批次 v10..v14 各自批内演进；本用例锁定 v9 迁移自身零改动旧表）
+    const d = openDbFile(file);
+    runMigrations(d, { targetVersion: 9 });
+    d.close();
 
     const post = openDbFile(file);
-    assert.equal(Number(post.pragma("user_version", { simple: true })), TARGET_SCHEMA_VERSION, "前置：必须已完成 v9 迁移");
+    assert.equal(Number(post.pragma("user_version", { simple: true })), 9, "前置：已完成 v9 迁移");
     assert.deepEqual(oldSchemaRows(post), preSchema, "v9 不得改动旧表/旧索引的建表 SQL");
     for (const t of OLD_TABLES) {
       assert.deepEqual(columnsOf(post, t), preColumns[t], `${t} 列定义/顺序必须不变`);
@@ -485,7 +488,7 @@ test("v9 legacy 导入：旧行带 legacy 标识，能定位种子版本=1，否
 // 6. 旧版应用读兼容
 // ---------------------------------------------------------------------------
 
-test("v9 兼容：旧版应用在 v9 库上读旧表/旧列结果与升级前逐行一致，旧写路径仍可用", () => {
+test("v9 兼容：旧版应用在 v9 库上读旧表/旧列结果与升级前逐行一致，旧写路径仍可用（v9 内零变化；v14 追加列见 T10）", () => {
   withTemp("mig-v9-compat-", ({ file }) => {
     buildV8(file, (d) => seedFixture(d, "normal"));
     const pre = openDbFile(file);
@@ -496,9 +499,10 @@ test("v9 兼容：旧版应用在 v9 库上读旧表/旧列结果与升级前逐
       .all();
     pre.close();
 
-    migrateFull(file);
+    // 只迁到 v9（后续批次 v10..v14 批内演进；旧列显式 SELECT/INSERT 兼容由本用例锁定）
     const d = openDbFile(file);
-    assert.equal(Number(d.pragma("user_version", { simple: true })), TARGET_SCHEMA_VERSION, "前置：必须已完成迁移（版本随 TARGET 演进，现 11）");
+    runMigrations(d, { targetVersion: 9 });
+    assert.equal(Number(d.pragma("user_version", { simple: true })), 9, "前置：已完成 v9 迁移");
 
     // 旧表列集合/顺序不变（旧版应用 SELECT 显式列与 INSERT 旧列均不受影响）
     for (const t of OLD_TABLES) {

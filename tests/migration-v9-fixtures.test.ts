@@ -33,7 +33,8 @@ function scalar(d: Database.Database, sql: string, ...params: unknown[]): number
 }
 
 function assertV9Invariants(d: Database.Database, kind: string): void {
-  assert.equal(Number(d.pragma("user_version", { simple: true })), TARGET_SCHEMA_VERSION, `${kind}: user_version=TARGET（T05-A 演进至 11；历次 9→10 批内裁定在案）`);
+  // 本矩阵锁定 v9 迁移自身：只迁到 9（后续批次 v10..v14 各自批内演进，v14 追加列见 T10）
+  assert.equal(Number(d.pragma("user_version", { simple: true })), 9, `${kind}: user_version=9（v9 矩阵局部迁移；历次 9→10→…→14 批内裁定在案）`);
   assert.ok(integrityOk(d), `${kind}: integrity_check=ok`);
   assert.deepEqual(foreignKeyViolations(d), [], `${kind}: foreign_key_check 无违规`);
 
@@ -104,7 +105,10 @@ for (const kind of FIXTURE_KINDS) {
       }
       pre.close();
 
-      migrateFull(t.file);
+      // 只迁到 v9（后续批次 v10..v14 各自批内演进；本矩阵锁定 v9 夹具升级语义）
+      const mid = openDbFile(t.file);
+      runMigrations(mid, { targetVersion: 9 });
+      mid.close();
 
       const d = openDbFile(t.file);
       assertV9Invariants(d, kind);
@@ -214,20 +218,20 @@ for (const kind of FIXTURE_KINDS) {
       // 首跑后复跑：所有表数据 + 结构 + 版本零变化
       const first = fullState(d);
       const firstDigest = stateDigest(d);
-      runMigrations(d);
+      runMigrations(d, { targetVersion: 9 });
       assert.deepEqual(fullState(d), first, `${kind}: 复跑必须零变化`);
       assert.equal(stateDigest(d), firstDigest);
 
       // 崩溃重试路径：对象已在但 user_version 回拨 8 → 零变化、legacy 不重复
       const legacyBefore = scalar(d, "SELECT COUNT(*) AS v FROM strategy_revision WHERE legacy = 1");
       d.pragma("user_version = 8");
-      runMigrations(d);
+      runMigrations(d, { targetVersion: 9 });
       assert.deepEqual(fullState(d), first, `${kind}: 版本回拨后重试必须零变化`);
       assert.equal(
         scalar(d, "SELECT COUNT(*) AS v FROM strategy_revision WHERE legacy = 1"),
         legacyBefore,
       );
-      assert.equal(Number(d.pragma("user_version", { simple: true })), TARGET_SCHEMA_VERSION);
+      assert.equal(Number(d.pragma("user_version", { simple: true })), 9);
 
       // 供报告矩阵引用的确定性摘要（不参与断言以外的用途）
       const oldCounts = Object.fromEntries(OLD_TABLES.map((t) => [t, tableCount(d, t)]));

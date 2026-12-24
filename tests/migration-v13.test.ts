@@ -58,8 +58,8 @@ test("v13 迁移：目标版本 13，四张新表字段/索引/唯一约束/外�
     const d = openDbFile(file);
     runMigrations(d);
 
-    assert.ok(TARGET_SCHEMA_VERSION >= 13, "T06-A：TARGET_SCHEMA_VERSION 演进 12→13 在案（快照存储与事件账）；后续批次只增不减", );
-    assert.equal(Number(d.pragma("user_version", { simple: true })), TARGET_SCHEMA_VERSION);
+assert.ok(TARGET_SCHEMA_VERSION >= 13, "T06-A：TARGET_SCHEMA_VERSION 演进 12→13 在案（快照存储与事件账）；后续批次只增不减", );
+  assert.equal(TARGET_SCHEMA_VERSION, 15, "T06-A→T10：TARGET_SCHEMA_VERSION 演进 12→13（快照存储与事件账）→14（T10 跟踪批次引用与缺因列）");    assert.equal(Number(d.pragma("user_version", { simple: true })), TARGET_SCHEMA_VERSION);
 
     const tables = tableNames(d);
     for (const t of V13_TABLES) {
@@ -197,12 +197,15 @@ test("v13 迁移：既有 20 表结构（建表 SQL/索引）逐字节不变", (
     const preColumns = Object.fromEntries(OLD_TABLES_V13.map((x) => [x, columnsOf(pre, x)]));
     pre.close();
 
-    migrateFull(t.file);
+    // 只迁到 v13（后续批次 v14 各自批内演进；本用例锁定 v13 迁移自身零改动旧表）
+    const mid = openDbFile(t.file);
+    runMigrations(mid, { targetVersion: 13 });
+    mid.close();
 
     const post = openDbFile(t.file);
     assert.equal(
       Number(post.pragma("user_version", { simple: true })),
-      TARGET_SCHEMA_VERSION,
+      13,
       "前置：必须已完成 v13 迁移",
     );
     const postSchema = schemaRows(post).filter((r) =>
@@ -287,10 +290,13 @@ test("v13 升级：v12 库 → v13，既有 20 表逐行零丢失、新表可用
     const preColumns = Object.fromEntries(OLD_TABLES_V13.map((x) => [x, columnsOf(pre, x)]));
     pre.close();
 
-    migrateFull(t.file);
+    // 只迁到 v13（v14 后续批次各自演进；本用例锁定 v13 升级零丢失旧数据）
+    const mid = openDbFile(t.file);
+    runMigrations(mid, { targetVersion: 13 });
+    mid.close();
 
     const d = openDbFile(t.file);
-    assert.equal(Number(d.pragma("user_version", { simple: true })), TARGET_SCHEMA_VERSION);
+    assert.equal(Number(d.pragma("user_version", { simple: true })), 13, "前置：已完成 v13 升级");
 
     // 既有表逐行零丢失
     assert.deepEqual(v12TableRows(d), preRows, "既有 20 表逐行快照必须完全一致（v12 存量零丢失）");
@@ -325,9 +331,9 @@ test("v13 升级：v12 库 → v13，既有 20 表逐行零丢失、新表可用
        VALUES ('SH600519', 'split', '2026-12-18', '1:4', '2026-12-17T16:00:00+08:00', '2026-12-17T16:05:00+08:00', 'confirmed')`,
     ).run();
 
-    // 复跑幂等
-    runMigrations(d);
-    assert.equal(Number(d.pragma("user_version", { simple: true })), TARGET_SCHEMA_VERSION);
+    // 复跑幂等（局部复迁到 v13；若复用 runMigrations(d) 会继续执行 v14 改变状态）
+    runMigrations(d, { targetVersion: 13 });
+    assert.equal(Number(d.pragma("user_version", { simple: true })), 13);
     assert.deepEqual(v12TableRows(d), afterNewWrites, "复跑不得改动既有表（含升级后新写入行）");
 
     assert.ok(integrityOk(d));

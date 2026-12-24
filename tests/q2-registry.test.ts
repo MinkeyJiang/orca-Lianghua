@@ -77,8 +77,8 @@ function writeMetaFixture(metas: StockMeta[]): string {
 
 test("迁移 v8：strategies 新列齐全 + enabled=1→active 语义映射 + seed 注册 platform", () => {
   const db = getDb();
-  assert.ok(TARGET_SCHEMA_VERSION >= 13, "T05-C→T06-A：schema 版本历次演进 10→11→12→13 在案，版本只增不减（13=T06-A 快照/事件账）");
-  assert.equal(Number(db.pragma("user_version", { simple: true })), TARGET_SCHEMA_VERSION);
+assert.ok(TARGET_SCHEMA_VERSION >= 13, "T05-C→T06-A：schema 版本历次演进 10→11→12→13 在案，版本只增不减（13=T06-A 快照/事件账）");
+  assert.equal(TARGET_SCHEMA_VERSION, 15, "T05-C→T06-A→T10：schema 版本历次演进 10→11→12→13→14 在案，版本只增不减（14=T12 observation，15=T10 跟踪批次引用/缺因列）");  assert.equal(Number(db.pragma("user_version", { simple: true })), TARGET_SCHEMA_VERSION);
   const cols = (db.prepare("PRAGMA table_info(strategies)").all() as { name: string }[]).map((c) => c.name);
   for (const col of ["name", "enabled", "params_json", "created_at", "updated_at", "version", "display_name", "owner", "required_data", "params_schema", "status", "params_version"]) {
     assert.ok(cols.includes(col), `strategies 应有列 ${col}`);

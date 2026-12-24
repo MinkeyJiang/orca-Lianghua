@@ -62,7 +62,7 @@ test("v14 迁移：目标版本 14，两张新表字段/索引/唯一约束/CHEC
     const d = openDbFile(file);
     runMigrations(d);
 
-    assert.equal(TARGET_SCHEMA_VERSION, 14, "T12：TARGET_SCHEMA_VERSION 演进 13→14（observation+preferences，07 v10 实体行）");
+    assert.equal(TARGET_SCHEMA_VERSION, 15, "T12：observation/preferences 在 v14 落表（S1 集成裁定：T10 signal_tracker 顺延 v15）");
     assert.equal(Number(d.pragma("user_version", { simple: true })), TARGET_SCHEMA_VERSION);
 
     const tables = tableNames(d);
@@ -159,16 +159,25 @@ test("v14 迁移：既有 24 表结构（建表 SQL/索引）逐字节不变", (
       TARGET_SCHEMA_VERSION,
       "前置：必须已完成 v14 迁移",
     );
+    // S1 集成裁定：v15（T10 signal_tracker 加列）顺延在 v14 之后，signal_tracker 允许新增 5 列；
+    // 其余旧表仍必须逐字节不变。
+    const UNCHANGED_TABLES = (OLD_TABLES_V14 as readonly string[]).filter((t) => t !== "signal_tracker");
     const postSchema = schemaRows(post).filter((r) =>
-      (OLD_TABLES_V14 as readonly string[]).includes(r.tbl_name),
+      (UNCHANGED_TABLES as readonly string[]).includes(r.tbl_name),
     );
-    assert.deepEqual(postSchema, preSchema, "v14 不得改动旧表/旧索引的建表 SQL");
-    for (const tb of OLD_TABLES_V14) {
+    const preSchemaU = preSchema.filter((r) => (UNCHANGED_TABLES as readonly string[]).includes(r.tbl_name));
+    assert.deepEqual(postSchema, preSchemaU, "v14/v15 不得改动旧表（除 signal_tracker v15 加列外）的建表 SQL");
+    for (const tb of UNCHANGED_TABLES) {
       assert.deepEqual(
         columnsOf(post, tb),
         preColumns[tb] as string[],
         `${tb} 列定义/顺序必须不变`,
       );
+    }
+    // v15 对 signal_tracker 只增 5 列（batch_job_id/revision_id/snapshot_id/t1_missing_reason/t5_missing_reason）
+    const stCols = columnsOf(post, "signal_tracker");
+    for (const col of ["batch_job_id", "revision_id", "snapshot_id", "t1_missing_reason", "t5_missing_reason"]) {
+      assert.ok(stCols.includes(col), `signal_tracker 应有 v15 新列 ${col}`);
     }
     post.close();
     removeTempDb(t);
@@ -251,9 +260,40 @@ test("v14 升级：v13 库 → v14，既有 24 表逐行零丢失、新表可用
     assert.equal(Number(d.pragma("user_version", { simple: true })), TARGET_SCHEMA_VERSION);
 
     // 既有表逐行零丢失（含 v11 种子 source_registry 与夹具自选/扫描行）
-    assert.deepEqual(v13TableRows(d), preRows, "既有 24 表逐行快照必须完全一致（v13 存量零丢失）");
-    for (const tb of OLD_TABLES_V14) {
+    // S1 集成裁定：v15 对 signal_tracker 只增 5 列（行内容零丢失），行快照按「既有列」对比。
+    const UNCHANGED = (OLD_TABLES_V14 as readonly string[]).filter((t) => t !== "signal_tracker");
+    const preRowsTrimmed = Object.fromEntries(
+      Object.entries(preRows).map(([t, rows]) => [
+        t,
+        t === "signal_tracker"
+          ? (rows as Record<string, unknown>[]).map((r) => {
+              const { batch_job_id, revision_id, snapshot_id, t1_missing_reason, t5_missing_reason, ...rest } = r as Record<string, unknown>;
+              void batch_job_id; void revision_id; void snapshot_id; void t1_missing_reason; void t5_missing_reason;
+              return rest;
+            })
+          : rows,
+      ]),
+    );
+    const postRowsTrimmed = Object.fromEntries(
+      Object.entries(v13TableRows(d)).map(([t, rows]) => [
+        t,
+        t === "signal_tracker"
+          ? (rows as Record<string, unknown>[]).map((r) => {
+              const { batch_job_id, revision_id, snapshot_id, t1_missing_reason, t5_missing_reason, ...rest } = r as Record<string, unknown>;
+              void batch_job_id; void revision_id; void snapshot_id; void t1_missing_reason; void t5_missing_reason;
+              return rest;
+            })
+          : rows,
+      ]),
+    );
+    assert.deepEqual(postRowsTrimmed, preRowsTrimmed, "既有表逐行快照必须完全一致（v13 存量零丢失；signal_tracker 按 v15 前列集对比）");
+    for (const tb of UNCHANGED) {
       assert.deepEqual(columnsOf(d, tb), preCols[tb], `${tb} 列集合不得变化`);
+    }
+    // v15 对 signal_tracker 只增 5 列
+    const stColsUp = columnsOf(d, "signal_tracker");
+    for (const col of ["batch_job_id", "revision_id", "snapshot_id", "t1_missing_reason", "t5_missing_reason"]) {
+      assert.ok(stColsUp.includes(col), `signal_tracker 应有 v15 新列 ${col}`);
     }
 
     // 旧读写路径仍可用（夹具已 seed 1 行 positions，写入后应为 2）

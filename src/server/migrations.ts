@@ -13,7 +13,7 @@ import type Database from "better-sqlite3";
  */
 
 /** 当前 schema 目标版本（新增迁移时递增，并在 MIGRATIONS 追加对应步骤） */
-export const TARGET_SCHEMA_VERSION = 14;
+export const TARGET_SCHEMA_VERSION = 15;
 
 type MigrationStep = {
   version: number;
@@ -1029,8 +1029,36 @@ const v14: MigrationStep = {
   },
 };
 
+/**
+ * v15：信号跟踪批次引用（S1 集成裁定：T12 observation 已占 v14，本批顺延）与缺失原因（S1-T10，A10 分母口径存储层）。
+ * 对照任务书 §1（分母口径 + 版本隔离）+ E12（第 N 根 K 行 ≠ 第 N 个市场交易日）：
+ * - signal_tracker 只增列（ALTER TABLE ADD COLUMN；存量行 NULL = 旧批次无批次留痕，
+ *   「旧批次不可验证」口径与 scan_results.legacy 同语义，不虚造引用）：
+ *   · batch_job_id：登记来源 job（T03-B 按事件认领延续；scan 直登路径 NULL）；
+ *   · revision_id / snapshot_id：信号绑定的版本引用（= job.strategy_revision_id / job.snapshot_id），
+ *     重复投递幂等重登记时只在首插落值（INSERT OR IGNORE 不覆盖）；
+ *   · t1_missing_reason / t5_missing_reason：期限级缺回填原因（停牌/缺 K 线/价格缺失），
+ *     缺价保留 null 与 missingReason，不推移日期（C10/R10：停牌不顺延留空可解释）。
+ * - 索引：批次与修订查询路径（A10 jobId/revisionId 过滤）。
+ * - 幂等：加列前查表结构（PRAGMA table_info），重复执行不报错不重复变更。
+ */
+const v15: MigrationStep = {
+  version: 15,
+  name: "signal-tracker-batch-refs-v15",
+  up: (d) => {
+    const cols = (d.prepare("PRAGMA table_info(signal_tracker)").all() as { name: string }[]).map((c) => c.name);
+    if (!cols.includes("batch_job_id")) d.exec("ALTER TABLE signal_tracker ADD COLUMN batch_job_id INTEGER REFERENCES job(id);");
+    if (!cols.includes("revision_id")) d.exec("ALTER TABLE signal_tracker ADD COLUMN revision_id INTEGER REFERENCES strategy_revision(id);");
+    if (!cols.includes("snapshot_id")) d.exec("ALTER TABLE signal_tracker ADD COLUMN snapshot_id TEXT;");
+    if (!cols.includes("t1_missing_reason")) d.exec("ALTER TABLE signal_tracker ADD COLUMN t1_missing_reason TEXT;");
+    if (!cols.includes("t5_missing_reason")) d.exec("ALTER TABLE signal_tracker ADD COLUMN t5_missing_reason TEXT;");
+    d.exec(`CREATE INDEX IF NOT EXISTS idx_signal_tracker_batch ON signal_tracker (batch_job_id);`);
+    d.exec(`CREATE INDEX IF NOT EXISTS idx_signal_tracker_revision ON signal_tracker (revision_id);`);
+  },
+};
+
 /** 按版本号升序排列的迁移步骤 */
-const MIGRATIONS: MigrationStep[] = [v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14];
+const MIGRATIONS: MigrationStep[] = [v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15];
 
 /**
  * 执行迁移：从 user_version 逐级推进到 TARGET_SCHEMA_VERSION。
