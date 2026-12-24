@@ -329,9 +329,8 @@ export function executeRun(input: ExecutionInput): ExecutionResult {
     e.status = 422;
     throw e;
   }
-  // PM 阻塞 2：逐行完整性校验（复算 digest_partial；含 payload 本体）
+  // PM 阻塞 2（round-4）：逐行完整性校验（复算 digest_partial；含 payload 本体）
   if (frozenItems.length > 0) {
-    const partials: string[] = [];
     for (const it of frozenItems) {
       if (it.digestPartial == null) {
         const e = new Error(
@@ -341,19 +340,64 @@ export function executeRun(input: ExecutionInput): ExecutionResult {
         e.status = 409;
         throw e;
       }
-      partials.push(it.digestPartial);
     }
+    // 头 digest 校验（PM 四轮复检阻塞 1 修正）：store.ts 的 snapshot.digest=整张清单（全 domain×
+    // instrument）行摘要排序 SHA-256（store.ts digestOfList(items...)）——round-4 误拿「当前 code」
+    // 过滤后的行摘要与整清单头 digest 比对，同快照多标的/多域时必然失配（误判篡改，阻断 W3 快照）。
+    // 修正口径：pointInTimeQuery 全清单（不过滤 domain/instrument）复算头 digest；执行行情仍按
+    // 目标标的过滤（上方查询已带 instrumentId）。任一行被篡改 → 整清单复算失配 → 仍拒绝（强度不放松）。
+    const allItems = pointInTimeQuery({ snapshotId: input.snapshotId, db });
     const headDigest = db.prepare(`SELECT digest FROM snapshot WHERE snapshot_id = ?`).get(input.snapshotId) as
       | { digest: string }
       | undefined;
-    const recomputed = createHash("sha256").update(canonicalJson([...partials].sort())).digest("hex");
-    if (headDigest && headDigest.digest !== recomputed) {
-      const e = new Error(
-        `SNAPSHOT_DIGEST_MISMATCH：snapshotId=${input.snapshotId} 冻结清单被篡改（头 digest ${headDigest.digest} ≠ 行摘要复算 ${recomputed}）——拒绝执行`,
-      ) as Error & { code: string; status: number };
-      e.code = "SNAPSHOT_DIGEST_MISMATCH";
-      e.status = 409;
-      throw e;
+    if (headDigest) {
+      const allPartials: string[] = [];
+      for (const it of allItems) {
+        if (it.digestPartial == null) {
+          const e = new Error(
+            `SNAPSHOT_DIGEST_MISMATCH：snapshotId=${input.snapshotId} 冻结清单行（${it.domain}/${it.instrumentId}）缺 digest_partial——完整性不可验，拒绝执行`,
+          ) as Error & { code: string; status: number };
+          e.code = "SNAPSHOT_DIGEST_MISMATCH";
+          e.status = 409;
+          throw e;
+        }
+        // PM 四轮复检阻塞 1（强度补齐）：整清单逐行复算 digest_partial（含 payload 本体）——
+        // 非「当前执行标的」的行被篡改（clean_revision.payload_std 改动）也必须在头 digest
+        // 校验前逐行暴露，而不是只对执行标的做 payload 级复算；缺 payload 的行沿用存储摘要。
+        if (it.payloadStd != null) {
+          const recomputedRowPartial = createHash("sha256")
+            .update(
+              canonicalJson({
+                cleanRevisionId: it.cleanRevisionId,
+                rawRevisionId: it.rawRevisionId,
+                domain: it.domain,
+                instrumentId: it.instrumentId,
+                eventAt: it.eventAt,
+                reconstruction: it.reconstruction,
+                payload: it.payloadStd,
+              }),
+            )
+            .digest("hex");
+          if (recomputedRowPartial !== it.digestPartial) {
+            const e = new Error(
+              `SNAPSHOT_DIGEST_MISMATCH：snapshotId=${input.snapshotId} 冻结清单行（${it.domain}/${it.instrumentId}）载荷被篡改（digest_partial ${it.digestPartial} ≠ 复算 ${recomputedRowPartial}）——拒绝执行`,
+            ) as Error & { code: string; status: number };
+            e.code = "SNAPSHOT_DIGEST_MISMATCH";
+            e.status = 409;
+            throw e;
+          }
+        }
+        allPartials.push(it.digestPartial);
+      }
+      const recomputed = createHash("sha256").update(canonicalJson([...allPartials].sort())).digest("hex");
+      if (headDigest.digest !== recomputed) {
+        const e = new Error(
+          `SNAPSHOT_DIGEST_MISMATCH：snapshotId=${input.snapshotId} 冻结清单被篡改（头 digest ${headDigest.digest} ≠ 整清单行摘要复算 ${recomputed}）——拒绝执行`,
+        ) as Error & { code: string; status: number };
+        e.code = "SNAPSHOT_DIGEST_MISMATCH";
+        e.status = 409;
+        throw e;
+      }
     }
   }
   for (const item of frozenItems) {
@@ -406,8 +450,19 @@ export function executeRun(input: ExecutionInput): ExecutionResult {
   }
   if (allRows.length > 0) {
     dataSource = "frozen";
+  } else if (frozenItems.length > 0) {
+    // PM 四轮复检阻塞 2：冻结清单存在（该标的 actual 行在案）但载荷解析为零可用行
+    // （payload_std=[]/不可解析/全非法行）→ fail-closed（UNAVAILABLE_AT_TIME），绝不静默
+    // 活表兜底（round-4 缺陷：此时 live 且谎称「快照无该标的冻结清单」——审计不实+回补后门）。
+    const e = new Error(
+      `UNAVAILABLE_AT_TIME：snapshotId=${input.snapshotId} 下 ${input.code} 冻结清单存在（${frozenItems.length} 行）但载荷不可用（payload 空/不可解析/无合法行）——fail-closed 不降级活表`,
+    ) as Error & { code: string; status: number };
+    e.code = "UNAVAILABLE_AT_TIME";
+    e.status = 422;
+    throw e;
   } else {
-    // 降级：活表 kline_day（date ≤ as_of）——显式标记 degraded，不冒充冻结口径
+    // 降级：快照确无该标的冻结清单（历史夹具/未冻结域）→ 活表 kline_day（date ≤ as_of）——
+    // 显式标记 degraded，不冒充冻结口径
     allRows = db
       .prepare(`SELECT code, date, open, high, low, close FROM kline_day WHERE code = ? AND date <= ? ORDER BY date ASC LIMIT ?`)
       .all(input.code, asOf, input.count ?? 250) as unknown as KlineDayRow[];
