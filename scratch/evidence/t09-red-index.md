@@ -38,3 +38,22 @@
   带 If-Match 过期 → 409 STATE_CONFLICT；不带 If-Match 的旧调用零变化（兼容）。
 - **固定纪律高于自定义配置**（R09 原则）：PUT /api/risk/rules/:name 与 GET /api/rules 保留；
   估值侧风控规则应用（scan/advice/decisionGate 消费 risk_rules）不变。
+
+---
+
+## PM 终审修复批追加矩阵（F2/F3/O-1，2026-12-24，基线 2510dc6）
+
+先红证据：`t09fix-red-node.log`（30 用例 2 红：O-1 actual 0 !== null；F3 t1_missing_reason=null）。
+绿灯证据：`t09fix-green-full.log`（Node 560 = 555 pass + 0 fail + 5 skip，基线 558 只增不减 +2 为本批新测）、`t09fix-playwright.log`（含 F2 独立徽章断言，ALL CHECKS PASSED）。
+
+| # | 用例 | 注入点（错误行为） | 断言 | 先红原因 | 接线后 |
+|---|------|--------------------|------|----------|--------|
+| F3-1 | signal-tracker 缺价分支缺因落库 | v15 加列后 UPDATE 13 占位 vs 11 实参 → RangeError 被 catch 吞掉，缺因落库死代码 | t1_missing_reason=「信号价缺失…不回填不虚造」落库；t5_missing_reason=null；updated_at 前进（触达 UPDATE） | 红：actual null | 绿 |
+| O-1a | 有持仓+全缺价 | 跨币 crossOk=单币种分支 sumInCny(空已估值集)=0 → 顶层冒充归零（与桶级 null 口径不一致） | 顶层 totalMarketValue/totalPnl=null；CNY 桶 totalMarketValue=null；coverage 0/1；ALL_QUOTES_MISSING gap | 红：actual 0 !== null | 绿 |
+| O-1b | 空持仓 | 修过头把空持仓也算 null | 顶层 totalMarketValue=0/totalPnl=0（真实零语义）；byCurrency 空集；coverage 0/0 | 红：随 O-1a 一并验证（修复前空仓 0 通过、修复后仍 0） | 绿 |
+| F2-1 | 独立现金未核徽章（Playwright） | 「现金未核」仍拼进 #positions-meta h2 hint 文案（与行情缺失混排、无独立状态元素） | #cash-status-badge 独立元素可见、文案=现金未核、class=cash-badge unknown、A09 availableCash.status=UNKNOWN 对应；#positions-meta 不含「现金未核」 | 红：由 Playwright 内容断言承载（修复前元素不存在 count=0） | 绿（log 行 `cash badge: "现金未核" class=cash-badge unknown a09Status=UNKNOWN`） |
+
+语义锚点（PM 终审口径）：
+- **O-1**：有持仓但该桶/顶层全缺价 → totalMarketValue=null（不展示 0）；只有空持仓才允许 0；顶层与 byCurrency 桶同口径。
+- **F2**：首页独立「现金未核」状态元素（badge/status），独立于 h2 hint，读 A09 availableCash，不与行情缺失混排。
+- **F3**：缺价分支补齐 13 实参，reason 正确映射 t1_missing_reason，t5 保持 null（该分支只指认 T+1 缺因，不虚造 T+5）。
