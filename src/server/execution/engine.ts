@@ -24,6 +24,7 @@
 import type Database from "better-sqlite3";
 import { createHash } from "node:crypto";
 import { createSignalEvaluator, isEtfCode, type BacktestStrategy } from "../backtest.js";
+import { pointInTimeQuery } from "../snapshot/store.js";
 import { DEFAULT_SLIPPAGE_RATE, EXEC_MAX_MONTHLY_ROUNDS, EXEC_LOT_SIZE, round2 } from "./costs.js";
 
 export const ENGINE_ID = "execution-v1";
@@ -93,6 +94,15 @@ export interface ExecutionResult {
   paramsJson: string;
   /** P1 run 复现性：快照 digest=SHA-256(canonical params_json)，run 行可独立复验 */
   paramsDigest: string;
+  /**
+   * P0 快照时点隔离（PM 二轮复检 msg_26809187f338）：行情数据源标记。
+   * "frozen"=消费 snapshot_item → clean_revision.payload_std 冻结载荷（点时语义：
+   * ingested/published ≤ decision_at 且 event_at 市场日 ≤ as_of）；
+   * "live"=快照无该标的冻结清单 → 显式降级读活表 kline_day（date ≤ as_of，degraded=true）。
+   */
+  dataSource: "frozen" | "live";
+  /** P0 显式降级标记：dataSource="live"（活表兜底）时 true——不静默吞（PM：仅作显式降级兜底） */
+  degraded: boolean;
   error?: string;
 }
 
@@ -252,11 +262,14 @@ export function executeRun(input: ExecutionInput): ExecutionResult {
   const rev = db
     .prepare(`SELECT id, name, params_json, params_version FROM strategy_revision WHERE id = ?`)
     .get(input.revisionId) as { id: number; name: string; params_json: string | null; params_version: number | null };
-  // VERSION_CHANGED：revisionId 与 registry 当前 paramsVersion 不符（A07 受理层语义，执行面前置）
+  // VERSION_CHANGED：revisionId 与 registry 当前 paramsVersion 不符（A07 受理层语义，执行面前置）。
+  // P1 重放语义豁免（PM 二轮复检 msg_26809187f338）：携带 paramsJsonLocked（历史 run 行内
+  // canonical 参数快照）的重放 = 历史复现，不受当前 registry 影响——不触发 409、不回读当前值。
+  const replaying = input.paramsJsonLocked != null;
   const st = db.prepare(`SELECT params_version FROM strategies WHERE name = ?`).get(rev.name) as
     | { params_version: number | null }
     | undefined;
-  if (st && st.params_version != null && rev.params_version != null && Number(st.params_version) !== Number(rev.params_version)) {
+  if (!replaying && st && st.params_version != null && rev.params_version != null && Number(st.params_version) !== Number(rev.params_version)) {
     const e = new Error(
       `VERSION_CHANGED：revisionId=${input.revisionId} 的 params_version=${rev.params_version} 与 registry 当前 ${st.params_version} 不符`,
     ) as Error & { code: string; status: number };
@@ -271,6 +284,7 @@ export function executeRun(input: ExecutionInput): ExecutionResult {
       : rev.params_json != null
         ? (JSON.parse(rev.params_json) as Record<string, number>)
         : {});
+  void replaying;
 
   // ---- 规则参数（§5-3）：只读被引用 rules_version.canonical_rules_json 快照 ----
   const rulesRow = db.prepare(`SELECT canonical_rules_json FROM rules_version WHERE id = ?`).get(input.rulesId) as {
@@ -287,11 +301,62 @@ export function executeRun(input: ExecutionInput): ExecutionResult {
   // D08 双检第二口径：总笔数 ≤16/月（固定契约值，不随快照 limit 缩放）；规则被快照禁用时一并放开
   const monthlyTotalCap = rules.max_monthly_trades?.enabled === false ? Number.POSITIVE_INFINITY : EXEC_MAX_MONTHLY_ROUNDS * 2;
 
-  // ---- K 线（本地 kline_day；执行面不接新源；db 注入不绑 getDb 单例——hermetic） ----
-  // P0 快照时点隔离：只允许 date <= as_of 的行（快照之后新增的未来 K 线不可见，未来函数 0 容忍）
-  const allRows = db
-    .prepare(`SELECT code, date, open, high, low, close FROM kline_day WHERE code = ? AND date <= ? ORDER BY date ASC LIMIT ?`)
-    .all(input.code, asOf, input.count ?? 250) as unknown as KlineDayRow[];
+  // ---- K 线（P0 快照时点隔离，PM 二轮复检深化）：优先消费冻结载荷 ----
+  // 1) 冻结路径：pointInTimeQuery 读 snapshot_item（domain=daily-kline，instrument=code）
+  //    → clean_revision.payload_std（store.ts 点时语义已保证：ingested/published ≤ decision_at
+  //    且 event_at 市场日 ≤ as_of；同日更晚入库/事后改写活表均不影响冻结载荷）。
+  //    payload_std 约定：JSON 数组，逐行 {date, open, high, low, close, volume?}（整段日 K 序列）；
+  //    或单行 {date, open, high, low, close, volume?}（单根；与 scan.ts parseFrozenKlinePayload 同源）。
+  // 2) 降级路径：快照无该标的冻结清单（历史夹具/未冻结域）→ 显式降级读活表 kline_day
+  //    （date ≤ as_of），dataSource="live" + degraded=true（不静默，PM：活表仅作显式降级兜底）。
+  let allRows: KlineDayRow[] = [];
+  let dataSource: "frozen" | "live" = "live";
+  const frozenItems = pointInTimeQuery({ snapshotId: input.snapshotId, db, domain: "daily-kline", instrumentId: input.code });
+  for (const item of frozenItems) {
+    if (item.payloadStd == null) continue;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(item.payloadStd);
+    } catch {
+      continue; // 载荷不可解析：留待降级路径（不虚造）
+    }
+    const rows: { date?: unknown; open?: unknown; high?: unknown; low?: unknown; close?: unknown }[] = Array.isArray(parsed)
+      ? (parsed as { date?: unknown; open?: unknown; high?: unknown; low?: unknown; close?: unknown }[])
+      : [parsed as { date?: unknown; open?: unknown; high?: unknown; low?: unknown; close?: unknown }];
+    const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
+    const dayRows: KlineDayRow[] = [];
+    for (const r of rows) {
+      const d = typeof r.date === "string" ? r.date : typeof item.eventAt === "string" ? item.eventAt.slice(0, 10) : null;
+      const o = num(r.open);
+      const h = num(r.high);
+      const l = num(r.low);
+      const c = num(r.close);
+      if (d == null || o == null || h == null || l == null || c == null) continue;
+      if (d > asOf) continue; // 冻结载荷内仍守 as_of 边界（防御性，双保险）
+      dayRows.push({ code: input.code, date: d, open: o, high: h, low: l, close: c });
+    }
+    if (dayRows.length > 0) allRows = allRows.concat(dayRows);
+  }
+  if (allRows.length > 0) {
+    dataSource = "frozen";
+  } else {
+    // 降级：活表 kline_day（date ≤ as_of）——显式标记 degraded，不冒充冻结口径
+    allRows = db
+      .prepare(`SELECT code, date, open, high, low, close FROM kline_day WHERE code = ? AND date <= ? ORDER BY date ASC LIMIT ?`)
+      .all(input.code, asOf, input.count ?? 250) as unknown as KlineDayRow[];
+    dataSource = "live";
+  }
+  // 冻结行按 date 排序去重（多 payload 段拼接时同日以先见为准；date ASC 引擎主循环依赖）
+  if (dataSource === "frozen") {
+    const seen = new Set<string>();
+    allRows = allRows.filter((r) => {
+      if (seen.has(r.date)) return false;
+      seen.add(r.date);
+      return true;
+    });
+    allRows.sort((a, b) => a.date.localeCompare(b.date));
+    if (input.count != null && allRows.length > input.count) allRows = allRows.slice(-input.count);
+  }
   if (allRows.length === 0) {
     const e = new Error(`UNAVAILABLE_AT_TIME：snapshotId=${input.snapshotId} 下 ${input.code} 无 K 线行`) as Error & {
       code: string;
@@ -304,6 +369,7 @@ export function executeRun(input: ExecutionInput): ExecutionResult {
   const byDate = new Map(allRows.map((r) => [r.date, r]));
   const dates = allRows.map((r) => r.date);
   const klineDateSet = new Set(dates); // 停牌顺延检测：有行日期全集
+  void dataSource; // 结果面引用（函数尾 return）
 
   // ---- 信号源（确定性脚本 > 算法判定器） ----
   const evaluator = input.signalScript
@@ -520,6 +586,8 @@ export function executeRun(input: ExecutionInput): ExecutionResult {
     equity,
     paramsJson,
     paramsDigest,
+    dataSource,
+    degraded: dataSource === "live",
   };
 }
 

@@ -84,7 +84,7 @@ test("v9 迁移：目标版本 9，六张新表字段/索引/唯一约束/外键
     runMigrations(d);
 
 assert.ok(TARGET_SCHEMA_VERSION >= 13, "T05-C→T06-A 批内演进：TARGET_SCHEMA_VERSION 历次 8→9→10→11→12→13 均在案，版本号只增不减（13=T06-A 快照/事件账）");
-  assert.equal(TARGET_SCHEMA_VERSION, 16, "T05-C→T06-A→T10 批内演进：TARGET_SCHEMA_VERSION 历次 8→9→10→11→12→13→14 均在案，版本号只增不减（13=T06-A 快照/事件账，14=T12 observation，15=T10 跟踪批次引用），16=S2-T07 统一撮合引擎五表（run/fill_event/equity/cost_rule/rules_version）");    assert.equal(Number(d.pragma("user_version", { simple: true })), TARGET_SCHEMA_VERSION);
+  assert.equal(TARGET_SCHEMA_VERSION, 17, "T05-C→T06-A→T10 批内演进：TARGET_SCHEMA_VERSION 历次 8→9→10→11→12→13→14 均在案，版本号只增不减（13=T06-A 快照/事件账，14=T12 observation，15=T10 跟踪批次引用），16=S2-T07 统一撮合引擎五表（run/fill_event/equity/cost_rule/rules_version，17=T07 run 参数 digest 持久化）");    assert.equal(Number(d.pragma("user_version", { simple: true })), TARGET_SCHEMA_VERSION);
 
     const tables = schemaRows(d)
       .filter((r) => r.type === "table")

@@ -16,7 +16,8 @@
 
 import { Router } from "express";
 import type Database from "better-sqlite3";
-import { executeRun, ENGINE_ID, type ExecutionInput } from "./engine.js";
+import { createHash } from "node:crypto";
+import { executeRun, canonicalJson, ENGINE_ID, type ExecutionInput } from "./engine.js";
 import { HttpError } from "../../shared/codes.js";
 
 export interface BacktestV2RouterDeps {
@@ -37,6 +38,7 @@ interface RunDbRow {
   code: string | null;
   strategy: string | null;
   params_json: string | null;
+  params_digest: string | null;
   initial_capital: number;
   final_equity: number | null;
   created_at: string;
@@ -121,7 +123,13 @@ export function createBacktestV2Router(deps: BacktestV2RouterDeps): Router {
     }
     // 落库：run 头 + fill_event + equity（append-only 账本）
     const runId = persistRun(db, result, code, strategy, initialCapital, now());
-    res.status(201).json({ ok: true, degraded: false, reason: null, data: { jobId: runId, status: "queued" } });
+    const degraded = result.dataSource === "live";
+    res.status(201).json({
+      ok: true,
+      degraded,
+      reason: degraded ? `行情来自活表降级（快照无该标的冻结清单）：${code}` : null,
+      data: { jobId: runId, status: "queued" },
+    });
   });
 
   // GET /api/v2/backtests/:id：run 头 + fills + rejects + equity
@@ -173,12 +181,115 @@ export function createBacktestV2Router(deps: BacktestV2RouterDeps): Router {
         initialCapital: run.initial_capital,
         finalEquity: run.final_equity,
         createdAt: run.created_at,
+        // P1 run 复现性（PM 二轮复检）：GET 必须返回参数快照 + digest——run 行可独立复验/重放
+        paramsJson: run.params_json,
+        paramsDigest: run.params_digest,
         fills,
         rejects: fills.filter((f) => f.rejectReason != null),
         equity,
       },
     });
   });
+
+  /**
+   * P1 run 复现性闭环（PM 二轮复检 msg_26809187f338）：DB 重放——读 run 行内 canonical 参数快照
+   * （params_json/params_digest）与四引用，重放语义=历史复现：
+   * - 参数只认 run 行内快照（paramsJsonLocked），不回读 registry 当前值、不触发 VERSION_CHANGED 409；
+   * - digest 校验：params_digest 存在时必须与 SHA-256(params_json) 一致（快照被篡改 → 409 DIGEST_MISMATCH）；
+   * - 重放结果与原 run（fill_event/equity 落库行）逐位比对，matches=true/false 如实返回（不虚报）。
+   */
+  router.post("/api/v2/backtests/:id/replay", (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) throw new HttpError(400, `非法的 run id：${String(req.params.id)}`);
+  const run = db.prepare(`SELECT * FROM run WHERE id = ? AND engine_id = 'execution-v1'`).get(id) as RunDbRow | undefined;
+  if (!run) throw new HttpError(404, `回测 run 不存在（或非 execution-v1）：${id}`);
+  if (run.params_json == null) {
+    throw new HttpError(409, `run ${id} 无参数快照（params_json 为 NULL，历史遗留行）——无法复现`);
+  }
+  if (run.params_digest != null) {
+    const actual = createHash("sha256").update(run.params_json).digest("hex");
+    if (actual !== run.params_digest) {
+      res.status(409).json({
+        ok: false,
+        degraded: false,
+        reason: `run ${id} 参数快照 digest 不符（存储 ${run.params_digest} ≠ 现算 ${actual}）——快照疑被篡改，拒绝重放`,
+        code: "DIGEST_MISMATCH",
+        data: null,
+      });
+      return;
+    }
+  }
+  const code = run.code ?? "SH510300";
+  const strategy = run.strategy === "breakout" ? ("breakout" as const) : ("ma_cross" as const);
+  const input: ExecutionInput = {
+    db,
+    snapshotId: run.snapshot_id,
+    revisionId: run.revision_id,
+    costId: run.cost_id,
+    rulesId: run.rules_id,
+    engineId: run.engine_id,
+    code,
+    strategy,
+    strategyParams: undefined,
+    // 重放语义=历史复现：参数唯一来源=run 行内 canonical 快照（引擎侧由此绕过 VERSION_CHANGED）
+    paramsJsonLocked: run.params_json,
+    initialCapital: run.initial_capital,
+    count: 250,
+  };
+  let result: ReturnType<typeof executeRun>;
+  try {
+    result = executeRun(input);
+  } catch (err) {
+    const e = err as Error & { code?: string; status?: number };
+    const status = e.status ?? (e.code === "RULE_GAP" || e.code === "UNAVAILABLE_AT_TIME" ? 422 : 400);
+    res.status(status).json({ ok: false, degraded: false, reason: e.message ?? String(err), code: e.code ?? "BAD_REQUEST", data: null });
+    return;
+  }
+  // 逐位比对原 run 落库行（fill_event/equity）：matches 如实返回
+  const origFills = (
+    db.prepare(`SELECT seq, trade_date, action, shares, price, fee, cash_after, reject_reason, reason FROM fill_event WHERE run_id = ? ORDER BY seq`).all(id) as {
+      seq: number;
+      trade_date: string;
+      action: string;
+      shares: number;
+      price: number;
+      fee: number;
+      cash_after: number | null;
+      reject_reason: string | null;
+      reason: string | null;
+    }[]
+  ).map((f) => ({
+    seq: f.seq,
+    tradeDate: f.trade_date,
+    action: f.action,
+    shares: f.shares,
+    price: f.price,
+    fee: f.fee,
+    cashAfter: f.cash_after,
+    rejectReason: f.reject_reason,
+    reason: f.reason,
+  }));
+  const origEquity = (
+    db.prepare(`SELECT day, equity FROM equity WHERE run_id = ? ORDER BY day`).all(id) as { day: string; equity: number }[]
+  ).map((e) => ({ day: e.day, equity: e.equity }));
+  const matches =
+    canonicalJson(result.fills) === canonicalJson(origFills) && canonicalJson(result.equity) === canonicalJson(origEquity);
+  res.status(200).json({
+    ok: true,
+    degraded: result.dataSource === "live",
+    reason: result.dataSource === "live" ? `行情来自活表降级（快照无该标的冻结清单）：${code}` : null,
+    data: {
+      runId: id,
+      matches,
+      paramsJson: run.params_json,
+      paramsDigest: run.params_digest,
+      finalEquity: result.finalEquity,
+      fills: result.fills,
+      rejects: result.fills.filter((f) => f.rejectReason != null),
+      equity: result.equity,
+    },
+  });
+});
 
   return router;
 }
@@ -195,8 +306,8 @@ function persistRun(
   const tx = db.transaction(() => {
     const head = db
       .prepare(
-        `INSERT INTO run (snapshot_id, revision_id, cost_id, rules_id, engine_id, status, code, strategy, params_json, initial_capital, final_equity, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO run (snapshot_id, revision_id, cost_id, rules_id, engine_id, status, code, strategy, params_json, params_digest, initial_capital, final_equity, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         result.snapshotId,
@@ -210,6 +321,8 @@ function persistRun(
         // P1 run 复现性（PM 复检）：canonical 参数快照持久化（不再写 NULL）——
         // 后续读取/重放只认 run 内快照，不回读 registry（strategy_revision 行无 append-only 保障）
         result.paramsJson,
+        // v17（PM 二轮复检）：digest 同落库——run 行可独立复验，重放前置校验依据
+        result.paramsDigest,
         initialCapital,
         result.finalEquity,
         createdAt,

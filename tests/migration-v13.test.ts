@@ -59,7 +59,7 @@ test("v13 迁移：目标版本 13，四张新表字段/索引/唯一约束/外�
     runMigrations(d);
 
 assert.ok(TARGET_SCHEMA_VERSION >= 13, "T06-A：TARGET_SCHEMA_VERSION 演进 12→13 在案（快照存储与事件账）；后续批次只增不减", );
-  assert.equal(TARGET_SCHEMA_VERSION, 16, "T06-A→T10：TARGET_SCHEMA_VERSION 演进 12→13（快照存储与事件账）→14（T10 跟踪批次引用与缺因列），16=S2-T07 统一撮合引擎五表（run/fill_event/equity/cost_rule/rules_version）");    assert.equal(Number(d.pragma("user_version", { simple: true })), TARGET_SCHEMA_VERSION);
+  assert.equal(TARGET_SCHEMA_VERSION, 17, "T06-A→T10：TARGET_SCHEMA_VERSION 演进 12→13（快照存储与事件账）→14（T10 跟踪批次引用与缺因列），16=S2-T07 统一撮合引擎五表（run/fill_event/equity/cost_rule/rules_version，17=T07 run 参数 digest 持久化）");    assert.equal(Number(d.pragma("user_version", { simple: true })), TARGET_SCHEMA_VERSION);
 
     const tables = tableNames(d);
     for (const t of V13_TABLES) {

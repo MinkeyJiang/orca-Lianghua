@@ -1,21 +1,23 @@
 /**
- * v16 回退脚本 / 还原副本验证（S2-T07，沿 T12/T03-D/T05A/T06A 模式）
+ * v16→v17 回退脚本 / 还原副本验证（S2-T07，沿 T12/T03-D/T05A/T06A 模式）
  * ================================
- * 用途：在**副本**上验证 v16 迁移可还原、可增量重放，并留逐表证据。
+ * 用途：在**副本**上验证 v16+v17 迁移可还原、可增量重放，并留逐表证据。
  * 绝不写生产库：脚本拒绝仓库 data/ 目录与生产布局的库路径；演练模式全程 os.tmpdir()。
  * 生产库防呆守卫：--drill 与外部副本模式均经 assertIsolatedPath 校验（拒绝
  * 「任何名字为 dashboard.db 且位于 data 目录」的路径与已知生产绝对路径，双保险）。
  *
  * 验证四段（任务书 §2.5：回退脚本四段校验+防呆守卫）：
  * 1) 备份：迁移前备份（v15）自身 integrity_check / foreign_key_check 通过；
- * 2) 迁移：备份 vs 迁移后 v16 库的既有 26 表（v1..v15 全部既有表）：结构摘要、
- *    逐行内容摘要、行数、主键范围、关键合计完全一致 —— 证明 v16 只增不改；
- * 3) 还原：备份 → 重放 v1..v16 得到的副本，与迁移后 v16 库：全部表结构与内容一致；
- * 4) 增量重放：v15 中点副本（user_version=15）→ 增量推进 v16，与直迁库一致。
+ * 2) 迁移：备份 vs 迁移后 v17 库的既有 26 表（v1..v15 全部既有表）：结构摘要、
+ *    逐行内容摘要、行数、主键范围、关键合计完全一致 —— 证明 v16/v17 只增不改；
+ * 3) 还原：备份 → 重放 v1..v17 得到的副本，与迁移后 v17 库：全部表结构与内容一致；
+ * 4) 增量重放：v15 中点副本（user_version=15）→ 增量推进 v16/v17，与直迁库一致。
  * 不可回放时脚本非零退出，禁止只改版本号或直接恢复旧副本。
  *
- * v16 面补充：五张新表 run/fill_event/equity/cost_rule/rules_version +
+ * v16 面：五张新表 run/fill_event/equity/cost_rule/rules_version +
  * 4 枚 append-only 触发器；还原重放后触发器必须齐全（DDL 属 schema 比对范围）。
+ * v17 面（PM 二轮复检）：run 表追加 params_digest 列（run 参数 digest 持久化）；
+ * 还原重放后该列必须存在（列缺失=v17 回退不完整）。
  *
  * 用法：
  *   # 隔离库演练（自动构造 v15 夹具 → 备份 → 迁移 → 还原/重放比对 → 证据 JSON）
@@ -219,6 +221,16 @@ function triggerNames(d: Database.Database): string[] {
   ).map((r) => r.name);
 }
 
+/** v17 列校验：run.params_digest 存在性（还原重放后必须齐全——列缺失=v17 回退不完整） */
+function hasColumn(file: string, table: string, column: string): boolean {
+  const d = new Database(file, { readonly: true });
+  try {
+    return (d.pragma(`table_info("${table}")`) as { name: string }[]).some((c) => c.name === column);
+  } finally {
+    d.close();
+  }
+}
+
 /** 生产库防呆守卫（沿 T05-A/T06-A/T12 模式）：拒绝仓库 data/ 目录、生产布局（data/dashboard.db）与
  * 已知生产绝对路径（智能体工作空间/orca-Lianghua/data/）。演练只允许隔离路径。 */
 function assertIsolatedPath(file: string, what: string): string {
@@ -375,6 +387,7 @@ function runVerification(opts: {
   // 还原重放后 append-only 触发器必须齐全（DDL 面；触发器缺失=回退不完整）
   const replayTriggers = new Set(triggerNames(new Database(replayFile, { readonly: true })));
   const replayTriggersOk = V16_TRIGGERS.every((t) => replayTriggers.has(t));
+  const replayHasParamsDigest = hasColumn(replayFile, "run", "params_digest");
 
   // 段4：增量重放：v15 中点副本 → 增量推进 v16（模拟已发布 v15 库的就地升级路径）
   const incrFile = path.join(opts.workDir, "incremental-v15.db");
@@ -392,6 +405,7 @@ function runVerification(opts: {
   const incrementalContent = compareMap(v16, incremental, ALL_TABLES, "replay");
   const incrTriggers = new Set(triggerNames(new Database(incrFile, { readonly: true })));
   const incrementalTriggersOk = V16_TRIGGERS.every((t) => incrTriggers.has(t));
+  const incrementalHasParamsDigest = hasColumn(incrFile, "run", "params_digest");
 
   const checks: CheckResult = {
     ...backupChecks,
@@ -411,9 +425,11 @@ function runVerification(opts: {
     replaySchemaEqual,
     replayContentEqual: Object.values(replayContent).every(Boolean),
     replayTriggersOk,
+    replayHasParamsDigest,
     incrementalSchemaEqual,
     incrementalContentEqual: Object.values(incrementalContent).every(Boolean),
     incrementalTriggersOk,
+    incrementalHasParamsDigest,
   };
   const pass = Object.values(checks).every((v) => v === true);
 
@@ -444,6 +460,11 @@ function runVerification(opts: {
       expected: V16_TRIGGERS,
       replayOk: replayTriggersOk,
       incrementalOk: incrementalTriggersOk,
+    },
+    v17: {
+      note: "v17=run.params_digest 列追加（PM 二轮复检：run 参数 digest 持久化）；还原重放/增量重放后列必须齐全",
+      replayHasParamsDigest,
+      incrementalHasParamsDigest,
     },
     backup,
     v16,

@@ -14,7 +14,7 @@ import type Database from "better-sqlite3";
  */
 
 /** 当前 schema 目标版本（新增迁移时递增，并在 MIGRATIONS 追加对应步骤） */
-export const TARGET_SCHEMA_VERSION = 16;
+export const TARGET_SCHEMA_VERSION = 17;
 
 type MigrationStep = {
   version: number;
@@ -1211,8 +1211,27 @@ const v16: MigrationStep = {
   },
 };
 
+/**
+ * v17：run 参数 digest 持久化（S2-T07 PM 二轮复检，msg_26809187f338 P1 run 复现性闭环深化）。
+ * 选型说明（任务书允许实施者裁定并留痕）：v16 已随「待修基线」tag s2-t07-integrated
+ * 发布——已建 v16 库不能重写历史步骤，故按「版本号只增不减」规范追加 v17，而非改写 v16。
+ * - run.params_digest TEXT 可空列：SHA-256(canonical params_json)——run 行可独立复验、
+ *   DB 重放（POST /api/v2/backtests/:id/replay）按 digest 校验参数快照未被篡改。
+ * - 历史存量 run 行（params_json 非 NULL 但 digest NULL）不回填（append-only 账本不篡改）。
+ * - 幂等：加列前查表结构（PRAGMA table_info），重复执行不报错不重复变更。
+ * 事务：runMigrations 统一包事务，最后推进 user_version 16→17。
+ */
+const v17: MigrationStep = {
+  version: 17,
+  name: "run-params-digest-v17",
+  up: (d) => {
+    const cols = (d.prepare("PRAGMA table_info(run)").all() as { name: string }[]).map((c) => c.name);
+    if (!cols.includes("params_digest")) d.exec("ALTER TABLE run ADD COLUMN params_digest TEXT;");
+  },
+};
+
 /** 按版本号升序排列的迁移步骤 */
-const MIGRATIONS: MigrationStep[] = [v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16];
+const MIGRATIONS: MigrationStep[] = [v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17];
 
 /**
  * 执行迁移：从 user_version 逐级推进到 TARGET_SCHEMA_VERSION。

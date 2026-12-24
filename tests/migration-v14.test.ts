@@ -62,7 +62,7 @@ test("v14 迁移：目标版本 14，两张新表字段/索引/唯一约束/CHEC
     const d = openDbFile(file);
     runMigrations(d);
 
-    assert.equal(TARGET_SCHEMA_VERSION, 16, "T12：observation/preferences 在 v14 落表（S1 集成裁定：T10 signal_tracker 顺延 v15），16=S2-T07 统一撮合引擎五表（run/fill_event/equity/cost_rule/rules_version）");
+    assert.equal(TARGET_SCHEMA_VERSION, 17, "T12：observation/preferences 在 v14 落表（S1 集成裁定：T10 signal_tracker 顺延 v15），16=S2-T07 统一撮合引擎五表（run/fill_event/equity/cost_rule/rules_version，17=T07 run 参数 digest 持久化）");
     assert.equal(Number(d.pragma("user_version", { simple: true })), TARGET_SCHEMA_VERSION);
 
     const tables = tableNames(d);
