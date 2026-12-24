@@ -1,0 +1,7 @@
+S1-T06A 生产库开工前只读核验
+时间: 2026-12-23T10:24:43+0800
+库: /Users/minkey/智能体工作空间/orca-Lianghua/data/dashboard.db (mode=ro)
+SHA-256: 3c943d05d83c9bf89a395f4181517b818100f7f7b56228bcff286dacb307ec64
+user_version: 12
+kline_day rows: 4128
+clean_revision conflict decision exit_obligation job kline_day outbox positions push_messages raw_revision risk_rules scan_results signal_event signal_tracker source_check_log source_registry sqlite_sequence stock_meta strategies strategy_revision watchlist 

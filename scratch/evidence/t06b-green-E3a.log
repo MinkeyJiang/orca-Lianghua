@@ -1,0 +1,9 @@
+✔ T06-B E3a：100 份×10 元 → 拆分 1:2 → 200 份×5 元，拆分前后市值均 1,000 元（事件账驱动 applyAdjust） (4.80075ms)
+ℹ tests 1
+ℹ suites 0
+ℹ pass 1
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 65.7705

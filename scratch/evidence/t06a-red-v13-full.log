@@ -1,0 +1,123 @@
+✖ v13 迁移：目标版本 13，四张新表字段/索引/唯一约束/外键/CHECK 齐全 (8.583167ms)
+✔ v13 迁移：既有 20 表结构（建表 SQL/索引）逐字节不变 (8.302375ms)
+✖ v13 幂等：正常库首跑 → 复跑零变化（表/行/结构/版本全一致） (7.22625ms)
+✖ v13 幂等：v13 对象已存在但 user_version 回拨 12（崩溃重试）→ 零重复 (6.752ms)
+✖ v13 升级：v12 库 → v13，既有 20 表逐行零丢失、新表可用、复跑幂等 (8.477042ms)
+✖ v13 原子回滚：建表中途失败 → user_version 停 12 且新表零残留 (7.114916ms)
+✖ v13 结构：snapshot.status 支持 superseded；UNIQUE(snapshot_id) 拒绝重复登记 (4.016916ms)
+ℹ tests 7
+ℹ suites 0
+ℹ pass 1
+ℹ fail 6
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 108.120833
+
+✖ failing tests:
+
+test at tests/migration-v13.test.ts:55:1
+✖ v13 迁移：目标版本 13，四张新表字段/索引/唯一约束/外键/CHECK 齐全 (8.583167ms)
+  AssertionError [ERR_ASSERTION]: T06-A：TARGET_SCHEMA_VERSION 演进 12→13（快照存储与事件账，任务书 §1）
+  
+  12 !== 13
+  
+      at <anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/tests/migration-v13.test.ts:61:12)
+      at withTemp (/Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/tests/migration-v13.test.ts:45:12)
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/tests/migration-v13.test.ts:56:3)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.start (node:internal/test_runner/test:1307:17)
+      at startSubtestAfterBootstrap (node:internal/test_runner/harness:358:17) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 12,
+    expected: 13,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests/migration-v13.test.ts:224:1
+✖ v13 幂等：正常库首跑 → 复跑零变化（表/行/结构/版本全一致） (7.22625ms)
+  Error [SqliteError]: no such table: snapshot
+      at Database.prepare (/Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/node_modules/.pnpm/better-sqlite3@13.2.0/node_modules/better-sqlite3/lib/methods/wrappers.js:5:21)
+      at tableCount (/Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/tests/migration-v11-helpers.ts:362:20)
+      at <anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/tests/migration-v13.test.ts:234:58)
+      at Array.map (<anonymous>)
+      at <anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/tests/migration-v13.test.ts:234:43)
+      at withTemp (/Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/tests/migration-v13.test.ts:45:12)
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/tests/migration-v13.test.ts:225:3)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18) {
+    code: 'SQLITE_ERROR'
+  }
+
+test at tests/migration-v13.test.ts:257:1
+✖ v13 幂等：v13 对象已存在但 user_version 回拨 12（崩溃重试）→ 零重复 (6.752ms)
+  Error [SqliteError]: no such table: snapshot
+      at Database.prepare (/Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/node_modules/.pnpm/better-sqlite3@13.2.0/node_modules/better-sqlite3/lib/methods/wrappers.js:5:21)
+      at tableCount (/Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/tests/migration-v11-helpers.ts:362:20)
+      at <anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/tests/migration-v13.test.ts:264:65)
+      at Array.map (<anonymous>)
+      at <anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/tests/migration-v13.test.ts:264:50)
+      at withTemp (/Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/tests/migration-v13.test.ts:45:12)
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/tests/migration-v13.test.ts:258:3)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18) {
+    code: 'SQLITE_ERROR'
+  }
+
+test at tests/migration-v13.test.ts:281:1
+✖ v13 升级：v12 库 → v13，既有 20 表逐行零丢失、新表可用、复跑幂等 (8.477042ms)
+  Error [SqliteError]: no such table: snapshot
+      at Database.prepare (/Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/node_modules/.pnpm/better-sqlite3@13.2.0/node_modules/better-sqlite3/lib/methods/wrappers.js:5:21)
+      at <anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/tests/migration-v13.test.ts:309:7)
+      at withTemp (/Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/tests/migration-v13.test.ts:45:12)
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/tests/migration-v13.test.ts:282:3)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19)
+      at Test.run (node:internal/test_runner/test:1512:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    code: 'SQLITE_ERROR'
+  }
+
+test at tests/migration-v13.test.ts:342:1
+✖ v13 原子回滚：建表中途失败 → user_version 停 12 且新表零残留 (7.114916ms)
+  AssertionError [ERR_ASSERTION]: Missing expected exception: 迁移必须在 v13 阶段失败
+      at <anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/tests/migration-v13.test.ts:362:12)
+      at withTemp (/Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/tests/migration-v13.test.ts:45:12)
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/tests/migration-v13.test.ts:343:3)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19)
+      at Test.run (node:internal/test_runner/test:1512:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: undefined,
+    expected: /as_of|no column named/i,
+    operator: 'throws',
+    diff: 'simple'
+  }
+
+test at tests/migration-v13.test.ts:390:1
+✖ v13 结构：snapshot.status 支持 superseded；UNIQUE(snapshot_id) 拒绝重复登记 (4.016916ms)
+  Error [SqliteError]: no such table: snapshot
+      at Database.prepare (/Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/node_modules/.pnpm/better-sqlite3@13.2.0/node_modules/better-sqlite3/lib/methods/wrappers.js:5:21)
+      at <anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/tests/migration-v13.test.ts:396:7)
+      at withTemp (/Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/tests/migration-v13.test.ts:45:12)
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/tests/migration-v13.test.ts:391:3)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19)
+      at Test.run (node:internal/test_runner/test:1512:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    code: 'SQLITE_ERROR'
+  }
+exit=1

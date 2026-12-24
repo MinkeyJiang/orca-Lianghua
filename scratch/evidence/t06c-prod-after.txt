@@ -1,0 +1,12 @@
+T06-C 生产库零写入核验（after）
+==================================
+库：/Users/minkey/智能体工作空间/orca-Lianghua/data/dashboard.db
+SHA-256：3c943d05d83c9bf89a395f4181517b818100f7f7b56228bcff286dacb307ec64
+mtime：Dec 17 16:44 2026（与 before 一致：t06c-prod-before.txt 3c943d05…/Dec 17 16:44:31/1187840 bytes）
+size：1187840 bytes
+
+行数（?mode=ro 只读）：
+positions=3 watchlist=3 kline_day=4128 scan_results=12（与 before 一致）
+
+结论：本批实现+全量验证期间生产库零写入（SHA-256/mtime/size 三重一致）。
+本批所有测试均走 :memory: 或 DB_DIR=$(mktemp -d) 隔离库；生产库仅 ?mode=ro 读验证。

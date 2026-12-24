@@ -1,0 +1,14 @@
+✔ QA-B1 API：同标的 2 个可见修订——同 body 二次 POST → 200 同 id、快照计数不增（非 201/201+1） (28.743ms)
+✔ QA-B1 store：同标的 2 可见修订——freezeSnapshot 同输入两次 → 同 snapshotId、snapshot 计数不增 (2.175958ms)
+✔ QA-B1 store：选中集比对语义——输入全集扩展为「含已被选中者淘汰的旧版」仍幂等（选中未变） (1.871959ms)
+✔ QA-B1 store：新修订到达改变选中 → 新快照（幂等修复不得吞掉 C06-1） (1.848792ms)
+✔ QA-B1 store：隔离修订成为选中 → UNAVAILABLE_AT_TIME gap（幂等修复不虚造可用） (1.819042ms)
+✔ QA-B1 scan：同标的 2 可见修订（修订链演进）——freezeSnapshotForScan 同输入重试复用同快照 (20.144042ms)
+ℹ tests 6
+ℹ suites 0
+ℹ pass 6
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 185.972542

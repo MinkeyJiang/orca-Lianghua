@@ -1,0 +1,119 @@
+✖ T06-A API-1：POST /snapshots 201 { snapshotId, digest, excluded }（v2 信封） (29.669667ms)
+✖ T06-A API-2：幂等同输入返回已有（200 + 同 snapshotId，不重复建） (2.133791ms)
+✖ T06-A API-3：400 非法输入（缺 asOf/decisionAt/revisionIds 非数组） (1.828292ms)
+✖ T06-A API-4：422 UNAVAILABLE_AT_TIME（缺口超阈值：全部候选点时不可见） (1.994417ms)
+✖ T06-A API-5：GET /snapshots/:id 200 头+清单摘要+gap；404 未登记 (1.847792ms)
+✖ T06-A API-6：GET /snapshots/:id/items 点时查询行含 reconstruction 标记；supersede 后只读语义 (1.735542ms)
+ℹ tests 6
+ℹ suites 0
+ℹ pass 0
+ℹ fail 6
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 113.293833
+
+✖ failing tests:
+
+test at tests/t06a-snapshot-api.test.ts:82:1
+✖ T06-A API-1：POST /snapshots 201 { snapshotId, digest, excluded }（v2 信封） (29.669667ms)
+  Error [ERR_MODULE_NOT_FOUND]: Cannot find module '/Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/src/server/snapshot/routes.ts' imported from /Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/tests/t06a-snapshot-api.test.ts
+      at finalizeResolution (node:internal/modules/esm/resolve:241:11)
+      at moduleResolve (node:internal/modules/esm/resolve:846:10)
+      at defaultResolve (node:internal/modules/esm/resolve:973:11)
+      at #cachedDefaultResolve (node:internal/modules/esm/loader:756:20)
+      at #resolveAndMaybeBlockOnLoaderThread (node:internal/modules/esm/loader:776:38)
+      at nextStep (node:internal/modules/customization_hooks:189:26)
+      at resolveBaseSync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:11610)
+      at resolveDirectorySync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:12916)
+      at resolveTsPathsSync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:14123)
+      at resolve (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:17350) {
+    code: 'ERR_MODULE_NOT_FOUND',
+    url: 'file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/src/server/snapshot/routes.ts'
+  }
+
+test at tests/t06a-snapshot-api.test.ts:107:1
+✖ T06-A API-2：幂等同输入返回已有（200 + 同 snapshotId，不重复建） (2.133791ms)
+  Error [ERR_MODULE_NOT_FOUND]: Cannot find module '/Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/src/server/snapshot/routes.ts' imported from /Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/tests/t06a-snapshot-api.test.ts
+      at finalizeResolution (node:internal/modules/esm/resolve:241:11)
+      at moduleResolve (node:internal/modules/esm/resolve:846:10)
+      at defaultResolve (node:internal/modules/esm/resolve:973:11)
+      at #cachedDefaultResolve (node:internal/modules/esm/loader:756:20)
+      at #resolveAndMaybeBlockOnLoaderThread (node:internal/modules/esm/loader:776:38)
+      at nextStep (node:internal/modules/customization_hooks:189:26)
+      at resolveBaseSync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:11610)
+      at resolveDirectorySync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:12916)
+      at resolveTsPathsSync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:14123)
+      at resolve (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:17350) {
+    code: 'ERR_MODULE_NOT_FOUND',
+    url: 'file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/src/server/snapshot/routes.ts'
+  }
+
+test at tests/t06a-snapshot-api.test.ts:128:1
+✖ T06-A API-3：400 非法输入（缺 asOf/decisionAt/revisionIds 非数组） (1.828292ms)
+  Error [ERR_MODULE_NOT_FOUND]: Cannot find module '/Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/src/server/snapshot/routes.ts' imported from /Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/tests/t06a-snapshot-api.test.ts
+      at finalizeResolution (node:internal/modules/esm/resolve:241:11)
+      at moduleResolve (node:internal/modules/esm/resolve:846:10)
+      at defaultResolve (node:internal/modules/esm/resolve:973:11)
+      at #cachedDefaultResolve (node:internal/modules/esm/loader:756:20)
+      at #resolveAndMaybeBlockOnLoaderThread (node:internal/modules/esm/loader:776:38)
+      at nextStep (node:internal/modules/customization_hooks:189:26)
+      at resolveBaseSync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:11610)
+      at resolveDirectorySync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:12916)
+      at resolveTsPathsSync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:14123)
+      at resolve (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:17350) {
+    code: 'ERR_MODULE_NOT_FOUND',
+    url: 'file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/src/server/snapshot/routes.ts'
+  }
+
+test at tests/t06a-snapshot-api.test.ts:161:1
+✖ T06-A API-4：422 UNAVAILABLE_AT_TIME（缺口超阈值：全部候选点时不可见） (1.994417ms)
+  Error [ERR_MODULE_NOT_FOUND]: Cannot find module '/Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/src/server/snapshot/routes.ts' imported from /Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/tests/t06a-snapshot-api.test.ts
+      at finalizeResolution (node:internal/modules/esm/resolve:241:11)
+      at moduleResolve (node:internal/modules/esm/resolve:846:10)
+      at defaultResolve (node:internal/modules/esm/resolve:973:11)
+      at #cachedDefaultResolve (node:internal/modules/esm/loader:756:20)
+      at #resolveAndMaybeBlockOnLoaderThread (node:internal/modules/esm/loader:776:38)
+      at nextStep (node:internal/modules/customization_hooks:189:26)
+      at resolveBaseSync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:11610)
+      at resolveDirectorySync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:12916)
+      at resolveTsPathsSync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:14123)
+      at resolve (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:17350) {
+    code: 'ERR_MODULE_NOT_FOUND',
+    url: 'file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/src/server/snapshot/routes.ts'
+  }
+
+test at tests/t06a-snapshot-api.test.ts:184:1
+✖ T06-A API-5：GET /snapshots/:id 200 头+清单摘要+gap；404 未登记 (1.847792ms)
+  Error [ERR_MODULE_NOT_FOUND]: Cannot find module '/Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/src/server/snapshot/routes.ts' imported from /Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/tests/t06a-snapshot-api.test.ts
+      at finalizeResolution (node:internal/modules/esm/resolve:241:11)
+      at moduleResolve (node:internal/modules/esm/resolve:846:10)
+      at defaultResolve (node:internal/modules/esm/resolve:973:11)
+      at #cachedDefaultResolve (node:internal/modules/esm/loader:756:20)
+      at #resolveAndMaybeBlockOnLoaderThread (node:internal/modules/esm/loader:776:38)
+      at nextStep (node:internal/modules/customization_hooks:189:26)
+      at resolveBaseSync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:11610)
+      at resolveDirectorySync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:12916)
+      at resolveTsPathsSync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:14123)
+      at resolve (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:17350) {
+    code: 'ERR_MODULE_NOT_FOUND',
+    url: 'file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/src/server/snapshot/routes.ts'
+  }
+
+test at tests/t06a-snapshot-api.test.ts:219:1
+✖ T06-A API-6：GET /snapshots/:id/items 点时查询行含 reconstruction 标记；supersede 后只读语义 (1.735542ms)
+  Error [ERR_MODULE_NOT_FOUND]: Cannot find module '/Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/src/server/snapshot/routes.ts' imported from /Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/tests/t06a-snapshot-api.test.ts
+      at finalizeResolution (node:internal/modules/esm/resolve:241:11)
+      at moduleResolve (node:internal/modules/esm/resolve:846:10)
+      at defaultResolve (node:internal/modules/esm/resolve:973:11)
+      at #cachedDefaultResolve (node:internal/modules/esm/loader:756:20)
+      at #resolveAndMaybeBlockOnLoaderThread (node:internal/modules/esm/loader:776:38)
+      at nextStep (node:internal/modules/customization_hooks:189:26)
+      at resolveBaseSync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:11610)
+      at resolveDirectorySync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:12916)
+      at resolveTsPathsSync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:14123)
+      at resolve (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:17350) {
+    code: 'ERR_MODULE_NOT_FOUND',
+    url: 'file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/src/server/snapshot/routes.ts'
+  }
+exit=1

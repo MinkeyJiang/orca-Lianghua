@@ -29,6 +29,7 @@ import { getSpotRank } from "./spot.js";
 import { listAnomalies } from "./anomaly.js";
 import { listRiskRules, updateRiskRule } from "./risk.js";
 import { createQualityRouter } from "./quality/routes.js";
+import { createSnapshotRouter } from "./snapshot/routes.js";
 import { listTrackerRows, trackerSummary } from "./signal-tracker.js";
 import { latestPushMessage, listPushMessages, markPushRead, generateAndStorePush } from "./postclose.js";
 import { buildStrategyBoard } from "./strategy-board.js";
@@ -71,6 +72,9 @@ export function createApp(
 
   // T05（A05）：数据健康质量端点——B 引擎 router 挂载（集成补齐：任务书遗留主管职责）
   app.use(createQualityRouter({ db: getDb() }));
+
+  // T06-C（A06 PM 硬条件）：B 快照 router 挂载——/api/v2/snapshots 部署态可达（T05-B 教训：不挂载 = 404 路由）
+  app.use(createSnapshotRouter({ db: getDb() }));
 
   const wrap =
     (fn: (req: Request, res: Response) => Promise<unknown>) =>
@@ -295,6 +299,18 @@ export function createApp(
         // T02 语义沿器：未知名 422 / retired 409 / VERSION_CHANGED 409 由 resolveEffectiveRoster 报；
         // T01 语义：日历未知 → 422 CALENDAR_UNKNOWN（calendar 注入口径与旧端点一致）。
         const summary = await runScanAsync({ date, strategies, expectedVersions, traceId: `v2-${Date.now()}` });
+        // T06-C ④：全 universe 复权研究被疑点事件封锁（EVENT_PENDING）→ v2 信封 422 透传
+        //（C06-2 语义贯通：原价扫描已照常完成并留痕；422 是 v2 受理层的透传语义，G3 锁定）
+        if (summary.adjustGateBlockedAll && (summary.adjustGateCodes ?? []).includes("EVENT_PENDING")) {
+          res.status(422).json({
+            ok: false,
+            degraded: false,
+            reason: `全 universe 复权相关判定被疑点事件封锁（EVENT_PENDING）：原价扫描已完成留痕，复权判定暂停`,
+            code: "EVENT_PENDING",
+            data: null,
+          });
+          return;
+        }
         res.json({
           ok: true,
           degraded: (summary.missingD ?? 0) > 0 || (summary.warmupInsufficient ?? 0) > 0,
@@ -310,6 +326,11 @@ export function createApp(
         const code = (err as { code?: string }).code;
         if (code === "CALENDAR_UNKNOWN") {
           res.status(422).json({ ok: false, degraded: false, reason: (err as Error).message, code: "CALENDAR_UNKNOWN", data: null });
+          return;
+        }
+        // T06-C：snapshotStore 4xx 透传（与 POST /api/v2/snapshots 一致语义：UNAVAILABLE_AT_TIME/CONFLICT → 422）
+        if (code === "UNAVAILABLE_AT_TIME" || code === "CONFLICT") {
+          res.status((err as { status?: number }).status ?? 422).json({ ok: false, degraded: false, reason: (err as Error).message, code, data: null });
           return;
         }
         res.status(502).json({ ok: false, degraded: true, reason: `扫描失败：${(err as Error).message ?? err}`, code: "SCAN_FAILED", data: null });

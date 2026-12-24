@@ -1,0 +1,130 @@
+✖ QA-B1 API：同标的 2 个可见修订——同 body 二次 POST → 200 同 id、快照计数不增（非 201/201+1） (22.920541ms)
+✖ QA-B1 store：同标的 2 可见修订——freezeSnapshot 同输入两次 → 同 snapshotId、snapshot 计数不增 (2.265375ms)
+✖ QA-B1 store：选中集比对语义——输入全集扩展为「含已被选中者淘汰的旧版」仍幂等（选中未变） (2.165958ms)
+✔ QA-B1 store：新修订到达改变选中 → 新快照（幂等修复不得吞掉 C06-1） (1.970875ms)
+✖ QA-B1 store：隔离修订成为选中 → UNAVAILABLE_AT_TIME gap（幂等修复不虚造可用） (1.93875ms)
+✖ QA-B1 scan：同标的 2 可见修订（修订链演进）——freezeSnapshotForScan 同输入重试复用同快照 (35.037625ms)
+ℹ tests 6
+ℹ suites 0
+ℹ pass 1
+ℹ fail 5
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 166.940167
+
+✖ failing tests:
+
+test at tests/t06-qa-b1-idempotency.test.ts:117:1
+✖ QA-B1 API：同标的 2 个可见修订——同 body 二次 POST → 200 同 id、快照计数不增（非 201/201+1） (22.920541ms)
+  AssertionError [ERR_ASSERTION]: 同输入幂等应 200（QA 实测 201 → B1）：实得 201
+  
+  201 !== 200
+  
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/tests/t06-qa-b1-idempotency.test.ts:138:12)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1454:7)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:358:3) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 201,
+    expected: 200,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests/t06-qa-b1-idempotency.test.ts:164:1
+✖ QA-B1 store：同标的 2 可见修订——freezeSnapshot 同输入两次 → 同 snapshotId、snapshot 计数不增 (2.265375ms)
+  AssertionError [ERR_ASSERTION]: 多修订同输入幂等：返回已有 snapshotId
+  + actual - expected
+  
+  + 'snap-20261218-002'
+  - 'snap-20261218-001'
+                     ^
+  
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/tests/t06-qa-b1-idempotency.test.ts:178:10)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19)
+      at Test.run (node:internal/test_runner/test:1512:12)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:358:3) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 'snap-20261218-002',
+    expected: 'snap-20261218-001',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests/t06-qa-b1-idempotency.test.ts:185:1
+✖ QA-B1 store：选中集比对语义——输入全集扩展为「含已被选中者淘汰的旧版」仍幂等（选中未变） (2.165958ms)
+  AssertionError [ERR_ASSERTION]: 候选扩展但选中集未变 → 幂等复用（selected-set 语义）
+  + actual - expected
+  
+  + 'snap-20261218-002'
+  - 'snap-20261218-001'
+                     ^
+  
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/tests/t06-qa-b1-idempotency.test.ts:192:10)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19)
+      at Test.run (node:internal/test_runner/test:1512:12)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 'snap-20261218-002',
+    expected: 'snap-20261218-001',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests/t06-qa-b1-idempotency.test.ts:211:1
+✖ QA-B1 store：隔离修订成为选中 → UNAVAILABLE_AT_TIME gap（幂等修复不虚造可用） (1.93875ms)
+  AssertionError [ERR_ASSERTION]: gap 情形同输入仍幂等
+  + actual - expected
+  
+  + 'snap-20261218-002'
+  - 'snap-20261218-001'
+                     ^
+  
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/tests/t06-qa-b1-idempotency.test.ts:232:10)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19)
+      at Test.run (node:internal/test_runner/test:1512:12)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 'snap-20261218-002',
+    expected: 'snap-20261218-001',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests/t06-qa-b1-idempotency.test.ts:242:1
+✖ QA-B1 scan：同标的 2 可见修订（修订链演进）——freezeSnapshotForScan 同输入重试复用同快照 (35.037625ms)
+  AssertionError [ERR_ASSERTION]: scan 复用判定：同输入同快照
+  + actual - expected
+  
+  + 'snap-20261218-002'
+  - 'snap-20261218-001'
+                     ^
+  
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s1-t06a/tests/t06-qa-b1-idempotency.test.ts:255:10)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1454:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 'snap-20261218-002',
+    expected: 'snap-20261218-001',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }

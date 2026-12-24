@@ -81,7 +81,7 @@ test("v11 迁移：目标版本 11，五张新表字段/索引/唯一约束/外�
     const d = openDbFile(file);
     runMigrations(d);
 
-    assert.equal(TARGET_SCHEMA_VERSION, 12, "T05-C：TARGET_SCHEMA_VERSION 演进 11→12（v12 修订链记账列 superseded_at/last_checked_at，只加列不新增表）");
+    assert.equal(TARGET_SCHEMA_VERSION, 13, "T05-C→T06-A：TARGET_SCHEMA_VERSION 历次演进 11→12（v12 修订链）→13（T06-A 快照/事件账）；版本号只增不减");
     assert.equal(Number(d.pragma("user_version", { simple: true })), TARGET_SCHEMA_VERSION);
 
     const tables = schemaRows(d)

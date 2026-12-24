@@ -1,0 +1,25 @@
+✔ T06-B E1a：confirmed 拆分事件 → 跨事件复权研究放行 (4.465667ms)
+✔ T06-B E1b：pending 拆分事件 → 跨事件复权研究 422 阻断；原价查看放行 (1.768958ms)
+✔ T06-B E1c：suspected 事件 → 同 pending 阻断语义 (1.812833ms)
+✔ T06-B E2a：缺因子区间 → 原价可看 + 复权 422 UNAVAILABLE_AT_TIME（reason 指向缺失区间） (1.705333ms)
+✔ T06-B E2b：因子齐备 → 复权放行 (1.585708ms)
+✔ T06-B E3a：100 份×10 元 → 拆分 1:2 → 200 份×5 元，拆分前后市值均 1,000 元（事件账驱动 applyAdjust） (1.766708ms)
+✔ T06-B E3b：拆分比错误（事件账 1:3 vs 行情实际腰斩）→ 断言失败暴露 (1.614458ms)
+✔ T06-B E4a：晚披露修订 → 旧快照 digest 不变 + 新快照反映修订 (1.714083ms)
+✔ T06-B E4b：同输入幂等 → 同 snapshotId 同 digest (1.614792ms)
+✔ T06-B BM-1：pending 与 suspected 事件均阻断跨事件复权研究（防疑点放行回归） (1.962834ms)
+✔ T06-B BM-2：无来源证据（raw_revision 引用与 provider 全空）→ 422 拒绝登记 (1.94475ms)
+✔ T06-B BM-3：ingested_at 早于 published_at → 422 拒绝（时刻序关系锁定） (1.575875ms)
+✔ T06-B BM-4：缺因子 → 422 UNAVAILABLE_AT_TIME 且 reason 逐日指向；齐备放行 (1.567958ms)
+✔ T06-B BM-5：晚披露修订被 decisionAt 排除（included/excludedLate 计数正确） (2.973375ms)
+✔ T06-B BM-6：同输入幂等复用 snapshotId；重复 freeze 不改旧快照行 (1.5955ms)
+✔ T06-B BM-7：事件账→因子导出：1:2→×2；1:3→×3；连乘 2×3=6；非拆分事件不产生倍数 (3.033792ms)
+✔ T06-B BM-8：verifySplitNav 守恒通过 + 错比暴露；错比时 ok=false 带理由 (0.041416ms)
+ℹ tests 17
+ℹ suites 0
+ℹ pass 17
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 94.5975
