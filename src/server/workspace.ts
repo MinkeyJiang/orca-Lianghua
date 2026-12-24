@@ -84,6 +84,16 @@ function flag<T>(degraded: boolean, reason: string | null, payload: T): Flagged<
   return { __degraded: degraded, __reason: reason, payload };
 }
 
+/**
+ * 模块维度 lastSuccessAt 记账（07 A11 契约：进程级持久化口径，PM 复检批2 修复②）。
+ * 成功时更新、失败/超时时保留历史值——跨请求不丢；进程重启后重置（S2 改进：持久化到库）。
+ * resetLastSuccess() 供测试隔离（hermetic 用例互不污染）。
+ */
+const lastSuccessAtMap = new Map<string, string>();
+export function resetLastSuccess(): void {
+  lastSuccessAtMap.clear();
+}
+
 /** 聚合层注入面（hermetic 测试逐模块注入替身；缺省=生产实现） */
 export interface WorkspaceDeps {
   db?: Database.Database;
@@ -201,7 +211,7 @@ function klinesModuleData(
 async function runModule(
   name: ModuleName,
   fn: () => Promise<unknown>,
-  opts: { timeoutMs: number; lastSuccess: Map<string, string>; now: () => string },
+  opts: { timeoutMs: number; now: () => string },
 ): Promise<{ data: unknown; state: ModuleStateEnum; lastSuccessAt: string | null; reason: string | null; timedOut: boolean }> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
@@ -214,7 +224,7 @@ async function runModule(
       }),
     ]);
     const at = opts.now();
-    opts.lastSuccess.set(name, at);
+    lastSuccessAtMap.set(name, at); // 进程级记账：成功即更新（07 A11 模块维度历史成功时刻）
     if (out !== null && typeof out === "object" && "__degraded" in (out as Record<string, unknown>)) {
       const f = out as Flagged;
       return { data: f.payload, state: f.__degraded ? "degraded" : "ok", lastSuccessAt: at, timedOut: false, reason: f.__reason };
@@ -225,7 +235,7 @@ async function runModule(
     return {
       data: null,
       state: "unavailable",
-      lastSuccessAt: opts.lastSuccess.get(name) ?? null,
+      lastSuccessAt: lastSuccessAtMap.get(name) ?? null, // 失败/超时保留历史成功时刻（不回退 null）
       reason: timedOut ? `模块超时（>${opts.timeoutMs}ms，504 语义）` : ((err as Error).message ?? "模块异常"),
       timedOut,
     };
@@ -243,7 +253,6 @@ export async function buildWorkspace(deps: WorkspaceDeps = {}): Promise<Workspac
   const now = deps.now ?? (() => new Date().toISOString());
   const timeoutMs = deps.timeoutMs ?? WORKSPACE_MODULE_TIMEOUT_MS;
   const generatedAt = now();
-  const lastSuccess = new Map<string, string>();
 
   const watchlistFn = deps.watchlistFn ?? (() => listWatchlist());
   const quotesFn = deps.quotesFn ?? (async (codes: string[]) => (await getQuotes(codes)) as never);
@@ -269,7 +278,7 @@ export async function buildWorkspace(deps: WorkspaceDeps = {}): Promise<Workspac
     name: ModuleName,
     fn: () => Promise<unknown>,
   ): Promise<void> => {
-    const r = await runModule(name, fn, { timeoutMs, lastSuccess, now });
+    const r = await runModule(name, fn, { timeoutMs, now });
     moduleState.push({
       name,
       state: r.state,

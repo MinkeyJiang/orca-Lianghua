@@ -1082,6 +1082,19 @@ if (leftT.n !== 0) { console.error('cleanup incomplete:', leftT.n); process.exit
         if (!obsText.includes("暂无观察条件") && !obsText.includes("观察明细")) {
           failures.push(`观察入口卡空态文案缺失（实际：${obsText.slice(0, 60)}）`);
         }
+        // C11 场景（PM 复检批2 修复①）：ok 模块必须渲染数据内容（不空转）——
+        // 种子自选（SZ000651/USQQQ/USDJI，脚本头部已 POST /api/watchlist）使 watchlist ok，
+        // 断言其卡片 ws-body 渲染出种子行内容；渲染断裂（卡片只有状态/原因无内容）时此处红。
+        const wlCard = wpage.locator('.ws-card[data-module="watchlist"]');
+        const wlState = await wlCard.getAttribute("data-state");
+        if (wlState === "ok") {
+          const wlBody = await wlCard.locator(".ws-body").innerText();
+          if (!wlBody.includes("SZ000651")) {
+            failures.push(`ok 模块卡片内容空转（watchlist ok 但未渲染种子行 SZ000651，实际：${wlBody.slice(0, 60)}）`);
+          }
+        } else {
+          failures.push(`种子自选后 watchlist 应为 ok（实际 ${wlState}，夹具/渲染断裂）`);
+        }
         // 密度切换：cozy → compact（PATCH /api/v2/preferences 持久化）→ GET 回读一致
         await wpage.selectOption("#density-select", "compact");
         await wpage.waitForTimeout(400);

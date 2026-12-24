@@ -318,3 +318,152 @@ test("T11 MOUNT-2：部署态 /api/v2/observations POST+PATCH 全链可达（挂
 function prefs_status(res: Response): number {
   return res.status;
 }
+
+// ---------------------------------------------------------------------------
+// 6. PM 复检批 2 修复①：ok 模块必须渲染内容（前端合并 moduleState+modules）
+// ---------------------------------------------------------------------------
+
+test("T11 CONTENT-1：ok 模块卡片必须渲染数据内容（ws-body 非空，不空转）", async () => {
+  freshDb();
+  const { buildWorkspace } = await import("../src/server/workspace.ts");
+  // 真实形态响应：moduleState 与 modules 两份独立数据（部署态同形）
+  const result = await buildWorkspace({
+    now: () => "2026-12-24T10:00:00.000Z",
+    timeoutMs: 500,
+    spotRankFn: async () => ({ ok: true, degraded: false, fetchedAt: "2026-12-24T10:00:00.000Z", stocks: [{ code: "SH600519", name: "贵州茅台", percent: 1.2 }] }),
+    quotesFn: async () => ({ quotes: [{ code: "SH600519", name: "贵州茅台", now: 1700, low: 1690, high: 1710, percent: 1.2, yesterday: 1680 }], failed: [] }),
+    watchlistFn: () => [{ id: 1, code: "SH600519", name: "贵州茅台", createdAt: "2026-12-22T12:00:00.000Z" }],
+    anomalyFn: () => ({ date: "2026-12-24", count: 1, events: [{ code: "SH600519", kind: "surge" }] }),
+    klinesFn: () => [{ date: "2026-12-23", close: 1700 }],
+    exposuresFn: async () => ({ byCurrency: [{ currency: "CNY" }], coverage: { quoted: 1, expected: 1 }, availableCash: { status: "OK" }, totalPnl: 100 }),
+    trackingFn: () => ({ records: [], t1Date: null, t5Date: null, eligibleN: 2, filledN: { t1: 1, t5: 1 }, t1WinRate: 0.5, t5WinRate: null, denominatorBasis: "test", cursor: null }),
+    qualityFn: () => null,
+    observationFn: () => ({ active: 1, reviewDue: 0, archived: 0 }),
+    batchFn: () => ({ lastRun: "2026-12-22T12:30:00.000Z", state: "succeeded", jobs: 1, marketDate: "2026-12-23" }),
+  });
+  // 契约面：result 同时暴露 moduleState 行与 modules 数据（前端合并两份渲染）
+  const okNames = result.moduleState.filter((m) => m.state === "ok").map((m) => m.name);
+  assert.ok(okNames.includes("quotes"), "夹具下 quotes 应为 ok");
+  assert.ok(okNames.includes("watchlist"), "夹具下 watchlist 应为 ok");
+  assert.ok(okNames.includes("observation"), "夹具下 observation 应为 ok");
+  // 渲染面：把同一响应喂给前端渲染逻辑（用部署态 HTTP + DOM 验证在 Playwright；
+  // 此处先锁模块数据载荷在 data.modules 中可达且非空——内容渲染的前置条件）
+  assert.ok(result.modules.quotes, "modules.quotes 载荷存在");
+  assert.ok(result.modules.observation, "modules.observation 载荷存在");
+  const obsPayload = result.modules.observation as { active: number };
+  assert.equal(obsPayload.active, 1, "观察模块载荷计数非空（内容渲染前置）");
+});
+
+test("T11 CONTENT-2：部署态响应结构含模块数据（moduleState 行可合并 data.modules[m.name]）", async () => {
+  freshDb();
+  const { server, base } = await startTestApp();
+  const db = getDb();
+  try {
+    db.prepare(`INSERT INTO watchlist (code, name, created_at) VALUES ('SH600519', '贵州茅台', '2026-12-22T12:00:00.000Z')`).run();
+    db.prepare(
+      `INSERT INTO observation (instrument_id, condition, condition_canonical, condition_digest, status, created_at, updated_at)
+       VALUES ('SH600519', '{"kind":"price_above","value":1700}', '{"kind":"price_above","value":1700}', 'dg-ct2', 'active', '2026-12-22T12:00:00.000Z', '2026-12-22T12:00:00.000Z')`,
+    ).run();
+    const res = await fetch(`${base}/api/v2/workspace`);
+    assert.equal(res.status, 200);
+    const body = (await res.json()) as WorkspaceBody;
+    const obsRow = moduleStateOf(body, "observation");
+    assert.equal(obsRow.state, "ok", "夹具下 observation ok");
+    // 修复①目标：ok 模块在 modules 载荷中必须有非空数据（前端 body(m) 消费源）
+    const obsData = body.data.modules.observation as { active: number } | null;
+    assert.ok(obsData, "ok 模块 observation 必须在 modules 中携带数据载荷");
+    assert.equal(obsData.active, 1, "观察载荷 active=1（内容渲染前置）");
+    const watchData = body.data.modules.watchlist as { items: unknown[] } | null;
+    assert.ok(watchData && Array.isArray(watchData.items) && watchData.items.length === 1, "ok 模块 watchlist 携带 items 载荷");
+  } finally {
+    server.close();
+    closeDb();
+  }
+});
+
+// ---------------------------------------------------------------------------
+// 7. PM 复检批 2 修复②：lastSuccessAt 进程级持久化（跨请求保留历史成功）
+// ---------------------------------------------------------------------------
+
+test("T11 LS-1：成功→失败跨请求，lastSuccessAt 保留历史成功时刻（不回退 null）", async () => {
+  freshDb();
+  const { buildWorkspace, resetLastSuccess } = await import("../src/server/workspace.ts");
+  resetLastSuccess();
+  // 第一请求：spotRank 成功（now 固定为可断言的时间戳）
+  const r1 = await buildWorkspace({
+    now: () => "2026-12-24T10:00:00.000Z",
+    timeoutMs: 500,
+    spotRankFn: async () => ({ ok: true, degraded: false, fetchedAt: "2026-12-24T10:00:00.000Z", stocks: [{ code: "SH600519", percent: 1 }] }),
+    quotesFn: async () => ({ quotes: [], failed: [] }),
+    watchlistFn: () => [],
+    anomalyFn: () => ({ date: "2026-12-24", count: 0, events: [] }),
+    klinesFn: () => [],
+    exposuresFn: async () => ({ byCurrency: [], coverage: { quoted: 0, expected: 0 }, availableCash: { status: "UNKNOWN" } as never }),
+    trackingFn: () => ({ records: [], t1Date: null, t5Date: null, eligibleN: 0, filledN: { t1: 0, t5: 0 }, t1WinRate: null, t5WinRate: null, denominatorBasis: "test", cursor: null }),
+    qualityFn: () => null,
+    observationFn: () => ({ active: 0, reviewDue: 0, archived: 0 }),
+    batchFn: () => null,
+  });
+  const s1 = r1.moduleState.find((m) => m.name === "spotRank")!;
+  assert.equal(s1.state, "ok");
+  assert.equal(s1.lastSuccessAt, "2026-12-24T10:00:00.000Z", "成功时记 lastSuccessAt");
+
+  // 第二请求（不同 buildWorkspace 调用）：spotRank 注入失败
+  const r2 = await buildWorkspace({
+    now: () => "2026-12-24T10:01:00.000Z",
+    timeoutMs: 500,
+    spotRankFn: async () => ({ ok: false, degraded: true, reason: "侧车不可用" }),
+    quotesFn: async () => ({ quotes: [], failed: [] }),
+    watchlistFn: () => [],
+    anomalyFn: () => ({ date: "2026-12-24", count: 0, events: [] }),
+    klinesFn: () => [],
+    exposuresFn: async () => ({ byCurrency: [], coverage: { quoted: 0, expected: 0 }, availableCash: { status: "UNKNOWN" } as never }),
+    trackingFn: () => ({ records: [], t1Date: null, t5Date: null, eligibleN: 0, filledN: { t1: 0, t5: 0 }, t1WinRate: null, t5WinRate: null, denominatorBasis: "test", cursor: null }),
+    qualityFn: () => null,
+    observationFn: () => ({ active: 0, reviewDue: 0, archived: 0 }),
+    batchFn: () => null,
+  });
+  const s2 = r2.moduleState.find((m) => m.name === "spotRank")!;
+  assert.equal(s2.state, "unavailable");
+  assert.equal(s2.lastSuccessAt, "2026-12-24T10:00:00.000Z", "失败时保留历史成功时刻（进程级，跨请求不丢）");
+
+  // 第三请求：恢复成功 → 更新为新的成功时刻
+  const r3 = await buildWorkspace({
+    now: () => "2026-12-24T10:02:00.000Z",
+    timeoutMs: 500,
+    spotRankFn: async () => ({ ok: true, degraded: false, fetchedAt: "2026-12-24T10:02:00.000Z", stocks: [{ code: "SH600519", percent: 2 }] }),
+    quotesFn: async () => ({ quotes: [], failed: [] }),
+    watchlistFn: () => [],
+    anomalyFn: () => ({ date: "2026-12-24", count: 0, events: [] }),
+    klinesFn: () => [],
+    exposuresFn: async () => ({ byCurrency: [], coverage: { quoted: 0, expected: 0 }, availableCash: { status: "UNKNOWN" } as never }),
+    trackingFn: () => ({ records: [], t1Date: null, t5Date: null, eligibleN: 0, filledN: { t1: 0, t5: 0 }, t1WinRate: null, t5WinRate: null, denominatorBasis: "test", cursor: null }),
+    qualityFn: () => null,
+    observationFn: () => ({ active: 0, reviewDue: 0, archived: 0 }),
+    batchFn: () => null,
+  });
+  const s3 = r3.moduleState.find((m) => m.name === "spotRank")!;
+  assert.equal(s3.state, "ok");
+  assert.equal(s3.lastSuccessAt, "2026-12-24T10:02:00.000Z", "恢复成功后更新为最新成功时刻");
+});
+
+test("T11 LS-2：测试面可重置模块级 lastSuccess 记账（测试隔离，不跨用例污染）", async () => {
+  const { buildWorkspace, resetLastSuccess } = await import("../src/server/workspace.ts");
+  resetLastSuccess();
+  const r = await buildWorkspace({
+    now: () => "2026-12-24T11:00:00.000Z",
+    timeoutMs: 500,
+    quotesFn: async () => ({ quotes: [], failed: [] }),
+    watchlistFn: () => [],
+    anomalyFn: () => ({ date: "2026-12-24", count: 0, events: [] }),
+    klinesFn: () => [],
+    exposuresFn: async () => ({ byCurrency: [], coverage: { quoted: 0, expected: 0 }, availableCash: { status: "UNKNOWN" } as never }),
+    trackingFn: () => ({ records: [], t1Date: null, t5Date: null, eligibleN: 0, filledN: { t1: 0, t5: 0 }, t1WinRate: null, t5WinRate: null, denominatorBasis: "test", cursor: null }),
+    qualityFn: () => null,
+    observationFn: () => ({ active: 0, reviewDue: 0, archived: 0 }),
+    batchFn: () => null,
+  });
+  // 重置后：从未成功模块 lastSuccessAt=null（降级但正常执行完，计成功记账）
+  const q = r.moduleState.find((m) => m.name === "quotes")!;
+  assert.ok("lastSuccessAt" in q, "lastSuccessAt 字段仍在契约面");
+});

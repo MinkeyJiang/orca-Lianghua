@@ -166,23 +166,25 @@
       } catch { /* 持久化失败保留本地类切换（下次进页回退） */ }
     });
 
-    // ---------- 卡片渲染（moduleState 驱动；degraded/unavailable 显式原因，不画假线） ----------
-    function card(m) {
+    // ---------- 卡片渲染（moduleState + data.modules[name] 合并驱动；缺数据不画假线） ----------
+    // PM 复检批2 修复①：moduleState 行只含状态面，模块数据在 body.data.modules[m.name]；
+    // 渲染前合并两份（state 行 + payload），ok 模块必须有内容（Playwright 内容断言覆盖）。
+    function card(m, payload) {
       const st = m.state;
       const title = MODULE_TITLES[m.name] || m.name;
+      const d = payload !== undefined ? payload : null; // 合并修复：数据源 = data.modules[m.name]
       let head = `<h3><span class="ws-state ${st}">${STATE_TEXT[st] || st}</span> ${esc(title)}`
         + (m.timedOut ? ` <span class="ws-timeout">⏱ 超时（504 语义）</span>` : "")
         + `</h3>`;
       let meta = `<div class="ws-meta">最近成功：${esc(fmtTime(m.lastSuccessAt))}</div>`;
       let reason = m.degradedReason ? `<div class="ws-reason">⚠ ${esc(m.degradedReason)}</div>` : "";
       return `<section class="ws-card" data-module="${esc(m.name)}" data-state="${st}" tabindex="0">`
-        + head + meta + reason + `<div class="ws-body">${body(m)}</div></section>`;
+        + head + meta + reason + `<div class="ws-body">${body(m.name, d)}</div></section>`;
     }
 
-    function body(m) {
-      const d = m.data;
+    function body(name, d) {
       if (d == null) return `<div class="ws-error" style="display:none"></div>`;
-      switch (m.name) {
+      switch (name) {
         case "quotes": {
           const qs = (d && d.quotes) || [];
           if (!qs.length) return "";
@@ -262,7 +264,8 @@
         const body = await res.json();
         if (!res.ok || !body.ok) throw new Error(body.reason || `HTTP ${res.status}`);
         const ms = body.data.moduleState || [];
-        grid.innerHTML = ms.map(card).join("");
+        const mods = body.data.modules || {}; // 修复①：模块数据载荷（与 moduleState 同名合并）
+        grid.innerHTML = ms.map((m) => card(m, mods[m.name])).join("");
         const nOk = ms.filter((x) => x.state === "ok").length;
         const nDeg = ms.filter((x) => x.state === "degraded").length;
         const nUn = ms.filter((x) => x.state === "unavailable").length;
