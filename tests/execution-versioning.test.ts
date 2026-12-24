@@ -44,7 +44,7 @@ function input(db: ReturnType<typeof freshMigratedDb>, o: Partial<ExecutionInput
 test("版本化：旧 run 重放结果在 INSERT 新 cost_rule/rules_version 行后逐位一致（不被新行污染）", () => {
   const db = freshMigratedDb();
   try {
-    seedSnapshot(db, "snap-ver", "2026-03-01");
+    seedSnapshot(db, "snap-ver", "2026-03-31");
     insertKlines(db, [...flatDays("SH510300", "2026-03-01", 6, 10)]);
     const a = executeRun(input(db, {}));
     const digestA = sha256Hex({ fills: a.fills, equity: a.equity, costId: a.costId, rulesId: a.rulesId });
@@ -64,7 +64,7 @@ test("版本化：旧 run 重放结果在 INSERT 新 cost_rule/rules_version 行
 test("版本化：新 run 引用新 costId → 成交价反映新滑点 40bp（10 元买 10.04，与主判定 10.02 区分）", () => {
   const db = freshMigratedDb();
   try {
-    seedSnapshot(db, "snap-ver", "2026-03-01");
+    seedSnapshot(db, "snap-ver", "2026-03-31");
     insertKlines(db, [...flatDays("SH510300", "2026-03-01", 3, 10)]);
     const newCostId = insertCostRule(db, { provider: "etf-w3-cost2x", slippageRate: 0.004 });
     const res = executeRun(input(db, { costId: newCostId }));
@@ -79,7 +79,7 @@ test("版本化：新 run 引用新 costId → 成交价反映新滑点 40bp（1
 test("回读守护：rules_version.canonical_rules_json 快照驱动（改 risk_rules 当前表不影响旧 run 重放）", () => {
   const db = freshMigratedDb();
   try {
-    seedSnapshot(db, "snap-ver", "2026-03-01");
+    seedSnapshot(db, "snap-ver", "2026-03-31");
     insertKlines(db, [...flatDays("SH510300", "2026-03-01", 25, 10)]);
     // strategies 表登记同 paramsVersion（否则 VERSION_CHANGED 前置拒绝）
     db.prepare(
@@ -112,7 +112,7 @@ test("回读守护：rules_version.canonical_rules_json 快照驱动（改 risk_
 test("快照禁用规则：max_monthly_trades.enabled=false → 月频上限放开（不拒 MONTHLY_CAP，回读守护同源）", () => {
   const db = freshMigratedDb();
   try {
-    seedSnapshot(db, "snap-ver", "2026-03-01");
+    seedSnapshot(db, "snap-ver", "2026-03-31");
     insertKlines(db, [...flatDays("SH510300", "2026-03-01", 25, 10)]);
     db.prepare(
       `INSERT OR IGNORE INTO strategies (name, enabled, params_json, created_at, updated_at, params_version) VALUES ('ma_cross', 1, '{"fast":2,"slow":3}', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', 1)`,
@@ -137,7 +137,7 @@ test("快照禁用规则：max_monthly_trades.enabled=false → 月频上限放�
 test("版本化：costId/rulesId 不存在 → 400 语义拒绝（executeRun 前置校验）", () => {
   const db = freshMigratedDb();
   try {
-    seedSnapshot(db, "snap-ver", "2026-03-01");
+    seedSnapshot(db, "snap-ver", "2026-03-31");
     db.prepare(
       `INSERT OR IGNORE INTO strategies (name, enabled, params_json, created_at, updated_at, params_version) VALUES ('ma_cross', 1, '{"fast":2,"slow":3}', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', 1)`,
     ).run();
@@ -159,7 +159,7 @@ test("版本化：costId/rulesId 不存在 → 400 语义拒绝（executeRun 前
 test("同版本判定器：params 只读 revisionId 锁定的 params_json 快照（registry 改参不影响旧判定）", () => {
   const db = freshMigratedDb();
   try {
-    seedSnapshot(db, "snap-ver", "2026-03-01");
+    seedSnapshot(db, "snap-ver", "2026-03-31");
     // registry 登记 paramsVersion=2（与 revision 一致，避免 VERSION_CHANGED 前置拒绝）——
     // v4/v8 种子已有 ma_cross 行（params_version=1），这里 UPDATE 到 2
     db.prepare(`UPDATE strategies SET params_version = 2, params_json = '{"fast":2,"slow":3}' WHERE name = 'ma_cross'`).run();

@@ -196,7 +196,7 @@ function persistRun(
     const head = db
       .prepare(
         `INSERT INTO run (snapshot_id, revision_id, cost_id, rules_id, engine_id, status, code, strategy, params_json, initial_capital, final_equity, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?)`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         result.snapshotId,
@@ -207,6 +207,9 @@ function persistRun(
         result.status === "done" ? "done" : "failed",
         code,
         strategy,
+        // P1 run 复现性（PM 复检）：canonical 参数快照持久化（不再写 NULL）——
+        // 后续读取/重放只认 run 内快照，不回读 registry（strategy_revision 行无 append-only 保障）
+        result.paramsJson,
         initialCapital,
         result.finalEquity,
         createdAt,

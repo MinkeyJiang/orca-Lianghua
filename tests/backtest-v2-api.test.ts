@@ -57,7 +57,7 @@ async function withApp(fn: (ctx: { base: string; db: Database.Database; close: (
 
 function seedA07(db: Database.Database, o: { snapshotId?: string; paramsVersion?: number; registryVersion?: number; codes?: string[] } = {}) {
   const snapshotId = o.snapshotId ?? "snap-a07";
-  seedSnapshot(db, snapshotId, "2026-03-01");
+  seedSnapshot(db, snapshotId, "2026-03-31");
   const revId = seedRevision(db, { name: "ma_cross", paramsJson: '{"fast":2,"slow":3}', paramsVersion: o.paramsVersion ?? 1 });
   // 迁移已预种 (ma_cross, pv=1, fast=5/slow=20)，seedRevision 幂等返回旧行；
   // 测试需确定性金叉 → 锁定 params_json（params_version 保持 1 与 registry 一致，不触发 409）。

@@ -52,6 +52,8 @@ export interface ExecutionInput {
   signalScript?: Record<string, ("buy" | "exit")[]> | undefined;
   /** 显式覆盖滑点（T08 敏感性变体 run 用；缺省走 cost_rule 行快照，§5-1 默认 import） */
   slippageRateOverride?: number;
+  /** P1 run 复现性：历史 run 行的 canonical 参数快照（重放时为唯一参数源，不回读 registry） */
+  paramsJsonLocked?: string;
   /** 窗口根数（缺省 250；读 kline_day 本地行） */
   count?: number;
 }
@@ -87,6 +89,10 @@ export interface ExecutionResult {
   fills: FillRow[];
   rejects: FillRow[];
   equity: EquityRow[];
+  /** P1 run 复现性（PM 复检）：本次执行实际所用 canonical 参数快照（落库 run.params_json） */
+  paramsJson: string;
+  /** P1 run 复现性：快照 digest=SHA-256(canonical params_json)，run 行可独立复验 */
+  paramsDigest: string;
   error?: string;
 }
 
@@ -165,14 +171,16 @@ interface CostRuleLike {
 }
 
 /** 执行前置校验（§2.3：costId/rulesId/snapshotId/revisionId 存在性 + §5-1 滑点非零断言） */
-function assertReferences(db: Database.Database, input: ExecutionInput): { cost: CostRuleLike } {
+function assertReferences(db: Database.Database, input: ExecutionInput): { cost: CostRuleLike; asOf: string } {
   if (input.engineId !== ENGINE_ID) {
     const e = new Error(`engineId 必须为 ${ENGINE_ID}`) as Error & { code: string; status: number };
     e.code = "INVALID_ENGINE";
     e.status = 400;
     throw e;
   }
-  const snap = db.prepare(`SELECT snapshot_id FROM snapshot WHERE snapshot_id = ?`).get(input.snapshotId);
+  const snap = db
+    .prepare(`SELECT snapshot_id, as_of, decision_at FROM snapshot WHERE snapshot_id = ?`)
+    .get(input.snapshotId) as { snapshot_id: string; as_of: string; decision_at: string } | undefined;
   if (!snap) {
     const e = new Error(`snapshotId 不存在：${input.snapshotId}`) as Error & { code: string; status: number };
     e.code = "UNAVAILABLE_AT_TIME";
@@ -218,7 +226,7 @@ function assertReferences(db: Database.Database, input: ExecutionInput): { cost:
     e.status = 422;
     throw e;
   }
-  return { cost };
+  return { cost, asOf: snap.as_of };
 }
 
 /** 月键（YYYY-MM） */
@@ -234,7 +242,9 @@ function monthKey(date: string): string {
  */
 export function executeRun(input: ExecutionInput): ExecutionResult {
   const { db } = input;
-  const { cost } = assertReferences(db, input);
+  const { cost, asOf } = assertReferences(db, input);
+  // P0 快照时点隔离：as_of 是行情可见唯一边界（PM 复检 msg_1e9a63801427）——
+  // 快照之后新增的 K 线（未来数据）不得进入回测。
   const slippage = input.slippageRateOverride ?? cost.slippage_rate ?? DEFAULT_SLIPPAGE_RATE;
   const etf = isEtfCode(input.code);
 
@@ -256,7 +266,11 @@ export function executeRun(input: ExecutionInput): ExecutionResult {
   }
   const params: Record<string, number> =
     input.strategyParams ??
-    (rev.params_json != null ? (JSON.parse(rev.params_json) as Record<string, number>) : {});
+    (input.paramsJsonLocked != null
+      ? (JSON.parse(input.paramsJsonLocked) as Record<string, number>)
+      : rev.params_json != null
+        ? (JSON.parse(rev.params_json) as Record<string, number>)
+        : {});
 
   // ---- 规则参数（§5-3）：只读被引用 rules_version.canonical_rules_json 快照 ----
   const rulesRow = db.prepare(`SELECT canonical_rules_json FROM rules_version WHERE id = ?`).get(input.rulesId) as {
@@ -274,9 +288,10 @@ export function executeRun(input: ExecutionInput): ExecutionResult {
   const monthlyTotalCap = rules.max_monthly_trades?.enabled === false ? Number.POSITIVE_INFINITY : EXEC_MAX_MONTHLY_ROUNDS * 2;
 
   // ---- K 线（本地 kline_day；执行面不接新源；db 注入不绑 getDb 单例——hermetic） ----
+  // P0 快照时点隔离：只允许 date <= as_of 的行（快照之后新增的未来 K 线不可见，未来函数 0 容忍）
   const allRows = db
-    .prepare(`SELECT code, date, open, high, low, close FROM kline_day WHERE code = ? ORDER BY date ASC LIMIT ?`)
-    .all(input.code, input.count ?? 250) as unknown as KlineDayRow[];
+    .prepare(`SELECT code, date, open, high, low, close FROM kline_day WHERE code = ? AND date <= ? ORDER BY date ASC LIMIT ?`)
+    .all(input.code, asOf, input.count ?? 250) as unknown as KlineDayRow[];
   if (allRows.length === 0) {
     const e = new Error(`UNAVAILABLE_AT_TIME：snapshotId=${input.snapshotId} 下 ${input.code} 无 K 线行`) as Error & {
       code: string;
@@ -485,6 +500,10 @@ export function executeRun(input: ExecutionInput): ExecutionResult {
 
   void avgCost; // 保留字段：已实现盈亏归 T08 验证框架消费
   const finalEquity = equity[equity.length - 1]?.equity ?? input.initialCapital;
+  // P1 run 复现性闭环（PM 复检）：canonical 参数快照 + digest 随结果返回，
+  // 由 persistRun 落库 run.params_json——后续读取/重放只认 run 内快照，不回读 registry。
+  const paramsJson = canonicalJson(params);
+  const paramsDigest = createHash("sha256").update(paramsJson).digest("hex");
   return {
     runId: null,
     engineId: ENGINE_ID,
@@ -499,6 +518,8 @@ export function executeRun(input: ExecutionInput): ExecutionResult {
     fills,
     rejects: fills.filter((f) => f.rejectReason != null),
     equity,
+    paramsJson,
+    paramsDigest,
   };
 }
 

@@ -54,7 +54,7 @@ test("黄金账本·10元开盘样例：ETF 200股 成交价 10.02 / 费用 0 / 
   const db = freshMigratedDb();
   try {
     const revId = seedRevision(db, { name: "ma_cross", paramsJson: '{"fast":2,"slow":3}' });
-    seedSnapshot(db, "snap-golden", "2026-03-01");
+    seedSnapshot(db, "snap-golden", "2026-03-31");
     const rows = [
       ...flatDays("SH510300", "2026-03-01", 2, 10),
       day("SH510300", "2026-03-03", { open: 10, high: 10, low: 10, close: 10 }),
@@ -84,7 +84,7 @@ test("黄金账本·股票首笔：STOCK_BUY_MIN=200 且佣金万2.5 最低5元�
   const db = freshMigratedDb();
   try {
     const revId = seedRevision(db, { name: "ma_cross", paramsJson: '{"fast":2,"slow":3}' });
-    seedSnapshot(db, "snap-stock", "2026-03-01");
+    seedSnapshot(db, "snap-stock", "2026-03-31");
     insertKlines(db, [...flatDays("SH600519", "2026-03-01", 3, 10)]);
     const res = executeRun(
       baseInput(db, {
@@ -117,7 +117,7 @@ test("黄金账本·同日买卖：T+1 当日买入当日卖出被拒 T_PLUS_1�
   const db = freshMigratedDb();
   try {
     const revId = seedRevision(db, { name: "ma_cross", paramsJson: '{"fast":2,"slow":3}' });
-    seedSnapshot(db, "snap-golden", "2026-03-01");
+    seedSnapshot(db, "snap-golden", "2026-03-31");
     // 03-02 买入（信号 03-01）→ 03-03 离场信号（信号 03-02）03-03 开盘卖 = 次日可售（T+1 主语义锁）；
     // 03-03 收盘再买（信号 03-03）→ 03-04 开盘买：卖出资金当日（03-03 到账）次日可用——
     // 资金 T+0 的可观测锁：卖出后现金立刻回补，新买入不被 INSUFFICIENT_CASH 拒。
@@ -155,7 +155,7 @@ test("黄金账本·涨停买：涨停日买入拒单 LIMIT_UP_BUY_REJECTED（ET
   const db = freshMigratedDb();
   try {
     const revId = seedRevision(db, { name: "ma_cross", paramsJson: '{"fast":2,"slow":3}' });
-    seedSnapshot(db, "snap-golden", "2026-03-01");
+    seedSnapshot(db, "snap-golden", "2026-03-31");
     // 03-02 涨停日：昨收 10 → 涨停价 11；当日 high=low=11（一字板，触及 +10% 判定）
     insertKlines(db, [
       ...flatDays("SH510300", "2026-03-01", 1, 10),
@@ -182,7 +182,7 @@ test("黄金账本·跌停卖：跌停日卖出拒单 LIMIT_DOWN_SELL_REJECTED�
   const db = freshMigratedDb();
   try {
     const revId = seedRevision(db, { name: "ma_cross", paramsJson: '{"fast":2,"slow":3}' });
-    seedSnapshot(db, "snap-golden", "2026-03-01");
+    seedSnapshot(db, "snap-golden", "2026-03-31");
     // 03-02 买入（信号 03-01）；03-03 一字跌停（昨收 10 → 9）；离场信号 03-02 → 03-03 执行（跌停日拒）
     insertKlines(db, [
       ...flatDays("SH510300", "2026-03-01", 2, 10),
@@ -212,7 +212,7 @@ test("黄金账本·停牌：无 K 线日全部操作拒单 SUSPENDED，复牌�
   const db = freshMigratedDb();
   try {
     const revId = seedRevision(db, { name: "ma_cross", paramsJson: '{"fast":2,"slow":3}' });
-    seedSnapshot(db, "snap-golden", "2026-03-01");
+    seedSnapshot(db, "snap-golden", "2026-03-31");
     // 03-03 停牌（无行）；03-04 复牌。买入 03-02 执行；离场 03-02 收盘信号 → 03-03 执行=停牌日
     insertKlines(db, [
       ...flatDays("SH510300", "2026-03-01", 2, 10),
@@ -245,7 +245,7 @@ test("黄金账本·月频双检：同月第 9 回合买入拒单 MONTHLY_CAP，
   const db = freshMigratedDb();
   try {
     const revId = seedRevision(db, { name: "ma_cross", paramsJson: '{"fast":2,"slow":3}' });
-    seedSnapshot(db, "snap-golden", "2026-03-01");
+    seedSnapshot(db, "snap-golden", "2026-03-31");
     // 25 天 flat 10 元：同月隔日买/卖构造 8 个完整回合，第 9 回合买入被拒（脚本 25 天）
     insertKlines(db, [...flatDays("SH510300", "2026-03-01", 25, 10)]);
     const script: Record<string, ("buy" | "exit")[]> = {};
@@ -296,7 +296,7 @@ test("守护 5-2：stockFirstLot 异值（300）后 ETF 首笔仍=etfFirstLot=20
   const db = freshMigratedDb();
   try {
     const revId = seedRevision(db, { name: "ma_cross", paramsJson: '{"fast":2,"slow":3}' });
-    seedSnapshot(db, "snap-golden", "2026-03-01");
+    seedSnapshot(db, "snap-golden", "2026-03-31");
     insertKlines(db, [...flatDays("SH510300", "2026-03-01", 3, 10)]);
     const costId = insertCostRule(db, {
       provider: "etf-w3-guard",
@@ -314,7 +314,7 @@ test("守护 5-2 双向：stockFirstLot=300 时股票首笔取 300（路由按�
   const db = freshMigratedDb();
   try {
     const revId = seedRevision(db, { name: "ma_cross", paramsJson: '{"fast":2,"slow":3}' });
-    seedSnapshot(db, "snap-stock2", "2026-03-01");
+    seedSnapshot(db, "snap-stock2", "2026-03-31");
     insertKlines(db, [...flatDays("SH600519", "2026-03-01", 3, 10)]);
     const costId = insertCostRule(db, {
       provider: "stock-guard",
