@@ -220,3 +220,74 @@ P1 legacy 测试名为 legacy 实则调 executeRun、P1 复现性缺 params_dige
   tests/migration-v16.test.ts 目标断言改 ≥16 语义
 - 脚本：scripts/migration-v16-rollback.ts（v17 列校验 replayHasParamsDigest 等 2 checks）
 - 证据：scratch/evidence/t07r3-*（先红、4 组破坏、绿全量、pytest、Playwright、drill、prod 前后哈希）
+
+## PM 三轮复检修复（Round 4，msg_f2d014a80d27 四项阻塞）
+
+先红 t07r4-red-fixes.log：9 用例 7 红 / 2 绿（2 绿=store 语义前置+校验零误伤对照，
+红证据主体在 7 个实现缺失用例）；实现后 9/9 绿。已过项（legacy 真路径三路锁、actual 冻结
+载荷、参数快照 DB 重放基础链）全部保留未回退（t07r4-green-full.log 625/620/0/5 只增不减）。
+
+### 1. P0 rebuilt 回补不进严格主回测（阻塞 1）
+- 修复（engine.ts）：冻结清单消费前检查 `reconstruction`——存在 rebuilt 行 → 抛
+  `RECONSTRUCTION_ONLY` 422 拒绝执行（严格主路径只认 actual；不静默降级活表，防回补数据经
+  活表后门混入「严格冻结」语义）。store.ts 的 rebuilt+RECONSTRUCTION_ONLY gap 语义不变。
+- 先红：R4-1 两用例（rebuilt 快照实跑 dataSource=frozen/degraded=false/成交 1 笔 → 红）。
+- 破坏：t07r4-break-p0-rebuilt.log（rebuilt 拒绝切除 → 2 用例红 → 还原 → 9/9 绿）。
+
+### 2. P0 冻结载荷 digest 校验（阻塞 2）
+- 修复（engine.ts）：执行前两级校验——①逐行复算 digest_partial（store.ts digestPartialOf
+  同口径：cleanId+rawId+domain+instrument+eventAt+reconstruction+payload canonical SHA-256，
+  含 payload_std 本体）→ 篡改抛 `SNAPSHOT_DIGEST_MISMATCH` 409；②快照头 digest 复算
+  （行摘要排序 SHA-256）与 snapshot.digest 比对；digest_partial 缺失亦拒（完整性不可验不执行）。
+  篡改后不再返回任何结果（round-3 缺陷：同快照重跑 finalEquity 9692→9696 仍 200）。
+- 先红：R4-2（直接 SQL UPDATE payload_std → 必须拒绝；未篡改对照零误伤绿）。
+- 破坏：t07r4-break-p0-digest.log（载荷级校验切除 → 1 用例红 → 还原 → 9/9 绿）。
+
+### 3. degraded provenance 持久化 + GET/replay 一致（阻塞 3）
+- 修复：run 表 v16 定义增 `data_source TEXT CHECK(IN frozen/live)` + `degraded_reason TEXT`
+  两列；persistRun 落库 ExecutionResult.dataSource/degradedReason；GET /api/v2/backtests/:id
+  与 POST /:id/replay 信封均读 run 行持久化值（不再硬编码 degraded=false/reason=null，也不再
+  由重放现场 dataSource 推导——历史 run 的 provenance 不随当前快照状态漂移）；
+  GET data 增 dataSource/degradedReason 字段。
+- 先红：R4-3 两用例（POST degraded=true → GET 200 degraded=false 红；run 行无 provenance 红）。
+- 破坏：t07r4-break-get-degraded.log（GET 硬编码回退 → 1 用例红 → 还原 → 9/9 绿）。
+
+### 4. 迁移契约恢复：T07=v16 一次到位，v17 留给 T08（阻塞 4）
+- 修复（migrations.ts）：round-3 的 v17 步骤**撤销**；params_digest/data_source/degraded_reason
+  三列并入 v16 run 建表 DDL（一次到位）；TARGET_SCHEMA_VERSION 恢复 **16**（任务书 v1.2
+  §1/§3.8/§6/§7：T07=v16/T08=v17 禁越界；main 仍 TARGET=15，s2-t07-integrated 不构成发布）。
+  MIGRATIONS 数组恢复 [v1..v16]；round-3 的 r3 测试内 v17 断言同步改写为 v16 契约。
+- rollback 脚本同步（scripts/migration-v16-rollback.ts）：v17 列校验改为 run 三列
+  （RUN_V16_COLUMNS）一次性校验，drill 证据 runV16Columns 节。
+- 先红：R4-4 两用例（TARGET=17 红 / provenance 列缺失红）。
+- 破坏：t07r4-break-v16-columns.log（provenance 列从 DDL 切除 → 7 用例红含 r3 连锁 → 还原 → 绿）。
+
+### Round 4 破坏变异矩阵（均先红 → 还原 → 绿）
+
+| # | 变异靶点 | 红日志 | 红用例 | 还原后 |
+| --- | --- | --- | --- | --- |
+| ① | rebuilt 拒绝切除（回补冒充冻结） | t07r4-break-p0-rebuilt.log | 2（R4-1 两用例） | 9/9 |
+| ② | 载荷级 digest 校验切除 | t07r4-break-p0-digest.log | 1（R4-2 篡改用例） | 9/9 |
+| ③ | GET degraded 硬编码回退 | t07r4-break-get-degraded.log | 1（R4-3 降级用例） | 9/9 |
+| ④ | v16 provenance 列切除（契约回退） | t07r4-break-v16-columns.log | 7（R4-4×2+r3 连锁） | 19/19（r3+r4） |
+
+### Round 4 全量数字
+
+| 项 | 结果 |
+| --- | --- |
+| tsc | 0 错 |
+| Node 全量 | 625 tests / 620 pass / 0 fail / 5 skip（round3 616/611 → 只增不减，+9 用例） |
+| 先红 | t07r4-red-fixes.log：9 用例 7 红 / 2 绿（2 绿为前置+零误伤对照） |
+| pytest | 56 passed |
+| Playwright | 见 t07r4-playwright.log |
+| v16 drill | RESULT=PASS（24 checks，含 runV16Columns replay/incremental 齐） |
+| 生产库 | sha256 6cdb9bf5…980ffc 前后一致（零写入） |
+
+### Round 4 交付物增量
+- 代码：src/server/execution/engine.ts（rebuilt 拒绝 + 两级 digest 校验 + degradedReason）、
+  src/server/execution/routes.ts（provenance 落库 + GET/replay 同源读取）、
+  src/server/migrations.ts（v16 一次到位三列 + TARGET=16 + v17 撤销）
+- 测试：tests/recheck-r4.test.ts（9 用例）；tests/recheck-r3.test.ts（v17 断言改 v16 契约）；
+  6 个迁移测试版本 pin 恢复 16；tests/migration-v16.test.ts 恢复严格 16 断言
+- 脚本：scripts/migration-v16-rollback.ts（RUN_V16_COLUMNS 三列校验，v16→v16）
+- 证据：scratch/evidence/t07r4-*（先红、4 组破坏、绿全量、pytest、Playwright、drill、prod 前后哈希）
