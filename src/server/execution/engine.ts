@@ -1,0 +1,514 @@
+/**
+ * 统一撮合引擎（S2-T07，execution-v1）—— 主引擎
+ * ================================
+ * §2.2 八条撮合语义（逐项有回归锁）：
+ *  1. 同版本判定器：信号判定只用 revisionId 锁定的 strategy_revision.params_json 快照；
+ *  2. 可售余额 T+1：当日买入份额当日不可卖，次日可售；卖出所得资金当日可再买入；
+ *  3. 涨跌停：当日 OHLC 判定（high=low 且触及 ±10%）→ 涨停买拒 LIMIT_UP_BUY_REJECTED /
+ *     跌停卖拒 LIMIT_DOWN_SELL_REJECTED；
+ *  4. 停牌：当日无 K 线行 → 该标的全部操作拒单 SUSPENDED（离场义务保留重试）；
+ *  5. 离场保留：离场信号不参与月频双检与资金约束拒绝（数量约束不是现金约束），
+ *     被拒后离场义务保留，逐日重试直至成交；
+ *  6. 月频双检（D08）：买入回合 ≤8/月 且 总笔数 ≤16/月（超限信号降级仅观察，MONTHLY_CAP 拒单）；
+ *  7. 费用：按 cost_rule 行快照（etf-w3：佣金 0/印花税 0；stock-default：万 2.5 最低 5 元 +
+ *     卖出印花税万 5）；滑点=单边按不利侧调整成交价（默认 import SLIPPAGE_RATE=0.002，§5-1）；
+ *  8. 首笔：ETF 首笔=etf_first_lot（显式参数路由，§5-2 双向守护）；股票首笔=stock_first_lot。
+ *
+ * §2.3 版本化引用：执行读被引用 id 的那一行快照（cost_rule 行 + rules_version.canonical_rules_json），
+ * 禁止回读当前 risk_rules（§5-3 回读守护）。costId/rulesId/snapshotId/revisionId 在执行前校验存在。
+ *
+ * 信号来源（确定性优先）：signalScript（黄金账本/回归锁）> strategy_revision.params_json 驱动的
+ * createSignalEvaluator（与旧引擎/扫描共用算法，不重写——同一 import）。
+ */
+
+import type Database from "better-sqlite3";
+import { createHash } from "node:crypto";
+import { createSignalEvaluator, isEtfCode, type BacktestStrategy } from "../backtest.js";
+import { DEFAULT_SLIPPAGE_RATE, EXEC_MAX_MONTHLY_ROUNDS, EXEC_LOT_SIZE, round2 } from "./costs.js";
+
+export const ENGINE_ID = "execution-v1";
+
+export type RejectReason =
+  | "LIMIT_UP_BUY_REJECTED"
+  | "LIMIT_DOWN_SELL_REJECTED"
+  | "SUSPENDED"
+  | "MONTHLY_CAP"
+  | "INSUFFICIENT_CASH"
+  | "T_PLUS_1";
+
+export interface ExecutionInput {
+  db: Database.Database;
+  snapshotId: string;
+  revisionId: number;
+  costId: number;
+  rulesId: number;
+  engineId: string;
+  code: string;
+  strategy: BacktestStrategy;
+  /** 显式参数（缺省读 revisionId 锁定的 params_json 快照——同版本判定器 §2.2-1） */
+  strategyParams?: Record<string, number> | undefined;
+  initialCapital: number;
+  /** 确定性信号脚本（黄金账本/回归锁用）：date → 当日收盘信号序列 */
+  signalScript?: Record<string, ("buy" | "exit")[]> | undefined;
+  /** 显式覆盖滑点（T08 敏感性变体 run 用；缺省走 cost_rule 行快照，§5-1 默认 import） */
+  slippageRateOverride?: number;
+  /** 窗口根数（缺省 250；读 kline_day 本地行） */
+  count?: number;
+}
+
+export interface FillRow {
+  seq: number;
+  tradeDate: string;
+  action: "buy" | "sell";
+  shares: number;
+  price: number;
+  fee: number;
+  cashAfter: number;
+  rejectReason: RejectReason | null;
+  reason: string | null;
+}
+
+export interface EquityRow {
+  day: string;
+  equity: number;
+}
+
+export interface ExecutionResult {
+  runId: number | null;
+  engineId: string;
+  snapshotId: string;
+  revisionId: number;
+  costId: number;
+  rulesId: number;
+  status: "done" | "failed";
+  code: string;
+  initialCapital: number;
+  finalEquity: number;
+  fills: FillRow[];
+  rejects: FillRow[];
+  equity: EquityRow[];
+  error?: string;
+}
+
+/**
+ * 停牌顺延检测（§2.2-4 辅助）：(from, to] 区间内「工作日且无 K 线行」的天数。
+ * 周末不计（T to 侧车日历的节假日也不在 kline_day，属数据面缺口，非停牌——
+ * 严格停牌判定以个股停牌公告为准，本引擎以缺行为口径，显式留痕不虚造）。
+ */
+export function missingTradingDaysBetween(from: string, to: string, klineDateSet: Set<string>): number {
+  const fromMs = Date.parse(`${from}T00:00:00Z`);
+  const toMs = Date.parse(`${to}T00:00:00Z`);
+  if (!Number.isFinite(fromMs) || !Number.isFinite(toMs) || toMs <= fromMs) return 0;
+  let missed = 0;
+  for (let ms = fromMs + 86400000; ms < toMs; ms += 86400000) {
+    const d = new Date(ms).toISOString().slice(0, 10);
+    const dow = new Date(ms).getUTCDay();
+    if (dow === 0 || dow === 6) continue; // 周末不算停牌
+    if (!klineDateSet.has(d)) missed++;
+  }
+  return missed;
+}
+
+/** 涨跌停判定（§2.2-3）：当日 high=low（一字板）且 close 触及昨收 ±10% */
+export function limitUpDownOf(
+  prevClose: number,
+  row: { open: number; high: number; low: number; close: number },
+): { limitUp: boolean; limitDown: boolean } {
+  const pct = 0.1; // ETF 与主板同档 ±10%（W3 池全 ETF；股票主板同档，本引擎执行面）
+  const oneBar = row.high === row.low;
+  const up = oneBar && row.close >= round2(prevClose * (1 + pct)) - 1e-9;
+  const down = oneBar && row.close <= round2(prevClose * (1 - pct)) + 1e-9;
+  return { limitUp: up, limitDown: down };
+}
+
+/** canonical 序列化（键排序稳定 JSON） */
+export function canonicalJson(value: unknown): string {
+  if (value === null || typeof value !== "object") return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
+  const obj = value as Record<string, unknown>;
+  return `{${Object.keys(obj)
+    .sort()
+    .map((k) => `${JSON.stringify(k)}:${canonicalJson(obj[k])}`)
+    .join(",")}}`;
+}
+
+/**
+ * 六规则全量参数 canonical 快照（§5-3）：risk_rules 当前表 → canonical JSON + digest。
+ * 供 rules_version 新版本行 INSERT 使用（回读守护测试的制造面；引擎运行时绝不调用）。
+ */
+export function canonicalRulesSnapshot(
+  db: Database.Database,
+  overrides: Record<string, unknown> = {},
+): { canonicalJson: string; digest: string } {
+  const rows = db.prepare(`SELECT name, params_json FROM risk_rules ORDER BY name`).all() as {
+    name: string;
+    params_json: string | null;
+  }[];
+  const snapshot: Record<string, unknown> = {};
+  for (const r of rows) {
+    snapshot[r.name] = { enabled: true, params: r.params_json != null ? JSON.parse(r.params_json) : {} };
+  }
+  const merged = { ...snapshot, ...overrides };
+  const cj = canonicalJson(merged);
+  return { canonicalJson: cj, digest: createHash("sha256").update(cj).digest("hex") };
+}
+
+interface CostRuleLike {
+  id: number;
+  provider: string;
+  commission_rate: number;
+  min_commission: number;
+  stamp_tax_rate: number;
+  slippage_rate: number;
+  etf_first_lot: number;
+  stock_first_lot: number;
+}
+
+/** 执行前置校验（§2.3：costId/rulesId/snapshotId/revisionId 存在性 + §5-1 滑点非零断言） */
+function assertReferences(db: Database.Database, input: ExecutionInput): { cost: CostRuleLike } {
+  if (input.engineId !== ENGINE_ID) {
+    const e = new Error(`engineId 必须为 ${ENGINE_ID}`) as Error & { code: string; status: number };
+    e.code = "INVALID_ENGINE";
+    e.status = 400;
+    throw e;
+  }
+  const snap = db.prepare(`SELECT snapshot_id FROM snapshot WHERE snapshot_id = ?`).get(input.snapshotId);
+  if (!snap) {
+    const e = new Error(`snapshotId 不存在：${input.snapshotId}`) as Error & { code: string; status: number };
+    e.code = "UNAVAILABLE_AT_TIME";
+    e.status = 422;
+    throw e;
+  }
+  const rev = db.prepare(`SELECT id FROM strategy_revision WHERE id = ?`).get(input.revisionId);
+  if (!rev) {
+    const e = new Error(`revisionId 不存在：${input.revisionId}`) as Error & { code: string; status: number };
+    e.code = "REVISION_NOT_FOUND";
+    e.status = 400;
+    throw e;
+  }
+  const cost = db.prepare(`SELECT * FROM cost_rule WHERE id = ?`).get(input.costId) as CostRuleLike | undefined;
+  if (!cost) {
+    const e = new Error(`costId 不存在（cost_rule 无此版本行）：${input.costId}`) as Error & { code: string; status: number };
+    e.code = "COST_RULE_NOT_FOUND";
+    e.status = 400;
+    throw e;
+  }
+  const rv = db.prepare(`SELECT id FROM rules_version WHERE id = ?`).get(input.rulesId);
+  if (!rv) {
+    const e = new Error(`rulesId 不存在（rules_version 无此版本行）：${input.rulesId}`) as Error & { code: string; status: number };
+    e.code = "RULES_VERSION_NOT_FOUND";
+    e.status = 400;
+    throw e;
+  }
+  // §5-1 接线防漏：ETF 池断言滑点非零（默认 import SLIPPAGE_RATE 兜底）
+  const effectiveSlip = input.slippageRateOverride ?? cost.slippage_rate ?? DEFAULT_SLIPPAGE_RATE;
+  if (isEtfCode(input.code) && !(effectiveSlip > 0)) {
+    const e = new Error(`ETF 池滑点为零（cost_rule.slippage_rate=${effectiveSlip}）——拒绝执行（§5-1 断言滑点非零）`) as Error & {
+      code: string;
+      status: number;
+    };
+    e.code = "ZERO_SLIPPAGE";
+    e.status = 400;
+    throw e;
+  }
+  // RULE_GAP：模型未覆盖品种（非 ETF/非 A 股股票池标的）
+  if (!/^(SH|SZ|BJ)/.test(input.code.toUpperCase())) {
+    const e = new Error(`RULE_GAP：模型未覆盖品种（非 ETF/非 A 股）：${input.code}`) as Error & { code: string; status: number };
+    e.code = "RULE_GAP";
+    e.status = 422;
+    throw e;
+  }
+  return { cost };
+}
+
+/** 月键（YYYY-MM） */
+function monthKey(date: string): string {
+  return date.slice(0, 7);
+}
+
+/**
+ * 统一撮合主循环（execution-v1）：
+ * - 信号 T 日收盘判定 → T+1 开盘执行（未来函数 0 容忍，与旧引擎同语义）；
+ * - 逐日：开盘执行昨日信号（离场优先）→ 收盘产生新信号；
+ * - 拒单全部留痕（fill_event.reject_reason），不静默吞。
+ */
+export function executeRun(input: ExecutionInput): ExecutionResult {
+  const { db } = input;
+  const { cost } = assertReferences(db, input);
+  const slippage = input.slippageRateOverride ?? cost.slippage_rate ?? DEFAULT_SLIPPAGE_RATE;
+  const etf = isEtfCode(input.code);
+
+  // ---- 同版本判定器（§2.2-1）：params 只读 revisionId 锁定的快照 ----
+  const rev = db
+    .prepare(`SELECT id, name, params_json, params_version FROM strategy_revision WHERE id = ?`)
+    .get(input.revisionId) as { id: number; name: string; params_json: string | null; params_version: number | null };
+  // VERSION_CHANGED：revisionId 与 registry 当前 paramsVersion 不符（A07 受理层语义，执行面前置）
+  const st = db.prepare(`SELECT params_version FROM strategies WHERE name = ?`).get(rev.name) as
+    | { params_version: number | null }
+    | undefined;
+  if (st && st.params_version != null && rev.params_version != null && Number(st.params_version) !== Number(rev.params_version)) {
+    const e = new Error(
+      `VERSION_CHANGED：revisionId=${input.revisionId} 的 params_version=${rev.params_version} 与 registry 当前 ${st.params_version} 不符`,
+    ) as Error & { code: string; status: number };
+    e.code = "VERSION_CHANGED";
+    e.status = 409;
+    throw e;
+  }
+  const params: Record<string, number> =
+    input.strategyParams ??
+    (rev.params_json != null ? (JSON.parse(rev.params_json) as Record<string, number>) : {});
+
+  // ---- 规则参数（§5-3）：只读被引用 rules_version.canonical_rules_json 快照 ----
+  const rulesRow = db.prepare(`SELECT canonical_rules_json FROM rules_version WHERE id = ?`).get(input.rulesId) as {
+    canonical_rules_json: string;
+  };
+  const rules = JSON.parse(rulesRow.canonical_rules_json) as Record<string, { enabled?: boolean; params?: Record<string, number> }>;
+  const monthlyRoundCap = (() => {
+    // D08 买入回合 ≤8/月（主口径 MAX_MONTHLY_TRADES=8）；被引用快照显式改写 limit 时用快照值
+    //（快照驱动不回读当前 risk_rules——§5-3 回读守护）；快照禁用该规则时双口径一并放开。
+    if (rules.max_monthly_trades?.enabled === false) return Number.POSITIVE_INFINITY;
+    const snapLimit = Number(rules.max_monthly_trades?.params?.limit);
+    return Number.isFinite(snapLimit) && snapLimit > 0 ? snapLimit : EXEC_MAX_MONTHLY_ROUNDS;
+  })();
+  // D08 双检第二口径：总笔数 ≤16/月（固定契约值，不随快照 limit 缩放）；规则被快照禁用时一并放开
+  const monthlyTotalCap = rules.max_monthly_trades?.enabled === false ? Number.POSITIVE_INFINITY : EXEC_MAX_MONTHLY_ROUNDS * 2;
+
+  // ---- K 线（本地 kline_day；执行面不接新源；db 注入不绑 getDb 单例——hermetic） ----
+  const allRows = db
+    .prepare(`SELECT code, date, open, high, low, close FROM kline_day WHERE code = ? ORDER BY date ASC LIMIT ?`)
+    .all(input.code, input.count ?? 250) as unknown as KlineDayRow[];
+  if (allRows.length === 0) {
+    const e = new Error(`UNAVAILABLE_AT_TIME：snapshotId=${input.snapshotId} 下 ${input.code} 无 K 线行`) as Error & {
+      code: string;
+      status: number;
+    };
+    e.code = "UNAVAILABLE_AT_TIME";
+    e.status = 422;
+    throw e;
+  }
+  const byDate = new Map(allRows.map((r) => [r.date, r]));
+  const dates = allRows.map((r) => r.date);
+  const klineDateSet = new Set(dates); // 停牌顺延检测：有行日期全集
+
+  // ---- 信号源（确定性脚本 > 算法判定器） ----
+  const evaluator = input.signalScript
+    ? null
+    : createSignalEvaluator(
+        allRows.map((r) => ({ ...r, volume: 10000, source: "execution", updatedAt: r.date })) as never,
+        { strategy: input.strategy, ...params },
+      );
+
+  // ---- 账本状态 ----
+  let cash = input.initialCapital;
+  let shares = 0;
+  let avgCost = 0;
+  let lastBuyDate: string | null = null; // T+1：当日买入不可卖
+  let seq = 0;
+  const fills: FillRow[] = [];
+  const equity: EquityRow[] = [];
+  const monthlyRounds = new Map<string, number>(); // 月 → 买入回合数（D08 第一口径）
+  const monthlyFills = new Map<string, number>(); // 月 → 总笔数（D08 第二口径）
+  /** 待执行动作（T 收盘 → T+1 开盘）：离场义务被拒后保留重试（离场保留 §2.2-5） */
+  let pendingBuy: string | null = null;
+  let pendingExit: string | null = null;
+  let pendingExitSince: string | null = null; // 离场义务基准日（创建日/最近处理日；停牌顺延判定基准）
+
+  const firstLot = etf ? cost.etf_first_lot : cost.stock_first_lot; // §5-2 显式路由
+
+  const pushFill = (f: Omit<FillRow, "seq">): FillRow => {
+    const row = { ...f, seq: seq++ };
+    fills.push(row);
+    return row;
+  };
+
+  const tryBuy = (date: string, reason: string): void => {
+    const row = byDate.get(date);
+    if (!row) {
+      // 停牌（§2.2-4）：当日无 K 线 → 拒单 SUSPENDED（买入信号不保留，次日重评）
+      pushFill({ tradeDate: date, action: "buy", shares: 0, price: 0, fee: 0, cashAfter: round2(cash), rejectReason: "SUSPENDED", reason });
+      return;
+    }
+    // 涨停买拒（§2.2-3）：判定用当日 OHLC + 昨收
+    const idx = dates.indexOf(date);
+    const prevClose = idx > 0 ? allRows[idx - 1]!.close : row.open;
+    const { limitUp } = limitUpDownOf(prevClose, row);
+    if (limitUp) {
+      pushFill({ tradeDate: date, action: "buy", shares: 0, price: 0, fee: 0, cashAfter: round2(cash), rejectReason: "LIMIT_UP_BUY_REJECTED", reason });
+      return;
+    }
+    // 月频双检（§2.2-6）：买入回合 ≤8/月 且 总笔数 ≤16/月；超限降级仅观察（MONTHLY_CAP 拒单）
+    const mk = monthKey(date);
+    if ((monthlyRounds.get(mk) ?? 0) >= monthlyRoundCap || (monthlyFills.get(mk) ?? 0) >= monthlyTotalCap) {
+      pushFill({ tradeDate: date, action: "buy", shares: 0, price: 0, fee: 0, cashAfter: round2(cash), rejectReason: "MONTHLY_CAP", reason });
+      return;
+    }
+    // 首笔（§2.2-8）：ETF=etfFirstLot；股票=stockFirstLot；现金不足最小成仓 → INSUFFICIENT_CASH
+    const price = round2(row.open * (1 + slippage)); // 买入不利侧（§2.2-7）
+    if (price <= 0 || !Number.isFinite(price)) return;
+    const probeAmount = firstLot * price;
+    const probeFee = round2(Math.max(probeAmount * cost.commission_rate, cost.min_commission));
+    if (probeAmount + probeFee > cash) {
+      pushFill({ tradeDate: date, action: "buy", shares: 0, price, fee: 0, cashAfter: round2(cash), rejectReason: "INSUFFICIENT_CASH", reason });
+      return;
+    }
+    // 仓位口径：25% 权益（契约 SINGLE_POSITION_PCT），按首手步进取整；首手为下限
+    const totalEquity = cash + shares * price;
+    const budget = totalEquity * 0.25;
+    let buyShares = Math.max(firstLot, Math.floor(budget / price / EXEC_LOT_SIZE) * EXEC_LOT_SIZE);
+    while (buyShares > firstLot) {
+      const amt = buyShares * price;
+      const fee = round2(Math.max(amt * cost.commission_rate, cost.min_commission));
+      if (amt + fee <= cash) break;
+      buyShares -= EXEC_LOT_SIZE;
+    }
+    const amount = buyShares * price;
+    const fee = round2(Math.max(amount * cost.commission_rate, cost.min_commission));
+    if (amount + fee > cash) {
+      pushFill({ tradeDate: date, action: "buy", shares: 0, price, fee: 0, cashAfter: round2(cash), rejectReason: "INSUFFICIENT_CASH", reason });
+      return;
+    }
+    cash -= amount + fee;
+    avgCost = shares > 0 ? (avgCost * shares + amount) / (shares + buyShares) : amount / buyShares;
+    const newRound = shares === 0;
+    shares += buyShares;
+    lastBuyDate = date; // T+1 锁定基准
+    if (newRound) {
+      monthlyRounds.set(mk, (monthlyRounds.get(mk) ?? 0) + 1);
+    }
+    monthlyFills.set(mk, (monthlyFills.get(mk) ?? 0) + 1);
+    pushFill({ tradeDate: date, action: "buy", shares: buyShares, price, fee, cashAfter: round2(cash), rejectReason: null, reason });
+  };
+
+  const trySell = (date: string, reason: string): void => {
+    // 离场保留（§2.2-5）：无持仓则不留义务；有持仓则逐日重试直至成交
+    if (shares <= 0) {
+      pendingExit = null;
+      return;
+    }
+    const row = byDate.get(date);
+    if (!row) {
+      // 停牌（§2.2-4）：无 K 线日 → 拒单 SUSPENDED 留痕 + 离场义务保留（复牌首日重试）。
+      // 引擎逐日推进按有行的 K 线日，停牌日本身不在 dates；拒单落在复牌首日（dates 下一日）。
+      const idx = dates.indexOf(date);
+      const nextDate = idx >= 0 && idx + 1 < dates.length ? dates[idx + 1]! : date;
+      pushFill({ tradeDate: nextDate, action: "sell", shares: 0, price: 0, fee: 0, cashAfter: round2(cash), rejectReason: "SUSPENDED", reason: `${reason}（停牌顺延）` });
+      pendingExit = reason;
+      return;
+    }
+    // T+1（§2.2-2）：当日买入份额当日不可卖
+    if (lastBuyDate === date) {
+      pushFill({ tradeDate: date, action: "sell", shares: 0, price: 0, fee: 0, cashAfter: round2(cash), rejectReason: "T_PLUS_1", reason });
+      pendingExit = reason; // 离场义务保留（次日开盘重试）
+      return;
+    }
+    const idx = dates.indexOf(date);
+    const prevClose = idx > 0 ? allRows[idx - 1]!.close : row.open;
+    const { limitDown } = limitUpDownOf(prevClose, row);
+    if (limitDown) {
+      pushFill({ tradeDate: date, action: "sell", shares: 0, price: 0, fee: 0, cashAfter: round2(cash), rejectReason: "LIMIT_DOWN_SELL_REJECTED", reason });
+      pendingExit = reason; // 离场义务保留（跌停次日重试）
+      return;
+    }
+    const price = round2(row.open * (1 - slippage)); // 卖出不利侧
+    const amount = shares * price;
+    const fee = round2(Math.max(amount * cost.commission_rate, cost.min_commission) + amount * cost.stamp_tax_rate);
+    cash += amount - fee;
+    pushFill({ tradeDate: date, action: "sell", shares, price, fee, cashAfter: round2(cash), rejectReason: null, reason });
+    // D08 双检第二口径：总笔数=买+卖成交笔数（离场不拒单但计入笔数；被拒单不计）
+    monthlyFills.set(monthKey(date), (monthlyFills.get(monthKey(date)) ?? 0) + 1);
+    shares = 0;
+    avgCost = 0;
+    lastBuyDate = null;
+    pendingExit = null;
+  };
+
+  for (let i = 0; i < dates.length; i++) {
+    const date = dates[i]!;
+    // ---- 开盘：执行昨日产生的待执行动作（离场优先于买入） ----
+    if (pendingExit) {
+      const reason = pendingExit;
+      // 先执行买入义务（若有），再判卖出——T+1 拒单语义成立的前提是当日确有买入
+      if (pendingBuy && shares <= 0) {
+        const buyReason = pendingBuy;
+        pendingBuy = null;
+        tryBuy(date, buyReason);
+      }
+      // 停牌顺延检测：义务基准日（创建日/最近处理日）与今日之间，工作日且无 K 线行
+      // （停牌/缺数据日）→ 显式拒单 SUSPENDED 留痕（不静默吞）后继续重试。
+      // 周末/节假日外的缺行才算停牌顺延；基准日随每次处理推进，已留痕日不重复计数。
+      if (pendingExitSince && date > pendingExitSince) {
+        const missed = missingTradingDaysBetween(pendingExitSince, date, klineDateSet);
+        if (missed > 0) {
+          pushFill({ tradeDate: date, action: "sell", shares: 0, price: 0, fee: 0, cashAfter: round2(cash), rejectReason: "SUSPENDED", reason: `${reason}（原应执行日 ${pendingExitSince} 停牌顺延）` });
+        }
+      }
+      trySell(date, reason);
+      if (shares <= 0) {
+        pendingExit = null;
+        pendingExitSince = null;
+      } else {
+        pendingExitSince = date; // 未成交：基准推进至今日（已留痕/已拒，不重复计数）
+      }
+    } else if (pendingBuy && shares <= 0) {
+      const reason = pendingBuy;
+      pendingBuy = null;
+      tryBuy(date, reason);
+    }
+    // ---- 收盘：产生新信号（确定性脚本 > 算法判定器；评估器信号带判定原因） ----
+    const rawSigs: { type: "buy" | "exit"; reason?: string }[] =
+      input.signalScript?.[date]?.map((s) => ({ type: s })) ??
+      (evaluator ? evaluator(i).map((s) => ({ type: (s.type === "buy" ? "buy" : "exit") as "buy" | "exit", reason: s.reason })) : []);
+    for (const sig of rawSigs) {
+      const buyReason = sig.reason ?? "脚本信号买入";
+      const exitReason = sig.reason ?? "脚本信号离场";
+      if (sig.type === "buy" && shares <= 0 && !pendingExit && !pendingBuy) pendingBuy = buyReason;
+      if (sig.type === "exit" && shares > 0) {
+        pendingExit = exitReason;
+        pendingExitSince = date; // 基准日=义务创建日（信号日收盘）
+      }
+      // 同日 buy+exit（黄金账本场景二）：先挂买入义务，若同日随后有 exit 且买入义务未成交，
+      // 下一开盘买入成交后同日的卖出义务已在持仓上——但 T+1 规则当日买入当日不可卖：
+      // 把 exit 也挂上，次开盘卖出将命中 T_PLUS_1 拒单（语义锁：当日可售不增加）。
+      if (sig.type === "exit" && shares <= 0 && pendingBuy) {
+        pendingExit = exitReason;
+        pendingExitSince = date; // 基准日=义务创建日（信号日收盘）
+      }
+    }
+    // 买入信号重评（涨停/停牌拒单次日重试）：买入义务被拒后当日收盘若信号源仍看多则重挂——
+    // 简化口径：拒单日收盘不自动重挂（信号只消费一次），重试义务由任务书 §2.2-5 界定为
+    // 离场专用；买入重试依赖新信号（与信号判定器 T+1 开盘执行的既有语义一致）。
+    // ---- 逐日净值（停牌日按最后已知标记价，不虚造） ----
+    const row = byDate.get(date);
+    const mark = row ? row.close : (equity[equity.length - 1]?.equity ?? cash);
+    equity.push({ day: date, equity: round2(cash + shares * mark) });
+  }
+
+  void avgCost; // 保留字段：已实现盈亏归 T08 验证框架消费
+  const finalEquity = equity[equity.length - 1]?.equity ?? input.initialCapital;
+  return {
+    runId: null,
+    engineId: ENGINE_ID,
+    snapshotId: input.snapshotId,
+    revisionId: input.revisionId,
+    costId: input.costId,
+    rulesId: input.rulesId,
+    status: "done",
+    code: input.code,
+    initialCapital: input.initialCapital,
+    finalEquity,
+    fills,
+    rejects: fills.filter((f) => f.rejectReason != null),
+    equity,
+  };
+}
+
+interface KlineDayRow {
+  code: string;
+  date: string;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+}
+
+export { round2, EXEC_LOT_SIZE, EXEC_MAX_MONTHLY_ROUNDS, DEFAULT_SLIPPAGE_RATE };
