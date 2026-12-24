@@ -1,0 +1,4 @@
+=== prod read-only check 2026-12-24T01:48:17Z ===
+3c943d05d83c9bf89a395f4181517b818100f7f7b56228bcff286dacb307ec64  /Users/minkey/智能体工作空间/orca-Lianghua/data/dashboard.db
+13
+(observation/preferences 应不存在=生产库未迁移未写入)

@@ -1,0 +1,18 @@
+✔ T11 API-1：GET /api/v2/workspace 200 聚合 10 模块（v2 信封 + moduleState 全列） (2041.227209ms)
+✔ T11 AGG-1：行情失败（quote 源停用）→ quotes unavailable，watchlist/batch/quality 仍正常 (2023.88125ms)
+✔ T11 AGG-2：慢模块超时 → 该模块 504 标 timedOut=true，其余模块正常返回 (2025.872958ms)
+✔ T11 AGG-3：spotRank 注入失败（getSpotRank ok:false）→ spotRank unavailable，quotes 模块不受影响 (11.748375ms)
+✔ T11 AGG-4：慢函数注入（挂起）→ 超时模块 timedOut=true + unavailable，其余 ok（504 语义） (89.255166ms)
+✔ T11 AGG-5：批次摘要（job 最近批次+状态）与观察入口聚合正确 (815.971166ms)
+✔ T11 AGG-6：K 线模块（getStoredKlines 注入面）缺数据 → 不画假线（degradedReason 显式） (13.428125ms)
+✔ T11 MOUNT-1：部署态 /api/v2/observations 可达（挂载验收第一项） (17.344208ms)
+✔ T11 MOUNT-2：部署态 /api/v2/observations POST+PATCH 全链可达（挂载后 CRUD 真通） (21.680583ms)
+ℹ tests 9
+ℹ suites 0
+ℹ pass 9
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 8308.62
+exit=0

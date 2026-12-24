@@ -6,6 +6,7 @@ const $ = (sel) => document.querySelector(sel);
 const state = {
   positions: [],
   summary: null,
+  exposures: null, // F2：A09 /api/v2/exposures 载荷（现金状态徽章数据源）
   watchlist: [],
   watchQuotes: new Map(), // code -> quote
   kline: { code: null, rows: [], range: 120 },
@@ -139,18 +140,61 @@ function renderPositions() {
 
   const s = state.summary;
   if (s) {
-    $("#sum-mv").textContent = fmtMoney(s.totalMarketValue);
-    $("#sum-mv").innerHTML = `${fmtMoney(s.totalMarketValue)} <small>CNY等值（各币种原值合计）</small>`;
+    // T09（C09-1/C09-3）：全量未知 → 总市值/总盈亏显式未知（不冒充 0）；
+    // 现金未核 → 独立「现金未核」状态展示（PM 口径），不计入总权益权重。
+    const mvUnknown = s.totalMarketValue == null;
+    $("#sum-mv").textContent = mvUnknown ? "未知" : fmtMoney(s.totalMarketValue);
+    $("#sum-mv").innerHTML = mvUnknown
+      ? `未知 <small>（行情缺失，不冒充 0）</small>`
+      : `${fmtMoney(s.totalMarketValue)} <small>CNY等值（各币种原值合计）</small>`;
     $("#sum-cost").textContent = fmtMoney(s.totalCost);
-    $("#sum-pnl").textContent = signNum(s.totalPnl);
-    $("#sum-pnl").className = "value " + cls(s.totalPnl);
-    $("#sum-pnl-pct").textContent = s.totalPnlPercent ? fmtPctValue(s.totalPnlPercent) : "0.00%";
-    $("#sum-pnl-pct").className = "value " + cls(s.totalPnlPercent);
+    $("#sum-pnl").textContent = s.totalPnl == null ? "未知" : signNum(s.totalPnl);
+    $("#sum-pnl").className = "value muted";
+    $("#sum-pnl-pct").textContent = s.totalPnl == null ? "--" : s.totalPnlPercent ? fmtPctValue(s.totalPnlPercent) : "0.00%";
+    $("#sum-pnl-pct").className = "value " + (s.totalPnl == null ? "muted" : cls(s.totalPnlPercent));
     const miss = s.missingQuoteCodes || [];
     $("#positions-meta").textContent = miss.length
       ? `（行情缺失：${miss.join("、")}）`
       : `（${state.positions.length} 只）`;
   }
+  renderCashStatusBadge();
+}
+
+/**
+ * F2（PM 终审）：独立「现金未核」状态徽章（#cash-status-badge）。
+ * - 读 A09 GET /api/v2/exposures 的 availableCash.status（UNKNOWN/VERIFIED），不与行情缺失文案混排；
+ * - 独立于 #positions-meta（h2 hint）的独立元素；A09 不可达时隐藏（不虚造状态）。
+ */
+function renderCashStatusBadge() {
+  const el = $("#cash-status-badge");
+  if (!el) return;
+  const cash = state.exposures?.availableCash;
+  if (!cash || !cash.status) {
+    el.hidden = true; // A09 未取得：不虚造状态（不显示也不冒充已核）
+    return;
+  }
+  if (cash.status === "VERIFIED") {
+    el.hidden = false;
+    el.className = "cash-badge verified";
+    el.textContent = `现金已核${cash.amount != null ? `：${fmtMoney(cash.amount)}${cash.currency ? " " + cash.currency : ""}` : ""}`;
+  } else {
+    el.hidden = false;
+    el.className = "cash-badge unknown";
+    el.textContent = "现金未核";
+  }
+}
+
+/** F2：拉取 A09 exposures（现金状态徽章数据源；失败不阻塞持仓渲染，不虚造状态） */
+async function loadExposuresStatus() {
+  try {
+    const res = await fetch("/api/v2/exposures");
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const body = await res.json();
+    state.exposures = body?.data ?? null;
+  } catch {
+    state.exposures = null; // 不可达：徽章隐藏（不虚造）
+  }
+  renderCashStatusBadge();
 }
 
 // ---------- 自选 ----------
@@ -922,7 +966,7 @@ async function saveRiskRule(name) {
 
 // ---------- 刷新 ----------
 async function refreshAll() {
-  await Promise.all([loadPositions(), loadWatchlist(), loadRules()]);
+  await Promise.all([loadPositions(), loadWatchlist(), loadRules(), loadExposuresStatus()]);
   // N3/N4（批2e）：自动刷新时同步轮询涨幅榜与异动流（Node 侧 30s 进程缓存控频）
   loadSpotRank();
   loadAnomaly();
@@ -1062,8 +1106,8 @@ function bindEvents() {
 // ---------- 启动 ----------
 async function init() {
   bindEvents();
-  // 首屏展示三只示例行情（若自选为空且持仓为空）
-  await Promise.all([loadWatchlist(), loadPositions()]);
+  // 首屏展示三只示例行情（若自选为空且持仓为空）；F2：A09 现金状态同拉（徽章数据源）
+  await Promise.all([loadWatchlist(), loadPositions(), loadExposuresStatus()]);
   loadRules();
   loadAdvice();
   loadSpotRank();

@@ -1,0 +1,40 @@
+✔ T11 API-1：GET /api/v2/workspace 200 聚合 10 模块（v2 信封 + moduleState 全列） (2050.17225ms)
+✔ T11 AGG-1：行情失败（quote 源停用）→ quotes unavailable，watchlist/batch/quality 仍正常 (2025.68925ms)
+✔ T11 AGG-2：慢模块超时 → 该模块 504 标 timedOut=true，其余模块正常返回 (2029.452625ms)
+✔ T11 AGG-3：spotRank 注入失败（getSpotRank ok:false）→ spotRank unavailable，quotes 模块不受影响 (11.922458ms)
+✔ T11 AGG-4：慢函数注入（挂起）→ 超时模块 timedOut=true + unavailable，其余 ok（504 语义） (90.663333ms)
+✔ T11 AGG-5：批次摘要（job 最近批次+状态）与观察入口聚合正确 (819.328334ms)
+✔ T11 AGG-6：K 线模块（getStoredKlines 注入面）缺数据 → 不画假线（degradedReason 显式） (12.281042ms)
+✔ T11 MOUNT-1：部署态 /api/v2/observations 可达（挂载验收第一项） (18.14975ms)
+✔ T11 MOUNT-2：部署态 /api/v2/observations POST+PATCH 全链可达（挂载后 CRUD 真通） (25.419792ms)
+✔ T11 CONTENT-1：ok 模块卡片必须渲染数据内容（ws-body 非空，不空转） (3.834417ms)
+✔ T11 CONTENT-2：部署态响应结构含模块数据（moduleState 行可合并 data.modules[m.name]） (2615.89725ms)
+✖ T11 LS-1：成功→失败跨请求，lastSuccessAt 保留历史成功时刻（不回退 null） (5.87325ms)
+✖ T11 LS-2：测试面可重置模块级 lastSuccess 记账（测试隔离，不跨用例污染） (0.134875ms)
+ℹ tests 13
+ℹ suites 0
+ℹ pass 11
+ℹ fail 2
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 9862.829833
+
+✖ failing tests:
+
+test at tests/t11-workspace.test.ts:388:1
+✖ T11 LS-1：成功→失败跨请求，lastSuccessAt 保留历史成功时刻（不回退 null） (5.87325ms)
+  TypeError [Error]: resetLastSuccess is not a function
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s1-t12/tests/t11-workspace.test.ts:391:3)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1454:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7)
+
+test at tests/t11-workspace.test.ts:450:1
+✖ T11 LS-2：测试面可重置模块级 lastSuccess 记账（测试隔离，不跨用例污染） (0.134875ms)
+  TypeError [Error]: resetLastSuccess is not a function
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s1-t12/tests/t11-workspace.test.ts:452:3)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1454:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7)
+exit=1

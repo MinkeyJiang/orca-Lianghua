@@ -109,15 +109,17 @@ function writeMetaFixture(metas: { code: string; name: string | null; list_date:
 
 // ---------- 迁移 v6 ----------
 
-test("signal-tracker：迁移 v6 建 signal_tracker 表与索引", () => {
+test("signal-tracker：迁移 v6 建 signal_tracker 表与索引（T10 起 v14 只增追加批次/缺因列）", () => {
   freshDb();
   const db = getDb();
   assert.equal(Number(db.pragma("user_version", { simple: true })), TARGET_SCHEMA_VERSION);
   const cols = (db.prepare("PRAGMA table_info(signal_tracker)").all() as { name: string }[]).map((c) => c.name);
+  // v6 原始 15 列（前缀）+ T10 v14 追加列（只增不改，E12 分母口径存储层）
   assert.deepEqual(cols, [
     "id", "code", "strategy", "signal_date", "signal_type",
     "trigger_price", "trigger_price_missing", "risk_downgraded", "status",
     "t1_return", "t1_date", "t5_return", "t5_date", "created_at", "updated_at",
+    "batch_job_id", "revision_id", "snapshot_id", "t1_missing_reason", "t5_missing_reason",
   ]);
   const idx = db
     .prepare(
@@ -212,11 +214,14 @@ test("signal-tracker：loadKlineCloses 返回日期升序", () => {
   closeDb();
 });
 
-test("signal-tracker：backfillTrackerReturns T+1/T+5 收益与 done 判定", () => {
+test("signal-tracker：backfillTrackerReturns T+1/T+5 收益与 done 判定（T10 市场日口径）", () => {
   freshDb();
-  // 信号日 12-16 trigger=10；后续 5 根K线 11,12,13,14,15 → T+1=+10%、T+5=+50% → done
+  // 信号日 12-16（周三）trigger=10；后续市场日 12-17/18/21/22/23 五根K线 →
+  // T+1（12-17）=+10%、T+5（12-23）=+50% → done（T10：按市场日定位，周末不计数）
   seedTrackerRow("SH600519", T0, { triggerPrice: 10 });
-  [11, 12, 13, 14, 15].forEach((c, i) => seedKline("SH600519", `2026-12-${17 + i}`, c));
+  [["2026-12-17", 11], ["2026-12-18", 12], ["2026-12-21", 13], ["2026-12-22", 14], ["2026-12-23", 15]].forEach(([d, c]) =>
+    seedKline("SH600519", d as string, c as number),
+  );
   const r1 = backfillTrackerReturns();
   assert.equal(r1.examined, 1);
   assert.equal(r1.backfilled, 1);
@@ -224,7 +229,7 @@ test("signal-tracker：backfillTrackerReturns T+1/T+5 收益与 done 判定", ()
   assert.equal(row.t1_return, 10);
   assert.equal(row.t1_date, "2026-12-17");
   assert.equal(row.t5_return, 50);
-  assert.equal(row.t5_date, "2026-12-21");
+  assert.equal(row.t5_date, "2026-12-23", "第5个市场交易日 = 12-23（12-19/20 周末不计）");
   assert.equal(row.status, "done");
   // 幂等：已 done 不再回查
   const r2 = backfillTrackerReturns();
@@ -242,7 +247,7 @@ test("signal-tracker：仅1根后续K线 → T+1 回填、保持 tracking（数�
   assert.equal(row.t1_return, 10);
   assert.equal(row.t5_return, null);
   assert.equal(row.status, "tracking", "T+5 未回填，保持 tracking");
-  // 第二根K线到齐后仍未到5根：继续 tracking，不空转
+  // 第二个市场日K线到齐后仍未到5根：继续 tracking，不空转
   seedKline("SH600519", "2026-12-18", 12);
   const r2 = backfillTrackerReturns();
   assert.equal(r2.backfilled, 0, "无新数据不空转");
@@ -251,25 +256,25 @@ test("signal-tracker：仅1根后续K线 → T+1 回填、保持 tracking（数�
   closeDb();
 });
 
-test("signal-tracker：K线全部到齐（5根）→ T+5 回填并 done", () => {
+test("signal-tracker：K线全部到齐（5个市场日）→ T+5 回填并 done", () => {
   freshDb();
   seedTrackerRow("SH600519", T0, { triggerPrice: 10 });
-  [11, 12, 13].forEach((c, i) => seedKline("SH600519", `2026-12-${17 + i}`, c));
+  [["2026-12-17", 11], ["2026-12-18", 12], ["2026-12-21", 13]].forEach(([d, c]) => seedKline("SH600519", d as string, c as number));
   backfillTrackerReturns();
   let row = getDb().prepare("SELECT * FROM signal_tracker WHERE id = 1").get() as Record<string, unknown>;
-  assert.equal(row.status, "tracking", "仅3根后续K线，数据不足保持 tracking");
-  // 补齐第4、5根（12-20、12-21）
-  [14, 15].forEach((c, i) => seedKline("SH600519", `2026-12-${17 + 3 + i}`, c));
+  assert.equal(row.status, "tracking", "仅3个市场日有K线，数据不足保持 tracking");
+  // 补齐第4、5个市场日（12-22、12-23）
+  [["2026-12-22", 14], ["2026-12-23", 15]].forEach(([d, c]) => seedKline("SH600519", d as string, c as number));
   const r2 = backfillTrackerReturns();
   assert.equal(r2.backfilled, 1);
   row = getDb().prepare("SELECT * FROM signal_tracker WHERE id = 1").get() as Record<string, unknown>;
   assert.equal(row.status, "done", "T+5 回填后 done");
   assert.equal(row.t5_return, 50);
-  assert.equal(row.t5_date, "2026-12-21", "第5根后续K线 = 12-21（收盘15）");
+  assert.equal(row.t5_date, "2026-12-23", "第5个市场交易日 = 12-23（收盘15）");
   closeDb();
 });
 
-test("signal-tracker：trigger_price 缺失 → 不回填不虚造（保持 tracking）", () => {
+test("signal-tracker：trigger_price 缺失 → 不回填不虚造（保持 tracking）+ F3 缺因落库回归", () => {
   freshDb();
   seedTrackerRow("SH600519", T0, { missing: true });
   [11, 12, 13, 14, 15].forEach((c, i) => seedKline("SH600519", `2026-12-${17 + i}`, c));
@@ -279,6 +284,15 @@ test("signal-tracker：trigger_price 缺失 → 不回填不虚造（保持 trac
   const row = getDb().prepare("SELECT * FROM signal_tracker WHERE id = 1").get() as Record<string, unknown>;
   assert.equal(row.status, "tracking");
   assert.equal(row.t1_return, null);
+  // F3（PM 终审）：缺价分支必须触达 13 占位的 UPDATE 并把缺因落库；
+  // 修复前 11 实参对 13 占位 → better-sqlite3 RangeError，被 catch 吞掉 → 死代码。
+  assert.equal(
+    row.t1_missing_reason,
+    "信号价缺失（trigger_price_missing=1）不回填不虚造",
+    "缺因落库 t1_missing_reason（不再是不写入的死代码）",
+  );
+  assert.equal(row.t5_missing_reason, null, "t5_missing_reason 保持 null（该分支只指认 T+1 缺因，不虚造 T+5）");
+  assert.ok(String(row.updated_at) > NOW, "缺价分支触达 UPDATE（updated_at 前进；修复前异常被吞 updated_at 不变）");
   closeDb();
 });
 

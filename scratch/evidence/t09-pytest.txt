@@ -1,0 +1,7 @@
+# T09 sidecar pytest 回归（worker 终验，2026-12-24 10:09）
+# 命令：cd sidewinder/akshare-sidecar && .venv/bin/pytest test_app.py -q
+  /Users/minkey/智能体工作空间/orca-Lianghua/sidewinder/akshare-sidecar/.venv/lib/python3.9/site-packages/urllib3/__init__.py:35: NotOpenSSLWarning: urllib3 v2 only supports OpenSSL 1.1.1+, currently the 'ssl' module is compiled with 'LibreSSL 2.8.3'. See: https://github.com/urllib3/urllib3/issues/3020
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+56 passed, 1 warning in 44.19s

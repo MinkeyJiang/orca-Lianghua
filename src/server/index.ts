@@ -6,6 +6,7 @@ import { openDb, closeDb, dbPath, getDb } from "./db.js";
 import * as positions from "./positions.js";
 import * as watchlist from "./watchlist.js";
 import { buildPositionsView } from "./portfolio.js";
+import { buildExposures, isValidCalendarDate as isValidExposureAsOf } from "./exposures.js";
 import { getQuotes, getKlines, searchStocks } from "./quotes.js";
 import { getStoredKlines, syncKlines, parseAdjust, applyAdjust } from "./klines.js";
 import { seedEtfMetaRows } from "./quant/etfMetaWhitelist.js";
@@ -30,7 +31,9 @@ import { listAnomalies } from "./anomaly.js";
 import { listRiskRules, updateRiskRule } from "./risk.js";
 import { createQualityRouter } from "./quality/routes.js";
 import { createSnapshotRouter } from "./snapshot/routes.js";
-import { listTrackerRows, trackerSummary } from "./signal-tracker.js";
+import { createObservationRouter } from "./observation/routes.js";
+import { buildWorkspace } from "./workspace.js";
+import { listTrackerRows, trackerSummary, trackingBatchQuery } from "./signal-tracker.js";
 import { latestPushMessage, listPushMessages, markPushRead, generateAndStorePush } from "./postclose.js";
 import { buildStrategyBoard } from "./strategy-board.js";
 import { getDecisionRow, listPendingDecisions } from "./decisionGate.js";
@@ -76,11 +79,36 @@ export function createApp(
   // T06-C（A06 PM 硬条件）：B 快照 router 挂载——/api/v2/snapshots 部署态可达（T05-B 教训：不挂载 = 404 路由）
   app.use(createSnapshotRouter({ db: getDb() }));
 
+  // S1-T12（A12 PM 硬条件，T11 批2 挂载）：观察 router 挂载——/api/v2/observations 部署可达
+  // （T12 报告 §4 两行步骤；挂载是接线不是改语义——红线：observation 引擎零改动）
+  app.use(createObservationRouter({ db: getDb() }));
+
   const wrap =
     (fn: (req: Request, res: Response) => Promise<unknown>) =>
     (req: Request, res: Response, next: NextFunction) => {
       fn(req, res).catch(next);
     };
+
+  // ---------- S1-T11（A11）：工作台聚合层 ----------
+  // GET /api/v2/workspace：一次请求聚合十模块（行情/自选/涨幅榜/异动/K线/批次摘要/
+  // A09 估值摘要/A10 跟踪摘要/T05 健康状态/T12 观察入口）；模块独立降级：
+  // 每 module 独立 moduleState（ok/degraded/unavailable+lastSuccessAt）+超时 timedOut
+  // （504 语义）；一模块失败不影响其他模块；缺数据不画假线（degradedReason 显式）。
+  app.get(
+    "/api/v2/workspace",
+    wrap(async (_req, res) => {
+      const result = await buildWorkspace();
+      const unavailable = result.moduleState.filter((m) => m.state === "unavailable");
+      const degraded = result.moduleState.filter((m) => m.state === "degraded");
+      res.json({
+        ok: true,
+        degraded: unavailable.length > 0 || degraded.length > 0,
+        reason: unavailable.length > 0 ? `MODULE_UNAVAILABLE:${unavailable.map((m) => m.name).join(",")}` : null,
+        traceId: `ws-${Date.now()}`,
+        data: result,
+      });
+    }),
+  );
 
   // ---------- 持仓 CRUD ----------
   app.get(
@@ -102,6 +130,25 @@ export function createApp(
   app.put(
     "/api/positions/:id",
     wrap(async (req, res) => {
+      // S1-T09（07 A09 修改冲突）：带 If-Match 时与当前 updated_at 比对，
+      // 过期（≠当前值）→ 409 STATE_CONFLICT（旧调用不带 If-Match 零变化，兼容）。
+      const ifMatch = req.headers["if-match"];
+      if (ifMatch != null) {
+        const existing = positions.getPosition(Number(req.params.id));
+        if (String(ifMatch) !== existing.updatedAt) {
+          res.status(409).json({
+            ok: false,
+            degraded: false,
+            reason: `修改冲突：持仓 id=${existing.id} 已被其它修改更新（If-Match 过期；期望 ${String(ifMatch)}，当前 ${existing.updatedAt}）`,
+            code: "STATE_CONFLICT",
+            retryable: false,
+            field: "If-Match",
+            traceId: `pos-${Date.now()}`,
+            data: { id: existing.id, currentUpdatedAt: existing.updatedAt },
+          });
+          return;
+        }
+      }
       const updated = positions.updatePosition(Number(req.params.id), req.body ?? {});
       res.json(updated);
     }),
@@ -111,6 +158,42 @@ export function createApp(
     "/api/positions/:id",
     wrap(async (req, res) => {
       res.json(positions.deletePosition(Number(req.params.id)));
+    }),
+  );
+
+  // ---------- S1-T09（A09）：持仓与估值暴露端点 ----------
+  // GET /api/v2/exposures?asOf=：byCurrency（按币种聚合）、coverage（行情覆盖率）、
+  // availableCash（现金未核=独立状态 UNKNOWN，PM 口径）、riskVersion（风控规则摘要）、
+  // gaps（缺价/缺汇率/现金未核显式分列）。部分估值仍 200（总盈亏 null）——不造亏损不造汇率。
+  // 修改冲突语义：旧持仓编辑（POST/PUT/DELETE /api/positions）与 PUT /api/risk/rules/:name
+  // 全部保留（07 A09 兼容约束）；PUT 带 If-Match 过期 → 409 STATE_CONFLICT。
+  app.get(
+    "/api/v2/exposures",
+    wrap(async (req, res) => {
+      const asOfRaw = req.query.asOf != null ? String(req.query.asOf).trim() : "";
+      if (asOfRaw && !isValidExposureAsOf(asOfRaw)) {
+        res.status(400).json({
+          ok: false,
+          degraded: false,
+          reason: `非法的 asOf 参数：${asOfRaw}（应为真实存在的日期，YYYY-MM-DD）`,
+          code: "INVALID_ASOF",
+          retryable: false,
+          field: "asOf",
+          traceId: `exp-${Date.now()}`,
+          data: null,
+        });
+        return;
+      }
+      const data = await buildExposures({ asOf: asOfRaw || undefined });
+      const allQuotesKnown = data.coverage.quoted === data.coverage.expected;
+      const hasGaps = data.gaps.length > 0;
+      res.json({
+        ok: true,
+        degraded: !allQuotesKnown || hasGaps,
+        reason: !allQuotesKnown ? "PARTIAL_VALUATION" : hasGaps ? "HAS_GAPS" : null,
+        traceId: `exp-${Date.now()}`,
+        data,
+      });
     }),
   );
 
@@ -570,6 +653,65 @@ export function createApp(
         return;
       }
       res.json(trackerSummary(dateRaw || undefined));
+    }),
+  );
+
+  // ---------- T10 A10：跟踪与复盘（分母口径 C10） ----------
+  // GET /api/v2/tracking?jobId=&revisionId=&cursor=&type=&limit=：跟踪分母与记录（v2 信封）。
+  // 分母口径（C10）：eligibleN=登记在册 buy 候选（应回填数）；filledN=各期限已回填数
+  // （独立分母，仅已回填进入各自分母）；胜率分母=已回填数；缺价/停牌保留 null+missingReason
+  // 不推移日期；jobId/revisionId 过滤 → 旧批次分母不因新批次变化（不重计）。
+  app.get(
+    "/api/v2/tracking",
+    wrap(async (req, res) => {
+      const jobIdRaw = req.query.jobId != null ? String(req.query.jobId).trim() : "";
+      let jobId: number | undefined;
+      if (jobIdRaw !== "") {
+        const n = Number(jobIdRaw);
+        if (!Number.isInteger(n) || n <= 0) {
+          res.status(400).json({ ok: false, degraded: false, reason: `非法的 jobId：${jobIdRaw}（应为正整数）`, code: "INVALID_JOB_ID", data: null });
+          return;
+        }
+        jobId = n;
+      }
+      const revRaw = req.query.revisionId != null ? String(req.query.revisionId).trim() : "";
+      let revisionId: number | undefined;
+      if (revRaw !== "") {
+        const n = Number(revRaw);
+        if (!Number.isInteger(n) || n <= 0) {
+          res.status(400).json({ ok: false, degraded: false, reason: `非法的 revisionId：${revRaw}（应为正整数）`, code: "INVALID_REVISION_ID", data: null });
+          return;
+        }
+        revisionId = n;
+      }
+      const typeRaw = req.query.type != null ? String(req.query.type).trim() : "";
+      if (typeRaw !== "" && !/^[a-z_]{1,32}$/i.test(typeRaw)) {
+        res.status(400).json({ ok: false, degraded: false, reason: `非法的 type：${typeRaw}`, code: "INVALID_TYPE", data: null });
+        return;
+      }
+      const cursorRaw = req.query.cursor != null ? String(req.query.cursor).trim() : "";
+      if (cursorRaw !== "" && !/^\d+$/.test(cursorRaw)) {
+        res.status(400).json({ ok: false, degraded: false, reason: `非法的 cursor：${cursorRaw}（应为正整数 id）`, code: "INVALID_CURSOR", data: null });
+        return;
+      }
+      const limitRaw = Number(req.query.limit);
+      const limit = Number.isFinite(limitRaw) && req.query.limit != null && String(req.query.limit).trim() !== "" ? limitRaw : undefined;
+      const result = trackingBatchQuery({
+        ...(jobId != null ? { jobId } : {}),
+        ...(revisionId != null ? { revisionId } : {}),
+        ...(cursorRaw !== "" ? { cursor: cursorRaw } : {}),
+        ...(typeRaw !== "" ? { type: typeRaw } : {}),
+        ...(limit != null ? { limit } : {}),
+      });
+      // 有缺因行（停牌/缺价留空）→ degraded 显式（数据不虚造，差异可见）
+      const hasGaps = result.records.some((r) => r.t1MissingReason != null || r.t5MissingReason != null);
+      res.json({
+        ok: true,
+        degraded: hasGaps,
+        reason: hasGaps ? "HAS_MISSING_REASONS" : null,
+        traceId: null,
+        data: result,
+      });
     }),
   );
 

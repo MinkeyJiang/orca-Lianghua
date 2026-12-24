@@ -1032,6 +1032,30 @@ if (leftT.n !== 0) { console.error('cleanup incomplete:', leftT.n); process.exit
     console.log("[verify] total market value:", sumMv.replace(/\s+/g, " "));
     if (!/\d/.test(sumMv)) failures.push("总市值未渲染");
 
+    // F2（PM 终审）：独立「现金未核」状态徽章——独立元素、可见、读 A09 availableCash、
+    // 不与 #positions-meta 行情缺失文案混排。
+    {
+      const badge = page.locator("#cash-status-badge");
+      if ((await badge.count()) !== 1) {
+        failures.push("首页缺独立现金状态元素 #cash-status-badge（F2：PM 口径要求独立 badge/status）");
+      } else {
+        // A09 availableCash.status=UNKNOWN（无现金账本数据源）→ 徽章可见且文案=现金未核
+        await badge.waitFor({ state: "visible", timeout: 10000 });
+        const badgeText = (await badge.innerText()).trim();
+        if (badgeText !== "现金未核") failures.push(`现金状态徽章文案异常："${badgeText}"，应为「现金未核」（A09 availableCash.status=UNKNOWN）`);
+        const badgeClass = await badge.getAttribute("class");
+        if (!/cash-badge\s+unknown/.test(badgeClass || "")) failures.push(`现金状态徽章未标注 unknown 状态类："${badgeClass}"`);
+        // 独立性：#positions-meta（h2 hint）不得再拼「现金未核」（修复前拼进普通文案）
+        const metaText = await page.locator("#positions-meta").innerText();
+        if (metaText.includes("现金未核")) failures.push(`现金未核仍与 #positions-meta 行情文案混排（F2 未修复）："${metaText}"`);
+        // 数据源一致性：A09 availableCash.status=UNKNOWN ↔ 徽章 unknown 态
+        const exp = await (await fetch(`${BASE}/api/v2/exposures`)).json();
+        const cashStatus = exp?.data?.availableCash?.status;
+        if (cashStatus !== "UNKNOWN") failures.push(`A09 availableCash.status 应为 UNKNOWN，实际 ${cashStatus}`);
+        console.log(`[verify] cash badge: "${badgeText}" class=${badgeClass} a09Status=${cashStatus}`);
+      }
+    }
+
     await page.screenshot({ path: path.join(SHOT_DIR, "dashboard.png"), fullPage: true });
     console.log("[verify] screenshot saved: scratch/shots/dashboard.png");
 
@@ -1051,6 +1075,85 @@ if (leftT.n !== 0) { console.error('cleanup incomplete:', leftT.n); process.exit
     await page.waitForTimeout(1500);
     await page.screenshot({ path: path.join(SHOT_DIR, "kline-hk00700.png"), fullPage: false });
     console.log("[verify] screenshot saved: scratch/shots/kline-hk00700.png");
+
+    // ---------- S1-T11：工作台（/workspace.html）—— 聚合页渲染 + 密度偏好 + 窄屏 360px ----------
+    {
+      const wpage = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+      wpage.on("pageerror", (err) => failures.push(`workspace pageerror: ${err.message}`));
+      try {
+        // 旧页导航补链（C11 回归兼容）：四旧页均可点「工作台」
+        for (const p of ["signals.html", "recommend.html", "strategy.html", ""]) {
+          const np = await browser.newPage();
+          await np.goto(`${BASE}/${p}`, { waitUntil: "domcontentloaded" });
+          const hasLink = (await np.locator('nav.page-nav a[href="/workspace.html"]').count()) >= 1;
+          if (!hasLink) failures.push(`${p || "index"} 页导航缺「工作台」链接（T11 回归兼容）`);
+          await np.close();
+        }
+
+        await wpage.goto(`${BASE}/workspace.html`, { waitUntil: "domcontentloaded" });
+        // 聚合响应回来后每模块一卡（10 模块卡片全渲染）
+        await wpage.waitForFunction(
+          () => document.querySelectorAll("#ws-grid .ws-card").length >= 10,
+          { timeout: 30000 },
+        );
+        // 每卡都带 moduleState 标注（正常/降级/不可用）
+        const stateBadges = await wpage.locator("#ws-grid .ws-card .ws-state").count();
+        if (stateBadges < 10) failures.push(`workspace 模块卡缺状态徽章（仅 ${stateBadges} 个）`);
+        // 观察入口卡（T12 入口）：计数 + 明细链接（空库为降级空态，属预期展示）
+        const obsCard = wpage.locator('.ws-card[data-module="observation"]');
+        if ((await obsCard.count()) !== 1) failures.push("workspace 缺观察入口卡（T12）");
+        const obsText = await obsCard.innerText();
+        if (!obsText.includes("暂无观察条件") && !obsText.includes("观察明细")) {
+          failures.push(`观察入口卡空态文案缺失（实际：${obsText.slice(0, 60)}）`);
+        }
+        // C11 场景（PM 复检批2 修复①）：ok 模块必须渲染数据内容（不空转）——
+        // 种子自选（SZ000651/USQQQ/USDJI，脚本头部已 POST /api/watchlist）使 watchlist ok，
+        // 断言其卡片 ws-body 渲染出种子行内容；渲染断裂（卡片只有状态/原因无内容）时此处红。
+        const wlCard = wpage.locator('.ws-card[data-module="watchlist"]');
+        const wlState = await wlCard.getAttribute("data-state");
+        if (wlState === "ok") {
+          const wlBody = await wlCard.locator(".ws-body").innerText();
+          if (!wlBody.includes("SZ000651")) {
+            failures.push(`ok 模块卡片内容空转（watchlist ok 但未渲染种子行 SZ000651，实际：${wlBody.slice(0, 60)}）`);
+          }
+        } else {
+          failures.push(`种子自选后 watchlist 应为 ok（实际 ${wlState}，夹具/渲染断裂）`);
+        }
+        // 密度切换：cozy → compact（PATCH /api/v2/preferences 持久化）→ GET 回读一致
+        await wpage.selectOption("#density-select", "compact");
+        await wpage.waitForTimeout(400);
+        const bodyClass = await wpage.evaluate(() => document.body.className);
+        if (!bodyClass.includes("density-compact")) failures.push("密度切换未应用 body class");
+        const pref = await (await fetch(`${BASE}/api/v2/preferences`)).json();
+        if (pref?.data?.preferences?.density !== "compact") {
+          failures.push(`密度偏好未持久化（GET 回读=${pref?.data?.preferences?.density}）`);
+        }
+        await wpage.screenshot({ path: path.join(SHOT_DIR, "workspace.png"), fullPage: true });
+        console.log("[verify] screenshot saved: scratch/shots/workspace.png");
+
+        // 窄屏 360px（C11）：无横向滚动 + 焦点可见（focus-visible outline）
+        await wpage.setViewportSize({ width: 360, height: 800 });
+        await wpage.waitForTimeout(400);
+        const scrollW = await wpage.evaluate(() => document.documentElement.scrollWidth);
+        if (scrollW > 360) failures.push(`360px 窄屏横向溢出（scrollWidth=${scrollW} > 360）`);
+        await wpage.keyboard.press("Tab");
+        const focused = await wpage.evaluate(() => {
+          const el = document.activeElement;
+          if (!el) return false;
+          const st = getComputedStyle(el);
+          return st.outlineStyle !== "none" && parseFloat(st.outlineWidth) > 0;
+        });
+        if (!focused) failures.push("键盘 Tab 后焦点样式不可见（focus-visible 缺失）");
+        await wpage.screenshot({ path: path.join(SHOT_DIR, "workspace-360.png"), fullPage: false });
+        console.log("[verify] screenshot saved: scratch/shots/workspace-360.png");
+        // 密度恢复 cozy（不污染后续验证）
+        await wpage.selectOption("#density-select", "cozy");
+        await wpage.waitForTimeout(300);
+        await wpage.close();
+      } finally {
+        // 页面已关闭；失败已记入 failures
+      }
+    }
 
     await browser.close();
   } catch (e) {
