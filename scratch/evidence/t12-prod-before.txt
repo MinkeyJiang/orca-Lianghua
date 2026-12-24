@@ -1,0 +1,5 @@
+=== prod read-only baseline before 2026-12-24T01:48:25Z ===
+SHA-256: 3c943d05d83c9bf89a395f4181517b818100f7f7b56228bcff286dacb307ec64
+user_version=13
+observation/preferences 不存在（生产库零写入核验起点）
+本批全部演练/测试在 os.tmpdir() 与 :memory:；对生产库仅 -readonly URI 核验
