@@ -291,3 +291,51 @@ P1 legacy 测试名为 legacy 实则调 executeRun、P1 复现性缺 params_dige
   6 个迁移测试版本 pin 恢复 16；tests/migration-v16.test.ts 恢复严格 16 断言
 - 脚本：scripts/migration-v16-rollback.ts（RUN_V16_COLUMNS 三列校验，v16→v16）
 - 证据：scratch/evidence/t07r4-*（先红、4 组破坏、绿全量、pytest、Playwright、drill、prod 前后哈希）
+
+## Round 5：PM 四轮复检修复（msg_ca4008125a89 两项 P0 残留）
+
+### 背景
+PM 四轮复检退回两项 P0：① 多标的/多域快照执行必然 409 误判 SNAPSHOT_DIGEST_MISMATCH（头 digest 口径错），
+直接阻断 W3 的 14 ETF 快照；② 冻结清单存在但载荷解析为零可用行时静默回退活表，且谎称「快照无该标的冻结清单」。
+
+### 修复 ①：头 digest 复算口径=整张冻结清单（src/server/execution/engine.ts）
+- round-4 实现拿「当前执行标的」过滤后的行摘要与整清单头 digest 比对——同快照 2+ 标的/域时必然失配。
+- 修正：pointInTimeQuery 全清单（不过滤 domain/instrumentId）复算 SHA-256(sorted 存储行摘要) 与
+  snapshot.digest 比对；执行行情仍按目标标的过滤，W3 多标的互不干扰。
+- 强度补齐（直接破坏测试逼出）：头校验循环内对全清单**逐行**复算 digest_partial
+  （canonicalJson{cleanRevisionId,rawRevisionId,domain,instrumentId,eventAt,reconstruction,payload=payloadStd}），
+  非「当前执行标的」的行载荷被篡改同样 409 拒绝（此前 payload 级复算只覆盖执行标的）。
+- 篡改分层：任一标的 payload 篡改 → 行级复算失配；snapshot_item.digest_partial 篡改 → 头 digest 失配；
+  snapshot.digest 篡改 → 头 digest 失配。三层全 409。
+
+### 修复 ②：空载荷 fail-closed（src/server/execution/engine.ts）
+- round-4 缺陷：frozenItems.length>0 但 payload 空/不可解析/全非法行 → dataSource=live
+  且 degradedReason 谎称「快照无该标的冻结清单」（审计不实+回补后门）。
+- 修正：allRows.length>0 → frozen；否则 frozenItems.length>0 → throw UNAVAILABLE_AT_TIME 422（fail-closed）；
+  仅 frozenItems.length===0 → live+degradedReason（历史夹具兜底语义保持，R5-2d 对照锁定）。
+
+### Round 5 破坏变异（均先红 → 还原 → 绿）
+| # | 变异 | 红日志 | 红 | 还原 |
+| --- | --- | --- | --- | --- |
+| ① | 头 digest 复算退回单标的过滤口径 | t07r5-break-multisnap-digest.log | 3（R5-1 三 P0） | 10/10 |
+| ② | 空载荷 fail-closed 分支永假（回退 live） | t07r5-break-empty-payload-live.log | 3（R5-2 三 P0） | 10/10 |
+
+注：变异②曾试以 if(false) 切除分支，因破坏 else-if 链波及 7 例（live else 无条件执行吞掉 frozen 行），
+非目标语义，弃用；改以条件永假精确切除 fail-closed。
+
+### Round 5 全量数字
+| 项 | 结果 |
+| --- | --- |
+| tsc | 0 错 |
+| Node 全量 | 635 tests / 630 pass / 0 fail / 5 skip（round4 625/620 → 只增不减，+10 用例） |
+| 先红 | t07r5-red-fixes.log：10 用例 6 红 / 4 绿（红=QA 复现 1:1；4 绿=store 前置、trivial 破坏对照、live 兜底对照、单标的零误伤锁） |
+| r3+r4 回归 | 19/19（头 digest 口径修复零误伤） |
+| pytest | 56 passed |
+| Playwright | ALL CHECKS PASSED（t07r5-playwright.log） |
+| v16 drill | RESULT=PASS（24 checks，t07r5-rollback-drill.log） |
+| 生产库 | sha256 6cdb9bf5…980ffc 前后一致（零写入，t07r5-prod-before/after.txt） |
+
+### Round 5 交付物增量
+- 代码：src/server/execution/engine.ts（头 digest 整清单复算 + 全清单逐行 payload 复算 + 空载荷 fail-closed）
+- 测试：tests/recheck-r5.test.ts（10 用例：R5-1 多标的 digest 口径 5、R5-2 空载荷 fail-closed 4、R5-3 零误伤锁 1）
+- 证据：scratch/evidence/t07r5-*（先红、先红索引、2 组破坏、绿全量、pytest、Playwright、drill、prod 前后哈希）
