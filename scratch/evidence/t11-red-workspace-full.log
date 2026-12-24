@@ -1,0 +1,175 @@
+✖ T11 API-1：GET /api/v2/workspace 200 聚合 10 模块（v2 信封 + moduleState 全列） (21.645375ms)
+✖ T11 AGG-1：行情失败（quote 源停用）→ quotes unavailable，watchlist/batch/quality 仍正常 (7.457541ms)
+✖ T11 AGG-2：慢模块超时 → 该模块 504 标 timedOut=true，其余模块正常返回 (5.958541ms)
+✖ T11 AGG-3：spotRank 注入失败（getSpotRank ok:false）→ spotRank unavailable，quotes 模块不受影响 (2.431583ms)
+✖ T11 AGG-4：慢函数注入（挂起）→ 超时模块 timedOut=true + unavailable，其余 ok（504 语义） (2.258542ms)
+✖ T11 AGG-5：批次摘要（job 最近批次+状态）与观察入口聚合正确 (2.18225ms)
+✖ T11 AGG-6：K 线模块（getStoredKlines 注入面）缺数据 → 不画假线（degradedReason 显式） (2.1265ms)
+✖ T11 MOUNT-1：部署态 /api/v2/observations 可达（挂载验收第一项） (5.60175ms)
+✖ T11 MOUNT-2：部署态 /api/v2/observations POST+PATCH 全链可达（挂载后 CRUD 真通） (8.971875ms)
+ℹ tests 9
+ℹ suites 0
+ℹ pass 0
+ℹ fail 9
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 145.707166
+
+✖ failing tests:
+
+test at tests/t11-workspace.test.ts:66:1
+✖ T11 API-1：GET /api/v2/workspace 200 聚合 10 模块（v2 信封 + moduleState 全列） (21.645375ms)
+  AssertionError [ERR_ASSERTION]: 聚合层可达（200）
+  
+  404 !== 200
+  
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s1-t12/tests/t11-workspace.test.ts:71:12)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1454:7)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:358:3) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 404,
+    expected: 200,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests/t11-workspace.test.ts:99:1
+✖ T11 AGG-1：行情失败（quote 源停用）→ quotes unavailable，watchlist/batch/quality 仍正常 (7.457541ms)
+  AssertionError [ERR_ASSERTION]: 行情失败 → 聚合层仍 200（模块独立降级，不整页失败）
+  
+  404 !== 200
+  
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s1-t12/tests/t11-workspace.test.ts:114:12)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1454:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 404,
+    expected: 200,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests/t11-workspace.test.ts:134:1
+✖ T11 AGG-2：慢模块超时 → 该模块 504 标 timedOut=true，其余模块正常返回 (5.958541ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  404 !== 200
+  
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s1-t12/tests/t11-workspace.test.ts:141:12)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1454:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 404,
+    expected: 200,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests/t11-workspace.test.ts:153:1
+✖ T11 AGG-3：spotRank 注入失败（getSpotRank ok:false）→ spotRank unavailable，quotes 模块不受影响 (2.431583ms)
+  Error [ERR_MODULE_NOT_FOUND]: Cannot find module '/Users/minkey/orca/workspaces/orca-Lianghua/s1-t12/src/server/workspace.ts' imported from /Users/minkey/orca/workspaces/orca-Lianghua/s1-t12/tests/t11-workspace.test.ts
+      at finalizeResolution (node:internal/modules/esm/resolve:241:11)
+      at moduleResolve (node:internal/modules/esm/resolve:846:10)
+      at defaultResolve (node:internal/modules/esm/resolve:973:11)
+      at #cachedDefaultResolve (node:internal/modules/esm/loader:756:20)
+      at #resolveAndMaybeBlockOnLoaderThread (node:internal/modules/esm/loader:776:38)
+      at nextStep (node:internal/modules/customization_hooks:189:26)
+      at resolveBaseSync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t12/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:11610)
+      at resolveDirectorySync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t12/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:12916)
+      at resolveTsPathsSync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t12/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:14123)
+      at resolve (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t12/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:17350) {
+    code: 'ERR_MODULE_NOT_FOUND',
+    url: 'file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t12/src/server/workspace.ts'
+  }
+
+test at tests/t11-workspace.test.ts:187:1
+✖ T11 AGG-4：慢函数注入（挂起）→ 超时模块 timedOut=true + unavailable，其余 ok（504 语义） (2.258542ms)
+  Error [ERR_MODULE_NOT_FOUND]: Cannot find module '/Users/minkey/orca/workspaces/orca-Lianghua/s1-t12/src/server/workspace.ts' imported from /Users/minkey/orca/workspaces/orca-Lianghua/s1-t12/tests/t11-workspace.test.ts
+      at finalizeResolution (node:internal/modules/esm/resolve:241:11)
+      at moduleResolve (node:internal/modules/esm/resolve:846:10)
+      at defaultResolve (node:internal/modules/esm/resolve:973:11)
+      at #cachedDefaultResolve (node:internal/modules/esm/loader:756:20)
+      at #resolveAndMaybeBlockOnLoaderThread (node:internal/modules/esm/loader:776:38)
+      at nextStep (node:internal/modules/customization_hooks:189:26)
+      at resolveBaseSync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t12/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:11610)
+      at resolveDirectorySync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t12/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:12916)
+      at resolveTsPathsSync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t12/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:14123)
+      at resolve (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t12/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:17350) {
+    code: 'ERR_MODULE_NOT_FOUND',
+    url: 'file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t12/src/server/workspace.ts'
+  }
+
+test at tests/t11-workspace.test.ts:215:1
+✖ T11 AGG-5：批次摘要（job 最近批次+状态）与观察入口聚合正确 (2.18225ms)
+  Error [SqliteError]: UNIQUE constraint failed: strategy_revision.name, strategy_revision.params_version
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s1-t12/tests/t11-workspace.test.ts:223:7)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19)
+      at Test.run (node:internal/test_runner/test:1512:12)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    code: 'SQLITE_CONSTRAINT_UNIQUE'
+  }
+
+test at tests/t11-workspace.test.ts:243:1
+✖ T11 AGG-6：K 线模块（getStoredKlines 注入面）缺数据 → 不画假线（degradedReason 显式） (2.1265ms)
+  Error [ERR_MODULE_NOT_FOUND]: Cannot find module '/Users/minkey/orca/workspaces/orca-Lianghua/s1-t12/src/server/workspace.ts' imported from /Users/minkey/orca/workspaces/orca-Lianghua/s1-t12/tests/t11-workspace.test.ts
+      at finalizeResolution (node:internal/modules/esm/resolve:241:11)
+      at moduleResolve (node:internal/modules/esm/resolve:846:10)
+      at defaultResolve (node:internal/modules/esm/resolve:973:11)
+      at #cachedDefaultResolve (node:internal/modules/esm/loader:756:20)
+      at #resolveAndMaybeBlockOnLoaderThread (node:internal/modules/esm/loader:776:38)
+      at nextStep (node:internal/modules/customization_hooks:189:26)
+      at resolveBaseSync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t12/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:11610)
+      at resolveDirectorySync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t12/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:12916)
+      at resolveTsPathsSync (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t12/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:14123)
+      at resolve (file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t12/node_modules/.pnpm/tsx@4.23.16/node_modules/tsx/dist/register-BhlKhLvV.mjs:2:17350) {
+    code: 'ERR_MODULE_NOT_FOUND',
+    url: 'file:///Users/minkey/orca/workspaces/orca-Lianghua/s1-t12/src/server/workspace.ts'
+  }
+
+test at tests/t11-workspace.test.ts:270:1
+✖ T11 MOUNT-1：部署态 /api/v2/observations 可达（挂载验收第一项） (5.60175ms)
+  AssertionError [ERR_ASSERTION]: T12 router 已挂载（不挂载=404，T05-B 教训）
+  
+  404 !== 200
+  
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s1-t12/tests/t11-workspace.test.ts:275:12)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1454:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 404,
+    expected: 200,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests/t11-workspace.test.ts:285:1
+✖ T11 MOUNT-2：部署态 /api/v2/observations POST+PATCH 全链可达（挂载后 CRUD 真通） (8.971875ms)
+  AssertionError [ERR_ASSERTION]: 挂载后创建可达
+  
+  404 !== 201
+  
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/s1-t12/tests/t11-workspace.test.ts:294:12)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1454:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 404,
+    expected: 201,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+exit=1

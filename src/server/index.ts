@@ -31,6 +31,8 @@ import { listAnomalies } from "./anomaly.js";
 import { listRiskRules, updateRiskRule } from "./risk.js";
 import { createQualityRouter } from "./quality/routes.js";
 import { createSnapshotRouter } from "./snapshot/routes.js";
+import { createObservationRouter } from "./observation/routes.js";
+import { buildWorkspace } from "./workspace.js";
 import { listTrackerRows, trackerSummary, trackingBatchQuery } from "./signal-tracker.js";
 import { latestPushMessage, listPushMessages, markPushRead, generateAndStorePush } from "./postclose.js";
 import { buildStrategyBoard } from "./strategy-board.js";
@@ -77,11 +79,36 @@ export function createApp(
   // T06-C（A06 PM 硬条件）：B 快照 router 挂载——/api/v2/snapshots 部署态可达（T05-B 教训：不挂载 = 404 路由）
   app.use(createSnapshotRouter({ db: getDb() }));
 
+  // S1-T12（A12 PM 硬条件，T11 批2 挂载）：观察 router 挂载——/api/v2/observations 部署可达
+  // （T12 报告 §4 两行步骤；挂载是接线不是改语义——红线：observation 引擎零改动）
+  app.use(createObservationRouter({ db: getDb() }));
+
   const wrap =
     (fn: (req: Request, res: Response) => Promise<unknown>) =>
     (req: Request, res: Response, next: NextFunction) => {
       fn(req, res).catch(next);
     };
+
+  // ---------- S1-T11（A11）：工作台聚合层 ----------
+  // GET /api/v2/workspace：一次请求聚合十模块（行情/自选/涨幅榜/异动/K线/批次摘要/
+  // A09 估值摘要/A10 跟踪摘要/T05 健康状态/T12 观察入口）；模块独立降级：
+  // 每 module 独立 moduleState（ok/degraded/unavailable+lastSuccessAt）+超时 timedOut
+  // （504 语义）；一模块失败不影响其他模块；缺数据不画假线（degradedReason 显式）。
+  app.get(
+    "/api/v2/workspace",
+    wrap(async (_req, res) => {
+      const result = await buildWorkspace();
+      const unavailable = result.moduleState.filter((m) => m.state === "unavailable");
+      const degraded = result.moduleState.filter((m) => m.state === "degraded");
+      res.json({
+        ok: true,
+        degraded: unavailable.length > 0 || degraded.length > 0,
+        reason: unavailable.length > 0 ? `MODULE_UNAVAILABLE:${unavailable.map((m) => m.name).join(",")}` : null,
+        traceId: `ws-${Date.now()}`,
+        data: result,
+      });
+    }),
+  );
 
   // ---------- 持仓 CRUD ----------
   app.get(
