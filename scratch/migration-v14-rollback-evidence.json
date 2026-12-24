@@ -1,14 +1,14 @@
 {
   "task": "S1-T12 v14 回退/还原副本验证（四段：备份/迁移/还原/增量重放）",
-  "generatedAt": "2026-12-24T01:49:57.017Z",
+  "generatedAt": "2026-12-24T05:32:04.052Z",
   "mode": "drill-isolated",
   "fixture": "v13-normal+v9业务行+改参+NULL参数+v11修订链+v13快照/事件账行",
-  "targetSchemaVersion": 14,
+  "targetSchemaVersion": 15,
   "inputs": {
-    "v14": "/tmp/oacp-501/c6969828/run-LfhjaG/mig-v14-rollback-7CNymX/after-v14.db",
-    "backupV13": "/tmp/oacp-501/c6969828/run-LfhjaG/mig-v14-rollback-7CNymX/backup-v13.db",
-    "restoredReplay": "/tmp/oacp-501/c6969828/run-LfhjaG/mig-v14-rollback-7CNymX/restored-replay.db",
-    "incrementalReplay": "/tmp/oacp-501/c6969828/run-LfhjaG/mig-v14-rollback-7CNymX/incremental-v13.db"
+    "v14": "/tmp/oacp-501/c6969828/run-UdyQ3c/mig-v14-rollback-ZFbnME/after-v14.db",
+    "backupV13": "/tmp/oacp-501/c6969828/run-UdyQ3c/mig-v14-rollback-ZFbnME/backup-v13.db",
+    "restoredReplay": "/tmp/oacp-501/c6969828/run-UdyQ3c/mig-v14-rollback-ZFbnME/restored-replay.db",
+    "incrementalReplay": "/tmp/oacp-501/c6969828/run-UdyQ3c/mig-v14-rollback-ZFbnME/incremental-v13.db"
   },
   "note": "既有 24 表对比包含结构摘要/逐行内容摘要/行数/主键范围/关键合计；重放对比全表结构与内容，仅忽略 source_registry.created_at/updated_at（迁移事实时间，非业务数据）。不可回放时 result=fail，禁止恢复旧副本或只改版本号。生产库防呆守卫：data/ 布局与已知生产路径一律拒绝。",
   "checks": {
@@ -174,16 +174,16 @@
         "rowidMin": 1,
         "rowidMax": 3,
         "sums": {},
-        "contentDigest": "06c97dc69a59ba57617c8146c5c771d27e0a4516342e0c99f63ca1d0aa150ee8",
-        "contentDigestForReplay": "06c97dc69a59ba57617c8146c5c771d27e0a4516342e0c99f63ca1d0aa150ee8"
+        "contentDigest": "58751738133792b5494be8681f61b486cee8b1c7d96d7a117251400d821b11d0",
+        "contentDigestForReplay": "58751738133792b5494be8681f61b486cee8b1c7d96d7a117251400d821b11d0"
       },
       "risk_rules": {
         "count": 6,
         "rowidMin": 1,
         "rowidMax": 6,
         "sums": {},
-        "contentDigest": "729bddba9c219ae83cba41e06c232034b858a0613d68b36bc7897f479cd96fe8",
-        "contentDigestForReplay": "729bddba9c219ae83cba41e06c232034b858a0613d68b36bc7897f479cd96fe8"
+        "contentDigest": "09e80311ae9f734206b8cd2fe3f41e239a600e5ec8e9abd43308321393ab83c0",
+        "contentDigestForReplay": "09e80311ae9f734206b8cd2fe3f41e239a600e5ec8e9abd43308321393ab83c0"
       },
       "signal_tracker": {
         "count": 2,
@@ -213,8 +213,8 @@
         "sums": {
           "legacy": 2
         },
-        "contentDigest": "c56d89b939cab08de013719d5996f4dd75aa7702deb8e9b4ac77a81782a5334f",
-        "contentDigestForReplay": "c56d89b939cab08de013719d5996f4dd75aa7702deb8e9b4ac77a81782a5334f"
+        "contentDigest": "589ca9705fcc911203d6f072bddd894bbe9cbd46d6dc58c4a98ad64b00ef16b5",
+        "contentDigestForReplay": "589ca9705fcc911203d6f072bddd894bbe9cbd46d6dc58c4a98ad64b00ef16b5"
       },
       "job": {
         "count": 1,
@@ -270,7 +270,7 @@
         "sums": {
           "explore": 6
         },
-        "contentDigest": "d886897ddb1ee516873d67fb979692b8ceb2482bba19ebbc3be1e6eb14605229",
+        "contentDigest": "6372a981059d3a628e6d66fb13f8855667bf09fb378d7631135de1eda2c6fb10",
         "contentDigestForReplay": "61dd8007f2c9d06f5d29d2b4f41899cf8e7acac15404c67d207c225ac8bbd84f"
       },
       "raw_revision": {
@@ -352,10 +352,10 @@
   },
   "v14": {
     "label": "v14",
-    "userVersion": 14,
+    "userVersion": 15,
     "integrityCheck": "ok",
     "foreignKeyViolations": [],
-    "schemaDigest": "f3d8d623e814ad77a7691d8c2cc61f0f048a39931c5b0b6a6a4d64c77265b59f",
+    "schemaDigest": "da68ef0b80e505f02923de482d73c2bd986ca4156c1c0578141abf5965c6058b",
     "tables": {
       "positions": {
         "count": 2,
@@ -408,16 +408,16 @@
         "rowidMin": 1,
         "rowidMax": 3,
         "sums": {},
-        "contentDigest": "06c97dc69a59ba57617c8146c5c771d27e0a4516342e0c99f63ca1d0aa150ee8",
-        "contentDigestForReplay": "06c97dc69a59ba57617c8146c5c771d27e0a4516342e0c99f63ca1d0aa150ee8"
+        "contentDigest": "58751738133792b5494be8681f61b486cee8b1c7d96d7a117251400d821b11d0",
+        "contentDigestForReplay": "58751738133792b5494be8681f61b486cee8b1c7d96d7a117251400d821b11d0"
       },
       "risk_rules": {
         "count": 6,
         "rowidMin": 1,
         "rowidMax": 6,
         "sums": {},
-        "contentDigest": "729bddba9c219ae83cba41e06c232034b858a0613d68b36bc7897f479cd96fe8",
-        "contentDigestForReplay": "729bddba9c219ae83cba41e06c232034b858a0613d68b36bc7897f479cd96fe8"
+        "contentDigest": "09e80311ae9f734206b8cd2fe3f41e239a600e5ec8e9abd43308321393ab83c0",
+        "contentDigestForReplay": "09e80311ae9f734206b8cd2fe3f41e239a600e5ec8e9abd43308321393ab83c0"
       },
       "signal_tracker": {
         "count": 2,
@@ -447,8 +447,8 @@
         "sums": {
           "legacy": 2
         },
-        "contentDigest": "c56d89b939cab08de013719d5996f4dd75aa7702deb8e9b4ac77a81782a5334f",
-        "contentDigestForReplay": "c56d89b939cab08de013719d5996f4dd75aa7702deb8e9b4ac77a81782a5334f"
+        "contentDigest": "589ca9705fcc911203d6f072bddd894bbe9cbd46d6dc58c4a98ad64b00ef16b5",
+        "contentDigestForReplay": "589ca9705fcc911203d6f072bddd894bbe9cbd46d6dc58c4a98ad64b00ef16b5"
       },
       "job": {
         "count": 1,
@@ -504,7 +504,7 @@
         "sums": {
           "explore": 6
         },
-        "contentDigest": "d886897ddb1ee516873d67fb979692b8ceb2482bba19ebbc3be1e6eb14605229",
+        "contentDigest": "6372a981059d3a628e6d66fb13f8855667bf09fb378d7631135de1eda2c6fb10",
         "contentDigestForReplay": "61dd8007f2c9d06f5d29d2b4f41899cf8e7acac15404c67d207c225ac8bbd84f"
       },
       "raw_revision": {
@@ -597,14 +597,14 @@
         "contentDigestForReplay": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
       }
     },
-    "oldSchemaDigest": "3971baa2320d4457a0e8bfa169b69c380559cccc64661000351a29930553783c"
+    "oldSchemaDigest": "64453faf10186b3dff26b82e965a6998ac444c72a199abb0fd03b499c61b56fc"
   },
   "replay": {
     "label": "restored-replay",
-    "userVersion": 14,
+    "userVersion": 15,
     "integrityCheck": "ok",
     "foreignKeyViolations": [],
-    "schemaDigest": "f3d8d623e814ad77a7691d8c2cc61f0f048a39931c5b0b6a6a4d64c77265b59f",
+    "schemaDigest": "da68ef0b80e505f02923de482d73c2bd986ca4156c1c0578141abf5965c6058b",
     "tables": {
       "positions": {
         "count": 2,
@@ -657,16 +657,16 @@
         "rowidMin": 1,
         "rowidMax": 3,
         "sums": {},
-        "contentDigest": "06c97dc69a59ba57617c8146c5c771d27e0a4516342e0c99f63ca1d0aa150ee8",
-        "contentDigestForReplay": "06c97dc69a59ba57617c8146c5c771d27e0a4516342e0c99f63ca1d0aa150ee8"
+        "contentDigest": "58751738133792b5494be8681f61b486cee8b1c7d96d7a117251400d821b11d0",
+        "contentDigestForReplay": "58751738133792b5494be8681f61b486cee8b1c7d96d7a117251400d821b11d0"
       },
       "risk_rules": {
         "count": 6,
         "rowidMin": 1,
         "rowidMax": 6,
         "sums": {},
-        "contentDigest": "729bddba9c219ae83cba41e06c232034b858a0613d68b36bc7897f479cd96fe8",
-        "contentDigestForReplay": "729bddba9c219ae83cba41e06c232034b858a0613d68b36bc7897f479cd96fe8"
+        "contentDigest": "09e80311ae9f734206b8cd2fe3f41e239a600e5ec8e9abd43308321393ab83c0",
+        "contentDigestForReplay": "09e80311ae9f734206b8cd2fe3f41e239a600e5ec8e9abd43308321393ab83c0"
       },
       "signal_tracker": {
         "count": 2,
@@ -696,8 +696,8 @@
         "sums": {
           "legacy": 2
         },
-        "contentDigest": "c56d89b939cab08de013719d5996f4dd75aa7702deb8e9b4ac77a81782a5334f",
-        "contentDigestForReplay": "c56d89b939cab08de013719d5996f4dd75aa7702deb8e9b4ac77a81782a5334f"
+        "contentDigest": "589ca9705fcc911203d6f072bddd894bbe9cbd46d6dc58c4a98ad64b00ef16b5",
+        "contentDigestForReplay": "589ca9705fcc911203d6f072bddd894bbe9cbd46d6dc58c4a98ad64b00ef16b5"
       },
       "job": {
         "count": 1,
@@ -753,7 +753,7 @@
         "sums": {
           "explore": 6
         },
-        "contentDigest": "d886897ddb1ee516873d67fb979692b8ceb2482bba19ebbc3be1e6eb14605229",
+        "contentDigest": "6372a981059d3a628e6d66fb13f8855667bf09fb378d7631135de1eda2c6fb10",
         "contentDigestForReplay": "61dd8007f2c9d06f5d29d2b4f41899cf8e7acac15404c67d207c225ac8bbd84f"
       },
       "raw_revision": {
@@ -846,14 +846,14 @@
         "contentDigestForReplay": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
       }
     },
-    "oldSchemaDigest": "3971baa2320d4457a0e8bfa169b69c380559cccc64661000351a29930553783c"
+    "oldSchemaDigest": "64453faf10186b3dff26b82e965a6998ac444c72a199abb0fd03b499c61b56fc"
   },
   "incremental": {
     "label": "incremental-v13-to-v14",
-    "userVersion": 14,
+    "userVersion": 15,
     "integrityCheck": "ok",
     "foreignKeyViolations": [],
-    "schemaDigest": "f3d8d623e814ad77a7691d8c2cc61f0f048a39931c5b0b6a6a4d64c77265b59f",
+    "schemaDigest": "da68ef0b80e505f02923de482d73c2bd986ca4156c1c0578141abf5965c6058b",
     "tables": {
       "positions": {
         "count": 2,
@@ -906,16 +906,16 @@
         "rowidMin": 1,
         "rowidMax": 3,
         "sums": {},
-        "contentDigest": "06c97dc69a59ba57617c8146c5c771d27e0a4516342e0c99f63ca1d0aa150ee8",
-        "contentDigestForReplay": "06c97dc69a59ba57617c8146c5c771d27e0a4516342e0c99f63ca1d0aa150ee8"
+        "contentDigest": "58751738133792b5494be8681f61b486cee8b1c7d96d7a117251400d821b11d0",
+        "contentDigestForReplay": "58751738133792b5494be8681f61b486cee8b1c7d96d7a117251400d821b11d0"
       },
       "risk_rules": {
         "count": 6,
         "rowidMin": 1,
         "rowidMax": 6,
         "sums": {},
-        "contentDigest": "729bddba9c219ae83cba41e06c232034b858a0613d68b36bc7897f479cd96fe8",
-        "contentDigestForReplay": "729bddba9c219ae83cba41e06c232034b858a0613d68b36bc7897f479cd96fe8"
+        "contentDigest": "09e80311ae9f734206b8cd2fe3f41e239a600e5ec8e9abd43308321393ab83c0",
+        "contentDigestForReplay": "09e80311ae9f734206b8cd2fe3f41e239a600e5ec8e9abd43308321393ab83c0"
       },
       "signal_tracker": {
         "count": 2,
@@ -945,8 +945,8 @@
         "sums": {
           "legacy": 2
         },
-        "contentDigest": "c56d89b939cab08de013719d5996f4dd75aa7702deb8e9b4ac77a81782a5334f",
-        "contentDigestForReplay": "c56d89b939cab08de013719d5996f4dd75aa7702deb8e9b4ac77a81782a5334f"
+        "contentDigest": "589ca9705fcc911203d6f072bddd894bbe9cbd46d6dc58c4a98ad64b00ef16b5",
+        "contentDigestForReplay": "589ca9705fcc911203d6f072bddd894bbe9cbd46d6dc58c4a98ad64b00ef16b5"
       },
       "job": {
         "count": 1,
@@ -1002,7 +1002,7 @@
         "sums": {
           "explore": 6
         },
-        "contentDigest": "d886897ddb1ee516873d67fb979692b8ceb2482bba19ebbc3be1e6eb14605229",
+        "contentDigest": "6372a981059d3a628e6d66fb13f8855667bf09fb378d7631135de1eda2c6fb10",
         "contentDigestForReplay": "61dd8007f2c9d06f5d29d2b4f41899cf8e7acac15404c67d207c225ac8bbd84f"
       },
       "raw_revision": {
@@ -1095,7 +1095,7 @@
         "contentDigestForReplay": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
       }
     },
-    "oldSchemaDigest": "3971baa2320d4457a0e8bfa169b69c380559cccc64661000351a29930553783c"
+    "oldSchemaDigest": "64453faf10186b3dff26b82e965a6998ac444c72a199abb0fd03b499c61b56fc"
   },
   "result": "pass"
 }

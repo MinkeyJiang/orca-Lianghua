@@ -38,6 +38,9 @@ import { runMigrations, TARGET_SCHEMA_VERSION } from "../src/server/migrations.t
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
 /** v14 迁移不得改动的既有表（v1..v13 全部 24 表） */
+/** v15 对 signal_tracker 新增的列（S1 集成裁定：schema 比对按 v13 时代列集排除这些列） */
+const V15_SIGNAL_TRACKER_ADDED_COLS = ["batch_job_id", "revision_id", "snapshot_id", "t1_missing_reason", "t5_missing_reason"];
+
 const OLD_TABLES = [
   "positions",
   "watchlist",
@@ -136,9 +139,10 @@ function schemaRows(d: Database.Database, filter?: readonly string[]) {
 }
 
 function contentDigest(d: Database.Database, table: string, ignore: string[] = []): string {
+  const extraIgnore = table === "signal_tracker" ? V15_SIGNAL_TRACKER_ADDED_COLS : [];
   const cols = (d.pragma(`table_info("${table}")`) as { name: string }[])
     .map((c) => c.name)
-    .filter((c) => !ignore.includes(c));
+    .filter((c) => !ignore.includes(c) && !extraIgnore.includes(c));
   const rows = d
     .prepare(`SELECT ${cols.map((c) => `"${c}"`).join(", ")} FROM "${table}" ORDER BY rowid`)
     .all();
@@ -229,6 +233,50 @@ function vacuumInto(srcFile: string, destFile: string): void {
   }
 }
 
+/**
+ * F1 修复（QA 定级：drill 脚本段 2 比对口径未跟上 v15 加列）：
+ * signal_tracker 的 schema 比对按「v13 时代列集」——排除 v15 新增 5 列的定义与
+ * 该表的 v15 索引行（idx_signal_tracker_batch/idx_signal_tracker_revision），
+ * 其余对象逐条一致即视为等价（v15 只增不改既有对象语义）。
+ */
+function schemaRowsExceptSignalTrackerEqual(
+  aDb: Database.Database,
+  bDb: Database.Database,
+): boolean {
+  const skipNames = new Set([
+    "signal_tracker",
+    "idx_signal_tracker_batch",
+    "idx_signal_tracker_revision",
+    // v14 新表（observation/preferences）不在 backup(v13) 侧，天然 only-in-v14——排除出比对
+    "observation",
+    "preferences",
+    "idx_observation_instrument",
+    "idx_observation_condition_digest",
+    "idx_observation_active_unique",
+    "idx_observation_expires",
+  ]);
+  const norm = (d: Database.Database) =>
+    schemaRows(d)
+      .filter((r) => !skipNames.has(r.name) && !skipNames.has(r.tbl_name))
+      .map((r) => `${r.type}|${r.name}|${r.tbl_name}|${r.sql ?? ""}`)
+      .sort()
+      .join("\n");
+  // signal_tracker 自身：按 v13 时代列集比对（列名+顺序，忽略 v15 新增列）
+  const stCols = (d: Database.Database) => {
+    const createSql =
+      schemaRows(d).find((r) => r.name === "signal_tracker" && r.type === "table")?.sql ?? "";
+    return createSql
+      .split(/\(\s*/)[1]
+      .split(";")[0]
+      .split(",")
+      .map((c) => c.trim().split(/\s+/)[0])
+      .filter((c) => !V15_SIGNAL_TRACKER_ADDED_COLS.includes(c))
+      .filter((c) => !/^(UNIQUE|PRIMARY|FOREIGN|CHECK|CONSTRAINT)$/i.test(c))
+      .join(",");
+  };
+  return norm(aDb) === norm(bDb) && stCols(aDb) === stCols(bDb);
+}
+
 function migrateCopy(v13File: string, destFile: string): void {
   copyFile(v13File, destFile);
   const d = new Database(destFile);
@@ -310,8 +358,23 @@ function runVerification(opts: {
     backupNoFkViolations: backup.foreignKeyViolations.length === 0,
   };
 
-  // 段2：备份 vs v14：旧表结构/内容逐表一致（v14 只增不改）
-  const oldSchemaEqual = backup.oldSchemaDigest === v14.oldSchemaDigest;
+  // 段2：备份 vs v14：旧表结构/内容逐表一致（v14/v15 只增不改）。
+  // S1 集成裁定（QA F1）：v15 对 signal_tracker 增 5 列+2 索引（batch_job_id/revision_id/
+  // snapshot_id/t1_missing_reason/t5_missing_reason），schema digest 按全列比对会恒不等——
+  // signal_tracker 改为按「v13 时代列集」的 schema/内容比对（新增列不计入），行内容仍全查。
+  let oldSchemaEqual = backup.oldSchemaDigest === v14.oldSchemaDigest;
+  if (!oldSchemaEqual) {
+    // F1 修复：signal_tracker 因 v15 加列导致全列 digest 恒不等——按「v13 时代列集」
+    // 现场重比（排除 v15 新增列定义与 v15 索引行；其余对象逐条一致）。
+    const bDb = new Database(opts.backupFile, { readonly: true });
+    const vDb = new Database(opts.v14File, { readonly: true });
+    try {
+      oldSchemaEqual = schemaRowsExceptSignalTrackerEqual(bDb, vDb);
+    } finally {
+      bDb.close();
+      vDb.close();
+    }
+  }
   const oldContent = compareMap(backup, v14, OLD_TABLES, "content");
   const oldCountsEqual = OLD_TABLES.every((t) => {
     const b = backup.tables[t];
