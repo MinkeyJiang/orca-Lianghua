@@ -1,0 +1,234 @@
+✖ v17 迁移：目标版本 17，两表字段齐全（protocol 四源引用 + validation 引用面） (5.8225ms)
+✖ v17 迁移：protocol UNIQUE(version_tag) + validation FK(protocol_id) + status CHECK (2.581875ms)
+✖ v17 迁移：protocol 冻结触发器四枚齐全（UPDATE/DELETE 各 protocol/validation 双表） (2.466ms)
+✖ 破坏 V17-①：直接 SQL UPDATE protocol 冻结行 → 触发器 ABORT 必红（非业务 helper，直接 SQL） (2.360959ms)
+✖ 破坏 V17-②：直接 SQL DELETE protocol 冻结行 → 触发器 ABORT 必红（直接 SQL） (2.496209ms)
+✖ 破坏 V17-③：DROP 触发器后 DELETE 再重插同 id/version_tag → 重插必红（防绕过） (2.509541ms)
+✖ 破坏 V17-④：直接 SQL UPDATE/DELETE validation 行 → 触发器 ABORT 必红 (2.427625ms)
+✖ v17 迁移：幂等复跑零变化（重复 runMigrations 不报错不重复变更） (2.595167ms)
+✖ v17 迁移：v16 库增量推进到 v17（user_version 16→17，v16 数据零丢失） (5.027041ms)
+✖ v17 迁移：v16 段零改动（v1..v16 全部既有表 schema 摘要 v17 前后一致） (4.134458ms)
+ℹ tests 10
+ℹ suites 0
+ℹ pass 0
+ℹ fail 10
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 88.8855
+
+✖ failing tests:
+
+test at tests/migration-v17.test.ts:78:1
+✖ v17 迁移：目标版本 17，两表字段齐全（protocol 四源引用 + validation 引用面） (5.8225ms)
+  AssertionError [ERR_ASSERTION]: T08：v17 预分配（T07=v16 契约禁撞号）
+  
+  16 !== 17
+  
+      at TestContext.<anonymous> (/Users/minkey/智能体工作空间/orca-Lianghua/tests/migration-v17.test.ts:81:12)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.start (node:internal/test_runner/test:1307:17)
+      at startSubtestAfterBootstrap (node:internal/test_runner/harness:358:17) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 16,
+    expected: 17,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests/migration-v17.test.ts:107:1
+✖ v17 迁移：protocol UNIQUE(version_tag) + validation FK(protocol_id) + status CHECK (2.581875ms)
+  Error [SqliteError]: no such table: protocol
+      at Database.prepare (/Users/minkey/智能体工作空间/orca-Lianghua/node_modules/.pnpm/better-sqlite3@13.2.0/node_modules/better-sqlite3/lib/methods/wrappers.js:5:21)
+      at insertProtocol (/Users/minkey/智能体工作空间/orca-Lianghua/tests/migration-v17.test.ts:65:6)
+      at TestContext.<anonymous> (/Users/minkey/智能体工作空间/orca-Lianghua/tests/migration-v17.test.ts:110:5)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19)
+      at Test.run (node:internal/test_runner/test:1512:12)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:358:3) {
+    code: 'SQLITE_ERROR'
+  }
+
+test at tests/migration-v17.test.ts:143:1
+✖ v17 迁移：protocol 冻结触发器四枚齐全（UPDATE/DELETE 各 protocol/validation 双表） (2.466ms)
+  AssertionError [ERR_ASSERTION]: 应有 append-only 冻结触发器 protocol_no_update（看结果前冻结 D10，DB 级强制）
+      at TestContext.<anonymous> (/Users/minkey/智能体工作空间/orca-Lianghua/tests/migration-v17.test.ts:149:14)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19)
+      at Test.run (node:internal/test_runner/test:1512:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }
+
+test at tests/migration-v17.test.ts:166:1
+✖ 破坏 V17-①：直接 SQL UPDATE protocol 冻结行 → 触发器 ABORT 必红（非业务 helper，直接 SQL） (2.360959ms)
+  Error [SqliteError]: no such table: protocol
+      at Database.prepare (/Users/minkey/智能体工作空间/orca-Lianghua/node_modules/.pnpm/better-sqlite3@13.2.0/node_modules/better-sqlite3/lib/methods/wrappers.js:5:21)
+      at insertProtocol (/Users/minkey/智能体工作空间/orca-Lianghua/tests/migration-v17.test.ts:65:6)
+      at TestContext.<anonymous> (/Users/minkey/智能体工作空间/orca-Lianghua/tests/migration-v17.test.ts:169:16)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19)
+      at Test.run (node:internal/test_runner/test:1512:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    code: 'SQLITE_ERROR'
+  }
+
+test at tests/migration-v17.test.ts:181:1
+✖ 破坏 V17-②：直接 SQL DELETE protocol 冻结行 → 触发器 ABORT 必红（直接 SQL） (2.496209ms)
+  Error [SqliteError]: no such table: protocol
+      at Database.prepare (/Users/minkey/智能体工作空间/orca-Lianghua/node_modules/.pnpm/better-sqlite3@13.2.0/node_modules/better-sqlite3/lib/methods/wrappers.js:5:21)
+      at insertProtocol (/Users/minkey/智能体工作空间/orca-Lianghua/tests/migration-v17.test.ts:65:6)
+      at TestContext.<anonymous> (/Users/minkey/智能体工作空间/orca-Lianghua/tests/migration-v17.test.ts:184:16)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19)
+      at Test.run (node:internal/test_runner/test:1512:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    code: 'SQLITE_ERROR'
+  }
+
+test at tests/migration-v17.test.ts:201:1
+✖ 破坏 V17-③：DROP 触发器后 DELETE 再重插同 id/version_tag → 重插必红（防绕过） (2.509541ms)
+  Error [SqliteError]: no such table: protocol
+      at Database.prepare (/Users/minkey/智能体工作空间/orca-Lianghua/node_modules/.pnpm/better-sqlite3@13.2.0/node_modules/better-sqlite3/lib/methods/wrappers.js:5:21)
+      at insertProtocol (/Users/minkey/智能体工作空间/orca-Lianghua/tests/migration-v17.test.ts:65:6)
+      at TestContext.<anonymous> (/Users/minkey/智能体工作空间/orca-Lianghua/tests/migration-v17.test.ts:204:16)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19)
+      at Test.run (node:internal/test_runner/test:1512:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    code: 'SQLITE_ERROR'
+  }
+
+test at tests/migration-v17.test.ts:243:1
+✖ 破坏 V17-④：直接 SQL UPDATE/DELETE validation 行 → 触发器 ABORT 必红 (2.427625ms)
+  Error [SqliteError]: no such table: protocol
+      at Database.prepare (/Users/minkey/智能体工作空间/orca-Lianghua/node_modules/.pnpm/better-sqlite3@13.2.0/node_modules/better-sqlite3/lib/methods/wrappers.js:5:21)
+      at insertProtocol (/Users/minkey/智能体工作空间/orca-Lianghua/tests/migration-v17.test.ts:65:6)
+      at TestContext.<anonymous> (/Users/minkey/智能体工作空间/orca-Lianghua/tests/migration-v17.test.ts:246:17)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19)
+      at Test.run (node:internal/test_runner/test:1512:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    code: 'SQLITE_ERROR'
+  }
+
+test at tests/migration-v17.test.ts:271:1
+✖ v17 迁移：幂等复跑零变化（重复 runMigrations 不报错不重复变更） (2.595167ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  16 !== 17
+  
+      at TestContext.<anonymous> (/Users/minkey/智能体工作空间/orca-Lianghua/tests/migration-v17.test.ts:278:12)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19)
+      at Test.run (node:internal/test_runner/test:1512:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 16,
+    expected: 17,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests/migration-v17.test.ts:284:1
+✖ v17 迁移：v16 库增量推进到 v17（user_version 16→17，v16 数据零丢失） (5.027041ms)
+  AssertionError [ERR_ASSERTION]: v16→v17 增量推进应成功
+  
+  16 !== 17
+  
+      at TestContext.<anonymous> (/Users/minkey/智能体工作空间/orca-Lianghua/tests/migration-v17.test.ts:296:12)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19)
+      at Test.run (node:internal/test_runner/test:1512:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 16,
+    expected: 17,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests/migration-v17.test.ts:308:1
+✖ v17 迁移：v16 段零改动（v1..v16 全部既有表 schema 摘要 v17 前后一致） (4.134458ms)
+  AssertionError [ERR_ASSERTION]: v17 只增不改：v16 及以前 schema 零改动
+  + actual - expected
+  ... Skipped lines
+  
+  + `{"type":"table","name":"clean_revision","sql":"CREATE TABLE clean_revision (\\n        id               INTEGER PRIMARY KEY AUTOINCREMENT,\\n        raw_id           INTEGER NOT NULL REFERENCES raw_revision(id),\\n        transform_version TEXT   NOT NULL,\\n        unit_std         TEXT    NOT NULL,\\n        payload_std      TEXT    NOT NULL,\\n        business_checks  TEXT    NOT NULL DEFAULT '{}',\\n        isolated         INTEGER NOT NULL DEFAULT 0 CHECK (isolated IN (0, 1)),\\n        isolation_reason TEXT\\n      )"}\n` +
+  +   `{"type":"table","name":"conflict","sql":"CREATE TABLE conflict (\\n        id            INTEGER PRIMARY KEY AUTOINCREMENT,\\n        domain        TEXT    NOT NULL,\\n        instrument_id TEXT    NOT NULL,\\n        event_at      TEXT    NOT NULL,\\n        candidates    TEXT    NOT NULL,\\n        tolerance     TEXT    NOT NULL,\\n        delta         TEXT,\\n        status        TEXT    NOT NULL DEFAULT 'open'\\n                      CHECK (status IN ('open', 'resolved', 'waived')),\\n        resolution    TEXT,\\n        created_at    TEXT    NOT NULL,\\n        resolved_at   TEXT\\n      )"}\n` +
+  +   '{"type":"table","name":"cost_rule","sql":"CREATE TABLE cost_rule (\\n        id               INTEGER PRIMARY KEY AUTOINCREMENT,\\n        provider         TEXT    NOT NULL,\\n        commission_rate  REAL    NOT NULL,\\n        min_commission   REAL    NOT NULL DEFAULT 0,\\n        stamp_tax_rate   REAL    NOT NULL DEFAULT 0,\\n        slippage_rate    REAL    NOT NULL,\\n        etf_first_lot    INTEGER NOT NULL DEFAULT 200,\\n        stock_first_lot  INTEGER NOT NULL DEFAULT 200,\\n        created_at       TEXT    NOT NULL\\n      )"}\n' +
+  +   `{"type":"trigger","name":"cost_rule_no_delete","sql":"CREATE TRIGGER cost_rule_no_delete\\n        BEFORE DELETE ON cost_rule\\n      BEGIN\\n        SELECT RAISE(ABORT, 'append-only: cost_rule 行不可 DELETE');\\n      END"}\n` +
+  +   `{"type":"trigger","name":"cost_rule_no_update","sql":"CREATE TRIGGER cost_rule_no_update\\n        BEFORE UPDATE ON cost_rule\\n      BEGIN\\n        SELECT RAISE(ABORT, 'append-only: cost_rule 行不可 UPDATE（调参=INSERT 新版本行）');\\n      END"}\n` +
+  +   `{"type":"table","name":"decision","sql":"CREATE TABLE \\"decision\\" (\\n        id            INTEGER PRIMARY KEY AUTOINCREMENT,\\n        signal_id     INTEGER REFERENCES signal_event(id),\\n        policy_id     TEXT    NOT NULL,\\n        validation_id TEXT,\\n        risk_flags    TEXT    NOT NULL DEFAULT '[]',\\n        allowed       INTEGER NOT NULL CHECK (allowed IN (0, 1)),\\n        reasons       TEXT    NOT NULL DEFAULT '[]',\\n        exit_pending  INTEGER NOT NULL DEFAULT 0 CHECK (exit_pending IN (0, 1)),\\n        decided_at    TEXT    NOT NULL,\\n        trace_id      TEXT,\\n        source        TEXT\\n      )"}\n` +
+  +   '{"type":"table","name":"equity","sql":"CREATE TABLE equity (\\n        id       INTEGER PRIMARY KEY AUTOINCREMENT,\\n        run_id   INTEGER NOT NULL REFERENCES run(id),\\n        day      TEXT    NOT NULL,\\n        equity   REAL    NOT NULL,\\n        UNIQUE (run_id, day)\\n      )"}\n' +
+  +   `{"type":"table","name":"event_ledger","sql":"CREATE TABLE event_ledger (\\n        id                INTEGER PRIMARY KEY AUTOINCREMENT,\\n        instrument_id     TEXT    NOT NULL,\\n        event_type        TEXT    NOT NULL\\n                          CHECK (event_type IN ('split', 'dividend', 'announcement', 'correction')),\\n        event_date        TEXT    NOT NULL,\\n        split_ratio       TEXT,\\n        dividend_per_unit TEXT,\\n        published_at      TEXT    NOT NULL,\\n        ingested_at       TEXT    NOT NULL,\\n        source_raw_id     INTEGER REFERENCES raw_revision(id),\\n        source_provider   TEXT,\\n        confidence        TEXT    NOT NULL DEFAULT 'pending'\\n                          CHECK (confidence IN ('confirmed', 'pending', 'suspected')),\\n        notes             TEXT\\n      )"}\n` +
+  +   `{"type":"table","name":"exit_obligation","sql":"CREATE TABLE exit_obligation (\\n        id                   INTEGER PRIMARY KEY AUTOINCREMENT,\\n        signal_id            INTEGER REFERENCES signal_event(id),\\n        strategy_revision_id INTEGER NOT NULL REFERENCES strategy_revision(id),\\n        job_id               INTEGER REFERENCES job(id),\\n        code                 TEXT    NOT NULL,\\n        strategy             TEXT    NOT NULL,\\n        status               TEXT    NOT NULL DEFAULT 'pending'\\n                             CHECK (status IN ('pending', 'done', 'cancelled')),\\n        reason               TEXT,\\n        created_at           TEXT    NOT NULL,\\n        resolved_at          TEXT\\n      )"}\n` +
+  +   `{"type":"table","name":"fill_event","sql":"CREATE TABLE fill_event (\\n        id            INTEGER PRIMARY KEY AUTOINCREMENT,\\n        run_id        INTEGER NOT NULL REFERENCES run(id),\\n        seq           INTEGER NOT NULL CHECK (seq >= 0),\\n        trade_date    TEXT    NOT NULL,\\n        action        TEXT    NOT NULL CHECK (action IN ('buy', 'sell')),\\n        shares        INTEGER NOT NULL CHECK (shares >= 0),\\n        price         REAL    NOT NULL CHECK (price >= 0),\\n        fee           REAL    NOT NULL DEFAULT 0 CHECK (fee >= 0),\\n        cash_after    REAL,\\n        reject_reason TEXT,\\n        reason        TEXT,\\n        created_at    TEXT    NOT NULL,\\n        UNIQUE (run_id, seq)\\n      )"}\n` +
+  +   '{"type":"index","name":"idx_clean_revision_isolated","sql":"CREATE INDEX idx_clean_revision_isolated\\n        ON clean_revision (isolated)"}\n' +
+  - '{"type":"index","name":"idx_clean_revision_isolated","sql":"CREATE INDEX idx_clean_revision_isolated\\n        ON clean_revision (isolated)"}\n' +
+      '{"type":"index","name":"idx_clean_revision_raw","sql":"CREATE INDEX idx_clean_revision_raw\\n        ON clean_revision (raw_id)"}\n' +
+      '{"type":"index","name":"idx_conflict_open","sql":"CREATE INDEX idx_conflict_open\\n        ON conflict (status, domain, instrument_id, event_at)"}\n' +
+      '{"type":"index","name":"idx_decision_pending","sql":"CREATE INDEX idx_decision_pending ON decision (allowed, exit_pending, decided_at)"}\n' +
+      '{"type":"index","name":"idx_decision_signal","sql":"CREATE INDEX idx_decision_signal ON decision (signal_id)"}\n' +
+      '{"type":"index","name":"idx_decision_source","sql":"CREATE INDEX idx_decision_source ON decision (source, decided_at)"}\n' +
+  ...
+      '{"type":"index","name":"idx_signal_tracker_date","sql":"CREATE INDEX idx_signal_tracker_date ON signal_tracker (signal_date DESC)"}\n' +
+  +   '{"type":"index","name":"idx_signal_tracker_revision","sql":"CREATE INDEX idx_signal_tracker_revi'... 19227 more characters
+  -   '{"type":"index","name":"idx_signal_tracker_revision","sql":"CREATE INDEX idx_signal_tracker_revision ON signal_tracker (revision_id)"}\n' +
+  -   '{"type":"index","name":"idx_signal_tracker_status","sql":"CREATE INDEX idx_signal_tracker_status ON signal_tracker (status)"}\n' +
+  -   '{"type":"index","name":"idx_snapshot_as_of","sql":"CREATE INDEX idx_snapshot_as_of ON snapshot (as_of, decision_at)"}\n' +
+  -   '{"type":"index","name":"idx_snapshot_gap_snapshot","sql":"CREATE INDEX idx_snapshot_gap_snapshot\\n        ON snapshot_gap (snapshot_id, domain)"}\n' +
+  -   '{"type":"index","name":"idx_snapshot_item_clean","sql":"CREATE INDEX idx_snapshot_item_clean\\n        ON snapshot_item (clean_revision_id)"}\n' +
+  -   '{"type":"index","name":"idx_snapshot_item_snapshot","sql":"CREATE INDEX idx_snapshot_item_snapshot\\n        ON snapshot_item (snapshot_id, domain, instrument_id)"}\n' +
+  -   '{"type":"index","name":"idx_source_check_log_source","sql":"CREATE INDEX idx_source_check_log_source\\n        ON source_check_log (source_id, checked_at DESC)"}\n' +
+  -   '{"type":"index","name":"idx_source_registry_family","sql":"CREATE INDEX idx_source_registry_family\\n        ON source_registry (upstream_family, domain)"}\n' +
+  -   '{"type":"index","name":"idx_source_registry_status","sql":"CREATE INDEX idx_source_registry_status\\n        ON source_registry (status, purpose)"}\n' +
+  -   '{"type":"index","name":"idx_strategy_revision_legacy_unique","sql":"CREATE UNIQUE INDEX idx_strategy_revision_legacy_unique\\n        ON strategy_revision (name) WHERE legacy = 1"}\n' +
+  -   '{"type":"index","name":"idx_strategy_revision_strategy","sql":"CREATE INDEX idx_strategy_revision_strategy\\n        ON strategy_revision (name)"}\n' +
+  -   `{"type":"table","name":"clean_revision","sql":"CREATE TABLE clean_revision (\\n        id               INTEGER PRIMARY KEY AUTOINCREMENT,\\n        raw_id           INTEGER NOT NULL REFERENCES raw_revision(id),\\n        transform_version TEXT   NOT NULL,\\n        unit_std         TEXT    NOT NULL,\\n        payload_std      TEXT    NOT NULL,\\n        business_checks  TEXT    NOT NULL DEFAULT '{}',\\n        isolated         INTEGER NOT NULL DEFAULT 0 CHECK (isolated IN (0, 1)),\\n        isolation_reason TEXT\\n      )"}\n` +
+  -   `{"type":"table","name":"conflict","sql":"CREATE TABLE conflict (\\n        id            INTEGER PRIMARY KEY AUTOINCREMENT,\\n        domain        TEXT    NOT NULL,\\n        instrument_id TEXT    NOT NULL,\\n        event_at      TEXT    NOT NULL,\\n        candidates    TEXT    NOT NULL,\\n        tolerance     TEXT    NOT NULL,\\n        delta         TEXT,\\n        status        TEXT    NOT NULL DEFAULT 'open'\\n                      CHECK (status IN ('open', 'resolved', 'waived')),\\n        resolution    TEXT,\\n        created_at    TEXT    NOT NULL,\\n        resolved_at   TEXT\\n      )"}\n` +
+  -   '{"type":"table","name":"cost_rule","sql":"CREATE TABLE cost_rule (\\n        id               INTEGER PRIMARY KEY AUTOINCREMENT,\\n        provider         TEXT    NOT NULL,\\n        commission_rate  REAL    NOT NULL,\\n        min_commission   REAL    NOT NULL DEFAULT 0,\\n        stamp_tax_rate   REAL    NOT NULL DEFAULT 0,\\n        slippage_rate    REAL    NOT NULL,\\n        etf_first_lot    INTEGER NOT NULL DEFAULT 200,\\n        stock_first_lot  INTEGER NOT NULL DEFAULT 200,\\n        created_at       TEXT    NOT NULL\\n      )"}\n' +
+  -   `{"type":"table","name":"decision","sql":"CREATE TABLE \\"decision\\" (\\n        id            INTEGER PRIMARY KEY AUTOINCREMENT,\\n        signal_id     INTEGER REFERENCES signal_event(id),\\n        policy_id     TEXT    NOT NULL,\\n        validation_id TEXT,\\n        risk_flags    TEXT    NOT NULL DEFAULT '[]',\\n        allowed       INTEGER NOT NULL CHECK (allowed IN (0, 1)),\\n        reasons       TEXT    NOT NULL DEFAULT '[]',\\n        exit_pending  INTEGER NOT NULL DEFAULT 0 CHECK (exit_pending IN (0, 1)),\\n        decided_at    TEXT    NOT NULL,\\n        trace_id      TEXT,\\n        source        TEXT\\n      )"}\n` +
+  -   '{"type":"table","name":"equity","sql":"CREATE TABLE equity (\\n        id       INTEGER PRIMARY KEY AUTOINCREMENT,\\n        run_id   INTEGER NOT NULL REFERENCES run(id),\\n        day      TEXT    NOT NULL,\\n        equity   REAL    NOT NULL,\\n        UNIQUE (run_id, day)\\n      )"}\n' +
+  -   `{"type":"table","name":"event_ledger","sql":"CREATE TABLE event_ledger (\\n        id                INTEGER PRIMARY KEY AUTOINCREMENT,\\n        instrument_id     TEXT    NOT NULL,\\n        event_type        TEXT    NOT NULL\\n                          CHECK (event_type IN ('split', 'dividend', 'announcement', 'correction')),\\n        event_date        TEXT    NOT NULL,\\n        split_ratio       TEXT,\\n        dividend_per_unit TEXT,\\n        published_at      TEXT    NOT NULL,\\n        ingested_at       TEXT    NOT NULL,\\n        source_raw_id     INTEGER REFERENCES raw_revision(id),\\n        source_provider   TEXT,\\n        confidence        TEXT    NOT NULL DEFAULT 'pending'\\n                          CHECK (confidence IN ('confirmed', 'pending', 'suspected')),\\n        notes             TEXT\\n      )"}\n` +
+  -   '{"type":"table","name":"exit_obligation","sql":"CREATE TABLE exit_obligation (\\n        id                   INTEGER PRIMARY KEY AUTOINCREMENT,\\n        signal_id            INTEGER REFERENCES signal_event(id),\\n        strategy_revision_id INTEGER NOT NULL REFERENCES strategy_revision(id),\\n        job_id               INTEGER REFERENCES job(id),\\n        code        '... 17993 more characters
+  
+      at TestContext.<anonymous> (/Users/minkey/智能体工作空间/orca-Lianghua/tests/migration-v17.test.ts:319:12)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19)
+      at Test.run (node:internal/test_runner/test:1512:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: `{"type":"table","name":"clean_revision","sql":"CREATE TABLE clean_revision (\\n        id               INTEGER PRIMARY KEY AUTOINCREMENT,\\n        raw_id           INTEGER NOT NULL REFERENCES raw_revision(id),\\n        transform_version TEXT   NOT NULL,\\n        unit_std         TEXT    NOT NULL,\\n        payload_std      TEXT    NOT NULL,\\n        business_checks  TEXT    NOT NULL DEFAULT '{}',\\n        isolated         INTEGER NOT NULL DEFAULT 0 CHECK (isolated IN (0, 1)),\\n        isolation_reason TEXT\\n      )"}\n{"type":"table","name":"conflict","sql":"CREATE TABLE conflict (\\n        id            INTEGER PRIMARY KEY AUTOINCREMENT,\\n        domain        TEXT    NOT NULL,\\n        instrument_id TEXT    NOT NULL,\\n        event_at      TEXT    NOT NULL,\\n        candidates    TEXT    NOT NULL,\\n        tolerance     TEXT    NOT NULL,\\n        delta         TEXT,\\n        status        TEXT    NOT NULL DEFAULT 'open'\\n                      CHECK (status IN ('open', 'resolved', 'waived')),\\n        resolution    TEXT,\\n        created_at    TEXT    NOT NULL,\\n        resolved_at   TEXT\\n      )"}\n{"type":"table","name":"cost_rule","sql":"CREATE TABLE cost_rule (\\n        id               INTEGER PRIMARY KEY AUTOINCREMENT,\\n        provider         TEXT    NOT NULL,\\n        commission_rate  REAL    NOT NULL,\\n        min_commission   REAL    NOT NULL DEFAULT 0,\\n        stamp_tax_rate   REAL    NOT NULL DEFAULT 0,\\n        slippage_rate    REAL    NOT NULL,\\n        etf_first_lot    INTEGER NOT NULL DEFAULT 200,\\n        stock_first_lot  INTEGER NOT NULL DEFAULT 200,\\n        created_at       TEXT    NOT NULL\\n      )"}\n{"type":"trigger","name":"cost_rule_no_delete","sql":"CREATE TRIGGER cost_rule_no_delete\\n        BEFORE DELETE ON cost_rule\\n      BEGIN\\n        SELECT RAISE(ABORT, 'append-only: cost_rule 行不可 DELETE');\\n      END"}\n{"type":"trigger","name":"cost_rule_no_update","sql":"CREATE TRIGGER cost_rule_no_update\\n        BEFORE UPDATE ON cost_rule\\n      BEGIN\\n        SELECT RAISE(ABORT, 'append-only: cost_rule 行不可 UPDATE（调参=INSERT 新版本行）');\\n      END"}\n{"type":"table","name":"decision","sql":"CREATE TABLE \\"decision\\" (\\n        id            INTEGER PRIMARY KEY AUTOINCREMENT,\\n        signal_id     INTEGER REFERENCES signal_event(id),\\n        policy_id     TEXT    NOT NULL,\\n        validation_id TEXT,\\n        risk_flags    TEXT    NOT NULL DEFAULT '[]',\\n        allowed       INTEGER NOT NULL CHECK (allowed IN (0, 1)),\\n        reasons       TEXT    NOT NULL DEFAULT '[]',\\n        exit_pending  INTEGER NOT NULL DEFAULT 0 CHECK (exit_pending IN (0, 1)),\\n        decided_at    TEXT    NOT NULL,\\n        trace_id      TEXT,\\n        source        TEXT\\n      )"}\n{"type":"table","name":"equity","sql":"CREATE TABLE equity (\\n        id       INTEGER PRIMARY KEY AUTOINCREMENT,\\n        run_id   INTEGER NOT NULL REFERENCES run(id),\\n        day      TEXT    NOT NULL,\\n        equity   REAL    NOT NULL,\\n        UNIQUE (run_id, day)\\n      )"}\n{"type":"table","name":"event_ledger","sql":"CREATE TABLE event_ledger (\\n        id                INTEGER PRIMARY KEY AUTOINCREMENT,\\n        instrument_id     TEXT    NOT NULL,\\n        event_type        TEXT    NOT NULL\\n                          CHECK (event_type IN ('split', 'dividend', 'announcement', 'correction')),\\n        event_date        TEXT    NOT NULL,\\n        split_ratio       TEXT,\\n        dividend_per_unit TEXT,\\n        published_at      TEXT    NOT NULL,\\n        ingested_at       TEXT    NOT NULL,\\n        source_raw_id     INTEGER REFERENCES raw_revision(id),\\n        source_provider   TEXT,\\n        confidence        TEXT    NOT NULL DEFAULT 'pending'\\n                          CHECK (confidence IN ('confirmed', 'pending', 'suspected')),\\n        notes             TEXT\\n      )"}\n{"type":"table","name":"exit_obligation","sql":"CREATE TABLE exit_obligation (\\n        id                   INTEGER PRIMARY KEY AUTOINCREMENT,\\n        signal_id            INTEGER REFERENCES signal_event(id),\\n        strategy_revision_id INTEGER NOT NULL REFERENCES strategy_revision(id),\\n        job_id               INTEGER REFERENCES job(id),\\n        code                 TEXT    NOT NULL,\\n        strategy             TEXT    NOT NULL,\\n        status               TEXT    NOT NULL DEFAULT 'pending'\\n                             CHECK (status IN ('pending', 'done', 'cancelled')),\\n        reason               TEXT,\\n        created_at           TEXT    NOT NULL,\\n        resolved_at          TEXT\\n      )"}\n{"type":"table","name":"fill_event","sql":"CREATE TABLE fill_event (\\n        id            INTEGER PRIMARY KEY AUTOINCREMENT,\\n        run_id        INTEGER NOT NULL REFERENCES run(id),\\n        seq           INTEGER NOT NULL CHECK (seq >= 0),\\n        trade_date    TEXT    NOT NULL,\\n        action        TEXT    NOT NULL CHECK (action IN ('buy', 'sell')),\\n        shares        INTEGER NOT NULL CHECK (shares >= 0),\\n        price         REAL    NOT NULL CHECK (price >= 0),\\n        fee           REAL    NOT NULL DEFAULT 0 CHECK (fee >= 0),\\n        cash_after    REAL,\\n        reject_reason TEXT,\\n        reason        TEXT,\\n        created_at    TEXT    NOT NULL,\\n        UNIQUE (run_id, seq)\\n      )"}\n{"type":"index","name":"idx_clean_revision_isolated","sql":"CREATE INDEX idx_clean_revision_isolated\\n        ON clean_revision (isolated)"}\n{"type":"index","name":"idx_clean_revision_raw","sql":"CREATE INDEX idx_clean_revision_raw\\n        ON clean_revision (raw_id)"}\n{"type":"index","name":"idx_conflict_open","sql":"CREATE INDEX idx_conflict_open\\n        ON conflict (status, domain, instrument_id, event_at)"}\n{"type":"index","name":"idx_decision_pending","sql":"CREATE INDEX idx_decision_pending ON decision (allowed, exit_pending, decided_at)"}\n{"type":"index","name":"idx_decision_signal","sql":"CREATE INDEX idx_decision_signal ON decision (signal_id)"}\n{"type":"index","name":"idx_decision_source","sql":"CREATE INDEX idx_decision_source ON decision (source, decided_at)"}\n{"type":"index","name":"idx_equity_run","sql":"CREATE INDEX idx_equity_run ON equity (run_id, day)"}\n{"type":"index","name":"idx_event_ledger_confidence","sql":"CREATE INDEX idx_event_ledger_confidence\\n        ON event_ledger (confidence)"}\n{"type":"index","name":"idx_event_ledger_instrument","sql":"CREATE INDEX idx_event_ledger_instrument\\n        ON event_ledger (instrument_id, event_date)"}\n{"type":"index","name":"idx_exit_obligation_revision","sql":"CREATE INDEX idx_exit_obligation_revision\\n        ON exit_obligation (strategy_revision_id)"}\n{"type":"index","name":"idx_exit_obligation_status","sql":"CREATE INDEX idx_exit_obligation_status\\n        ON exit_obligation (status)"}\n{"type":"index","name":"idx_fill_event_run","sql":"CREATE INDEX idx_fill_event_run ON fill_event (run_id, seq)"}\n{"type":"index","name":"idx_job_market_date","sql":"CREATE INDEX idx_job_market_date ON job (market_date DESC)"}\n{"type":"index","name":"idx_job_parent","sql":"CREATE INDEX idx_job_parent ON job (parent_job_id)"}\n{"type":"index","name":"idx_job_state","sql":"CREATE INDEX idx_job_state ON job (state)"}\n{"type":"index","name":"idx_kline_day_date","sql":"CREATE INDEX idx_kline_day_date ON kline_day (code, date DESC)"}\n{"type":"index","name":"idx_observation_active_unique","sql":"CREATE UNIQUE INDEX idx_observation_active_unique\\n        ON observation (instrument_id, condition_digest) WHERE status = 'active'"}\n{"type":"index","name":"idx_observation_condition_digest","sql":"CREATE INDEX idx_observation_condition_digest\\n        ON observation (instrument_id, condition_digest)"}\n{"type":"index","name":"idx_observation_expires","sql":"CREATE INDEX idx_observation_expires\\n        ON observation (expires_at)"}\n{"type":"index","name":"idx_observation_instrument","sql":"CREATE INDEX idx_observation_instrument\\n        ON observation (instrument_id, status)"}\n{"type":"index","name":"idx_outbox_status","sql":"CREATE INDEX idx_outbox_status ON outbox (status, created_at)"}\n{"type":"index","name":"idx_preferences_user_key","sql":"CREATE INDEX idx_preferences_user_key\\n        ON preferences (user_key, pref_key)"}\n{"type":"index","name":"idx_push_messages_date","sql":"CREATE INDEX idx_push_messages_date ON push_messages (date DESC)"}\n{"type":"index","name":"idx_push_messages_read","sql":"CREATE INDEX idx_push_messages_read ON push_messages (read)"}\n{"type":"index","name":"idx_raw_revision_event_at","sql":"CREATE INDEX idx_raw_revision_event_at\\n        ON raw_revision (domain, event_at)"}\n{"type":"index","name":"idx_raw_revision_source_instrument","sql":"CREATE INDEX idx_raw_revision_source_instrument\\n        ON raw_revision (source_id, instrument_id, domain, event_at)"}\n{"type":"index","name":"idx_run_engine","sql":"CREATE INDEX idx_run_engine ON run (engine_id, created_at)"}\n{"type":"index","name":"idx_run_revision","sql":"CREATE INDEX idx_run_revision ON run (revision_id)"}\n{"type":"index","name":"idx_run_snapshot","sql":"CREATE INDEX idx_run_snapshot ON run (snapshot_id)"}\n{"type":"index","name":"idx_scan_results_date_strategy","sql":"CREATE INDEX idx_scan_results_date_strategy\\n        ON scan_results (date, strategy)"}\n{"type":"index","name":"idx_signal_event_job_pair","sql":"CREATE INDEX idx_signal_event_job_pair\\n        ON signal_event (job_id, code, strategy)"}\n{"type":"index","name":"idx_signal_event_job_type","sql":"CREATE INDEX idx_signal_event_job_type\\n        ON signal_event (job_id, event_type)"}\n{"type":"index","name":"idx_signal_event_revision","sql":"CREATE INDEX idx_signal_event_revision\\n        ON signal_event (revision_id)"}\n{"type":"index","name":"idx_signal_tracker_batch","sql":"CREATE INDEX idx_signal_tracker_batch ON signal_tracker (batch_job_id)"}\n{"type":"index","name":"idx_signal_tracker_date","sql":"CREATE INDEX idx_signal_tracker_date ON signal_tracker (signal_date DESC)"}\n{"type":"index","name":"idx_signal_tracker_revision","sql":"CREATE INDEX idx_signal_tracker_revi`... 19227 more characters,
+    expected: `{"type":"index","name":"idx_clean_revision_isolated","sql":"CREATE INDEX idx_clean_revision_isolated\\n        ON clean_revision (isolated)"}\n{"type":"index","name":"idx_clean_revision_raw","sql":"CREATE INDEX idx_clean_revision_raw\\n        ON clean_revision (raw_id)"}\n{"type":"index","name":"idx_conflict_open","sql":"CREATE INDEX idx_conflict_open\\n        ON conflict (status, domain, instrument_id, event_at)"}\n{"type":"index","name":"idx_decision_pending","sql":"CREATE INDEX idx_decision_pending ON decision (allowed, exit_pending, decided_at)"}\n{"type":"index","name":"idx_decision_signal","sql":"CREATE INDEX idx_decision_signal ON decision (signal_id)"}\n{"type":"index","name":"idx_decision_source","sql":"CREATE INDEX idx_decision_source ON decision (source, decided_at)"}\n{"type":"index","name":"idx_equity_run","sql":"CREATE INDEX idx_equity_run ON equity (run_id, day)"}\n{"type":"index","name":"idx_event_ledger_confidence","sql":"CREATE INDEX idx_event_ledger_confidence\\n        ON event_ledger (confidence)"}\n{"type":"index","name":"idx_event_ledger_instrument","sql":"CREATE INDEX idx_event_ledger_instrument\\n        ON event_ledger (instrument_id, event_date)"}\n{"type":"index","name":"idx_exit_obligation_revision","sql":"CREATE INDEX idx_exit_obligation_revision\\n        ON exit_obligation (strategy_revision_id)"}\n{"type":"index","name":"idx_exit_obligation_status","sql":"CREATE INDEX idx_exit_obligation_status\\n        ON exit_obligation (status)"}\n{"type":"index","name":"idx_fill_event_run","sql":"CREATE INDEX idx_fill_event_run ON fill_event (run_id, seq)"}\n{"type":"index","name":"idx_job_market_date","sql":"CREATE INDEX idx_job_market_date ON job (market_date DESC)"}\n{"type":"index","name":"idx_job_parent","sql":"CREATE INDEX idx_job_parent ON job (parent_job_id)"}\n{"type":"index","name":"idx_job_state","sql":"CREATE INDEX idx_job_state ON job (state)"}\n{"type":"index","name":"idx_kline_day_date","sql":"CREATE INDEX idx_kline_day_date ON kline_day (code, date DESC)"}\n{"type":"index","name":"idx_observation_active_unique","sql":"CREATE UNIQUE INDEX idx_observation_active_unique\\n        ON observation (instrument_id, condition_digest) WHERE status = 'active'"}\n{"type":"index","name":"idx_observation_condition_digest","sql":"CREATE INDEX idx_observation_condition_digest\\n        ON observation (instrument_id, condition_digest)"}\n{"type":"index","name":"idx_observation_expires","sql":"CREATE INDEX idx_observation_expires\\n        ON observation (expires_at)"}\n{"type":"index","name":"idx_observation_instrument","sql":"CREATE INDEX idx_observation_instrument\\n        ON observation (instrument_id, status)"}\n{"type":"index","name":"idx_outbox_status","sql":"CREATE INDEX idx_outbox_status ON outbox (status, created_at)"}\n{"type":"index","name":"idx_preferences_user_key","sql":"CREATE INDEX idx_preferences_user_key\\n        ON preferences (user_key, pref_key)"}\n{"type":"index","name":"idx_push_messages_date","sql":"CREATE INDEX idx_push_messages_date ON push_messages (date DESC)"}\n{"type":"index","name":"idx_push_messages_read","sql":"CREATE INDEX idx_push_messages_read ON push_messages (read)"}\n{"type":"index","name":"idx_raw_revision_event_at","sql":"CREATE INDEX idx_raw_revision_event_at\\n        ON raw_revision (domain, event_at)"}\n{"type":"index","name":"idx_raw_revision_source_instrument","sql":"CREATE INDEX idx_raw_revision_source_instrument\\n        ON raw_revision (source_id, instrument_id, domain, event_at)"}\n{"type":"index","name":"idx_run_engine","sql":"CREATE INDEX idx_run_engine ON run (engine_id, created_at)"}\n{"type":"index","name":"idx_run_revision","sql":"CREATE INDEX idx_run_revision ON run (revision_id)"}\n{"type":"index","name":"idx_run_snapshot","sql":"CREATE INDEX idx_run_snapshot ON run (snapshot_id)"}\n{"type":"index","name":"idx_scan_results_date_strategy","sql":"CREATE INDEX idx_scan_results_date_strategy\\n        ON scan_results (date, strategy)"}\n{"type":"index","name":"idx_signal_event_job_pair","sql":"CREATE INDEX idx_signal_event_job_pair\\n        ON signal_event (job_id, code, strategy)"}\n{"type":"index","name":"idx_signal_event_job_type","sql":"CREATE INDEX idx_signal_event_job_type\\n        ON signal_event (job_id, event_type)"}\n{"type":"index","name":"idx_signal_event_revision","sql":"CREATE INDEX idx_signal_event_revision\\n        ON signal_event (revision_id)"}\n{"type":"index","name":"idx_signal_tracker_batch","sql":"CREATE INDEX idx_signal_tracker_batch ON signal_tracker (batch_job_id)"}\n{"type":"index","name":"idx_signal_tracker_date","sql":"CREATE INDEX idx_signal_tracker_date ON signal_tracker (signal_date DESC)"}\n{"type":"index","name":"idx_signal_tracker_revision","sql":"CREATE INDEX idx_signal_tracker_revision ON signal_tracker (revision_id)"}\n{"type":"index","name":"idx_signal_tracker_status","sql":"CREATE INDEX idx_signal_tracker_status ON signal_tracker (status)"}\n{"type":"index","name":"idx_snapshot_as_of","sql":"CREATE INDEX idx_snapshot_as_of ON snapshot (as_of, decision_at)"}\n{"type":"index","name":"idx_snapshot_gap_snapshot","sql":"CREATE INDEX idx_snapshot_gap_snapshot\\n        ON snapshot_gap (snapshot_id, domain)"}\n{"type":"index","name":"idx_snapshot_item_clean","sql":"CREATE INDEX idx_snapshot_item_clean\\n        ON snapshot_item (clean_revision_id)"}\n{"type":"index","name":"idx_snapshot_item_snapshot","sql":"CREATE INDEX idx_snapshot_item_snapshot\\n        ON snapshot_item (snapshot_id, domain, instrument_id)"}\n{"type":"index","name":"idx_source_check_log_source","sql":"CREATE INDEX idx_source_check_log_source\\n        ON source_check_log (source_id, checked_at DESC)"}\n{"type":"index","name":"idx_source_registry_family","sql":"CREATE INDEX idx_source_registry_family\\n        ON source_registry (upstream_family, domain)"}\n{"type":"index","name":"idx_source_registry_status","sql":"CREATE INDEX idx_source_registry_status\\n        ON source_registry (status, purpose)"}\n{"type":"index","name":"idx_strategy_revision_legacy_unique","sql":"CREATE UNIQUE INDEX idx_strategy_revision_legacy_unique\\n        ON strategy_revision (name) WHERE legacy = 1"}\n{"type":"index","name":"idx_strategy_revision_strategy","sql":"CREATE INDEX idx_strategy_revision_strategy\\n        ON strategy_revision (name)"}\n{"type":"table","name":"clean_revision","sql":"CREATE TABLE clean_revision (\\n        id               INTEGER PRIMARY KEY AUTOINCREMENT,\\n        raw_id           INTEGER NOT NULL REFERENCES raw_revision(id),\\n        transform_version TEXT   NOT NULL,\\n        unit_std         TEXT    NOT NULL,\\n        payload_std      TEXT    NOT NULL,\\n        business_checks  TEXT    NOT NULL DEFAULT '{}',\\n        isolated         INTEGER NOT NULL DEFAULT 0 CHECK (isolated IN (0, 1)),\\n        isolation_reason TEXT\\n      )"}\n{"type":"table","name":"conflict","sql":"CREATE TABLE conflict (\\n        id            INTEGER PRIMARY KEY AUTOINCREMENT,\\n        domain        TEXT    NOT NULL,\\n        instrument_id TEXT    NOT NULL,\\n        event_at      TEXT    NOT NULL,\\n        candidates    TEXT    NOT NULL,\\n        tolerance     TEXT    NOT NULL,\\n        delta         TEXT,\\n        status        TEXT    NOT NULL DEFAULT 'open'\\n                      CHECK (status IN ('open', 'resolved', 'waived')),\\n        resolution    TEXT,\\n        created_at    TEXT    NOT NULL,\\n        resolved_at   TEXT\\n      )"}\n{"type":"table","name":"cost_rule","sql":"CREATE TABLE cost_rule (\\n        id               INTEGER PRIMARY KEY AUTOINCREMENT,\\n        provider         TEXT    NOT NULL,\\n        commission_rate  REAL    NOT NULL,\\n        min_commission   REAL    NOT NULL DEFAULT 0,\\n        stamp_tax_rate   REAL    NOT NULL DEFAULT 0,\\n        slippage_rate    REAL    NOT NULL,\\n        etf_first_lot    INTEGER NOT NULL DEFAULT 200,\\n        stock_first_lot  INTEGER NOT NULL DEFAULT 200,\\n        created_at       TEXT    NOT NULL\\n      )"}\n{"type":"table","name":"decision","sql":"CREATE TABLE \\"decision\\" (\\n        id            INTEGER PRIMARY KEY AUTOINCREMENT,\\n        signal_id     INTEGER REFERENCES signal_event(id),\\n        policy_id     TEXT    NOT NULL,\\n        validation_id TEXT,\\n        risk_flags    TEXT    NOT NULL DEFAULT '[]',\\n        allowed       INTEGER NOT NULL CHECK (allowed IN (0, 1)),\\n        reasons       TEXT    NOT NULL DEFAULT '[]',\\n        exit_pending  INTEGER NOT NULL DEFAULT 0 CHECK (exit_pending IN (0, 1)),\\n        decided_at    TEXT    NOT NULL,\\n        trace_id      TEXT,\\n        source        TEXT\\n      )"}\n{"type":"table","name":"equity","sql":"CREATE TABLE equity (\\n        id       INTEGER PRIMARY KEY AUTOINCREMENT,\\n        run_id   INTEGER NOT NULL REFERENCES run(id),\\n        day      TEXT    NOT NULL,\\n        equity   REAL    NOT NULL,\\n        UNIQUE (run_id, day)\\n      )"}\n{"type":"table","name":"event_ledger","sql":"CREATE TABLE event_ledger (\\n        id                INTEGER PRIMARY KEY AUTOINCREMENT,\\n        instrument_id     TEXT    NOT NULL,\\n        event_type        TEXT    NOT NULL\\n                          CHECK (event_type IN ('split', 'dividend', 'announcement', 'correction')),\\n        event_date        TEXT    NOT NULL,\\n        split_ratio       TEXT,\\n        dividend_per_unit TEXT,\\n        published_at      TEXT    NOT NULL,\\n        ingested_at       TEXT    NOT NULL,\\n        source_raw_id     INTEGER REFERENCES raw_revision(id),\\n        source_provider   TEXT,\\n        confidence        TEXT    NOT NULL DEFAULT 'pending'\\n                          CHECK (confidence IN ('confirmed', 'pending', 'suspected')),\\n        notes             TEXT\\n      )"}\n{"type":"table","name":"exit_obligation","sql":"CREATE TABLE exit_obligation (\\n        id                   INTEGER PRIMARY KEY AUTOINCREMENT,\\n        signal_id            INTEGER REFERENCES signal_event(id),\\n        strategy_revision_id INTEGER NOT NULL REFERENCES strategy_revision(id),\\n        job_id               INTEGER REFERENCES job(id),\\n        code        `... 17993 more characters,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }

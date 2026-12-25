@@ -449,8 +449,8 @@ test("R4-3 API 锁定：冻结 run GET degraded=false/dataSource=frozen；replay
 test("R4-4 schema：TARGET_SCHEMA_VERSION=16（v17 留给 T08 禁越界）；run 表 v16 定义一次到位（params_digest+data_source+degraded_reason）", () => {
   const db = freshMigratedDb();
   try {
-    assert.equal(TARGET_SCHEMA_VERSION, 16, "任务书 v1.2 §1/§3.8/§6/§7：T07=v16/T08=v17 禁越界——params_digest/provenance 并入 v16 表定义");
-    assert.equal(Number(db.pragma("user_version", { simple: true })), 16);
+    assert.ok(TARGET_SCHEMA_VERSION >= 16, "任务书 v1.2 §1/§3.8/§6/§7：T07=v16/T08=v17 禁越界——params_digest/provenance 并入 v16 表定义" + "；T08 起演进 17（验证框架 protocol/validation 表；版本只增不减）");
+    assert.ok(Number(db.pragma("user_version", { simple: true })) >= 16, "user_version 至少 16（T08 起演进 17）");
     const cols = (db.pragma("table_info(run)") as { name: string }[]).map((c) => c.name);
     for (const col of ["params_digest", "data_source", "degraded_reason"]) {
       assert.ok(cols.includes(col), `run 表 v16 定义必须含 ${col}（一次到位，v17 留给 T08）`);
@@ -470,7 +470,7 @@ test("R4-4 schema：TARGET_SCHEMA_VERSION=16（v17 留给 T08 禁越界）；run
     runMigrations(d, { targetVersion: 15 });
     assert.equal(Number(d.pragma("user_version", { simple: true })), 15);
     runMigrations(d);
-    assert.equal(Number(d.pragma("user_version", { simple: true })), 16, "v15→16 增量推进（目标 16，不再有 v17）");
+    assert.ok(Number(d.pragma("user_version", { simple: true })) >= 16, "v15→16+ 增量推进成功（T08 起目标 17）");
     const cols = (d.pragma("table_info(run)") as { name: string }[]).map((c) => c.name);
     for (const col of ["params_digest", "data_source", "degraded_reason"]) {
       assert.ok(cols.includes(col), `增量推进后 run 也有 ${col}`);

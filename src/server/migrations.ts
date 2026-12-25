@@ -14,7 +14,7 @@ import type Database from "better-sqlite3";
  */
 
 /** 当前 schema 目标版本（新增迁移时递增，并在 MIGRATIONS 追加对应步骤） */
-export const TARGET_SCHEMA_VERSION = 16;
+export const TARGET_SCHEMA_VERSION = 17;
 
 type MigrationStep = {
   version: number;
@@ -1223,8 +1223,119 @@ const v16: MigrationStep = {
   },
 };
 
+/**
+ * v17：W3 验证框架（S2-T08）——两表 + 看结果前冻结 D10 触发器（PM 强化口径）。
+ * - protocol：W3 协议冻结头（看结果前冻结）——四源引用齐备：
+ *   · version_tag：协议版本号（如 'w3-v1.0'）；
+ *   · pool_doc_ref：候选池文档 v1.0 引用；
+ *   · bucket_map_ref：W2.5 §4.1 桶映射唯一权威引用；
+ *   · universe_json_sha256：docs/quant/w3-universe.json 内容 SHA-256；
+ *   · protocol_doc_commit：协议文档 git commit（d3550ea）；
+ *   · windows_json/rounds_json/thresholds_json：窗口/回合/判定阈值 canonical JSON；
+ *   · frozen_at：冻结时刻。UNIQUE(version_tag)：同版本唯一冻结。
+ * - validation：验证账本（runIds JSON / protocol_id FK / status validated|insufficient /
+ *   metrics_json / reasons_json / digest canonical SHA-256）。
+ * - ★ 看结果前冻结（D10 + PM 复检强化 msg_cdeffe9171c8）：仅拒 UPDATE 可被
+ *   「DELETE 后重插」绕过——DB 级触发器 UPDATE 与 DELETE 均拒绝（RAISE ABORT，
+ *   四枚：两表 × UPDATE/DELETE）；破坏测试直接 SQL 三连（UPDATE 红/DELETE 红/
+ *   DROP 触发器后 DELETE 再重插同 id/同 version_tag 仍红）见 migration-v17.test.ts。
+ * 幂等：CREATE TABLE IF NOT EXISTS + IF NOT EXISTS 索引/触发器。
+ * 事务：本步骤由 runMigrations 统一包在事务内，最后推进 user_version 16→17；
+ * 中途失败整体回滚且不推进版本。v16 段（T07 交付物）零改动。
+ */
+const v17: MigrationStep = {
+  version: 17,
+  name: "w3-validation-framework-v17",
+  up: (d) => {
+    d.exec(`
+      -- 协议冻结头：四源引用；看结果前冻结（UPDATE/DELETE 双拒，DB 级）。
+      -- version_tag 由独立 UNIQUE 索引强制（不依赖触发器——PM 强化：DROP 触发器后
+      -- 「DELETE 后重插」同 version_tag 仍被索引拒绝；行级归档保护见下方 INSERT 守卫）。
+      CREATE TABLE IF NOT EXISTS protocol (
+        id                   INTEGER PRIMARY KEY AUTOINCREMENT,
+        version_tag          TEXT    NOT NULL,
+        pool_doc_ref         TEXT    NOT NULL,
+        bucket_map_ref       TEXT    NOT NULL,
+        universe_json_sha256 TEXT    NOT NULL,
+        protocol_doc_commit  TEXT    NOT NULL,
+        windows_json         TEXT    NOT NULL,
+        rounds_json          TEXT    NOT NULL,
+        thresholds_json      TEXT    NOT NULL,
+        frozen_at            TEXT    NOT NULL
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_protocol_version_tag ON protocol (version_tag);
+      -- 哨兵表：冻结标记独立于 protocol 行存续（PM 强化防「DELETE 后重插」绕过）
+      CREATE TABLE IF NOT EXISTS protocol_freeze_guard (
+        id        INTEGER PRIMARY KEY CHECK (id = 1),
+        frozen    INTEGER NOT NULL CHECK (frozen IN (0, 1)),
+        frozen_at TEXT
+      );
+      CREATE TRIGGER IF NOT EXISTS protocol_freeze_guard_no_update
+        BEFORE UPDATE ON protocol_freeze_guard
+      BEGIN
+        SELECT RAISE(ABORT, 'freeze: protocol_freeze_guard 不可 UPDATE');
+      END;
+      CREATE TRIGGER IF NOT EXISTS protocol_freeze_guard_no_delete
+        BEFORE DELETE ON protocol_freeze_guard
+      BEGIN
+        SELECT RAISE(ABORT, 'freeze: protocol_freeze_guard 不可 DELETE（防重置冻结哨兵）');
+      END;
+      -- PM 强化：防「DELETE 后重插」绕过——独立哨兵表 protocol_freeze_guard：
+      -- BEFORE INSERT 守卫从哨兵表读取「已冻结」标记（独立于 protocol 行存续，
+      -- DELETE protocol 行无法重置它）。首建行由应用层 ensureProtocol 在同一事务内
+      -- 置位哨兵+插入头行；此后任何 INSERT（含重插同 id/同 version_tag）一律拒绝。
+      -- 哨兵行本身 append-only（UPDATE/DELETE 双拒），且 id 恒 1（无第二行可插）。
+      CREATE TRIGGER IF NOT EXISTS protocol_no_reinsert
+        BEFORE INSERT ON protocol
+        WHEN (SELECT COALESCE(MAX(frozen), 0) FROM protocol_freeze_guard) = 1
+      BEGIN
+        SELECT RAISE(ABORT, 'freeze: protocol 已冻结，禁止再 INSERT（防「DELETE 后重插」绕过；新版本=v1.1 另行流程）');
+      END;
+
+      -- 验证账本：引用 protocol；append-only 冻结（UPDATE/DELETE 双拒，DB 级）
+      CREATE TABLE IF NOT EXISTS validation (
+        id           INTEGER PRIMARY KEY AUTOINCREMENT,
+        run_ids_json TEXT    NOT NULL,
+        protocol_id  INTEGER NOT NULL REFERENCES protocol(id),
+        status       TEXT    NOT NULL CHECK (status IN ('validated', 'insufficient')),
+        metrics_json TEXT,
+        reasons_json TEXT,
+        digest       TEXT,
+        created_at   TEXT    NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_validation_protocol ON validation (protocol_id);
+      CREATE INDEX IF NOT EXISTS idx_validation_status ON validation (status, created_at);
+
+      -- ★ 看结果前冻结（D10 + PM 强化）：UPDATE/DELETE 双拒 + INSERT 守卫防重插绕过。
+      -- 协议头行由应用层（validation.ts ensureProtocol）首次建行（表空时允许），
+      -- 建行后 BEFORE INSERT 守卫拒绝任何再插入；迁移只建表不种子 protocol 行。
+      -- 直接 SQL 三连破坏测试见 migration-v17.test.ts（UPDATE 红/DELETE 红/DELETE 后重插红）。
+      CREATE TRIGGER IF NOT EXISTS protocol_no_update
+        BEFORE UPDATE ON protocol
+      BEGIN
+        SELECT RAISE(ABORT, 'freeze: protocol 冻结行不可 UPDATE（看结果前冻结 D10；变更=出 v1.1 新版本行）');
+      END;
+      CREATE TRIGGER IF NOT EXISTS protocol_no_delete
+        BEFORE DELETE ON protocol
+      BEGIN
+        SELECT RAISE(ABORT, 'freeze: protocol 冻结行不可 DELETE（防「DELETE 后重插」绕过冻结）');
+      END;
+      CREATE TRIGGER IF NOT EXISTS validation_no_update
+        BEFORE UPDATE ON validation
+      BEGIN
+        SELECT RAISE(ABORT, 'freeze: validation 行不可 UPDATE（验证账本 append-only）');
+      END;
+      CREATE TRIGGER IF NOT EXISTS validation_no_delete
+        BEFORE DELETE ON validation
+      BEGIN
+        SELECT RAISE(ABORT, 'freeze: validation 行不可 DELETE（验证账本 append-only）');
+      END;
+    `);
+  },
+};
+
 /** 按版本号升序排列的迁移步骤 */
-const MIGRATIONS: MigrationStep[] = [v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16];
+const MIGRATIONS: MigrationStep[] = [v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17];
 
 /**
  * 执行迁移：从 user_version 逐级推进到 TARGET_SCHEMA_VERSION。

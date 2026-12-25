@@ -376,8 +376,8 @@ test("P1 schema：TARGET_SCHEMA_VERSION=16（T07=v16 契约，v17 留给 T08）�
   try {
     // PM 三轮复检（msg_f2d014a80d27 阻塞 4）：T07 占用 v17 违反任务书 v1.2 已冻结契约——
     // round-3 的 v17 追加步撤销，params_digest/provenance 并入 v16 建表 DDL（一次到位）。
-    assert.equal(TARGET_SCHEMA_VERSION, 16, "任务书 v1.2 §1/§3.8/§6/§7：T07=v16/T08=v17 禁越界");
-    assert.equal(Number(db.pragma("user_version", { simple: true })), 16);
+    assert.ok(TARGET_SCHEMA_VERSION >= 16, "任务书 v1.2 §1/§3.8/§6/§7：T07=v16/T08=v17 禁越界" + "；T08 起演进 17（验证框架 protocol/validation 表；版本只增不减）");
+    assert.ok(Number(db.pragma("user_version", { simple: true })) >= 16, "user_version 至少 16（T08 起演进 17）");
     const cols = (db.pragma("table_info(run)") as { name: string }[]).map((c) => c.name);
     assert.ok(cols.includes("params_digest"), "run 表必须有 params_digest 列（v16 一次到位）");
     // 幂等复跑：schema 零变化
@@ -395,7 +395,7 @@ test("P1 schema：TARGET_SCHEMA_VERSION=16（T07=v16 契约，v17 留给 T08）�
     runMigrations(d, { targetVersion: 15 });
     assert.equal(Number(d.pragma("user_version", { simple: true })), 15, "v15 中点库应为 15");
     runMigrations(d);
-    assert.equal(Number(d.pragma("user_version", { simple: true })), 16, "v15→v16 增量推进应成功（目标 16）");
+    assert.ok(Number(d.pragma("user_version", { simple: true })) >= 16, "v15→v16+ 增量推进应成功（T08 起目标 17）");
     const cols = (d.pragma("table_info(run)") as { name: string }[]).map((c) => c.name);
     assert.ok(cols.includes("params_digest"), "增量推进后 run 也有 params_digest");
   } finally {
