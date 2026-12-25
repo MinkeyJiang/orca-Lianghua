@@ -1,0 +1,386 @@
+{
+  "purpose": "B1 副本 checkpoint 证据（隔离副本，生产库零触碰）",
+  "file": "scratch/mainrun/dashboard-clone.db",
+  "checkpointMode": "wal_checkpoint(TRUNCATE)",
+  "checkpointResult": [
+    {
+      "busy": 0,
+      "log": 0,
+      "checkpointed": 0
+    }
+  ],
+  "beforeMainSha": "4c5df2a01e39064c7f9abc5af4d0c8b0cdc7e8807741129355f27295d7bfcc45",
+  "beforeWalSha": null,
+  "afterMainSha": "4c5df2a01e39064c7f9abc5af4d0c8b0cdc7e8807741129355f27295d7bfcc45",
+  "afterWalSha": null,
+  "walExistsBefore": false,
+  "walExistsAfter": false,
+  "tableCount": 34,
+  "tableSummariesBefore": [
+    {
+      "table": "clean_revision",
+      "rows": 0,
+      "digest": "e3b0c44298fc1c14"
+    },
+    {
+      "table": "conflict",
+      "rows": 0,
+      "digest": "e3b0c44298fc1c14"
+    },
+    {
+      "table": "cost_rule",
+      "rows": 2,
+      "digest": "3bea0d3ebb2108e0"
+    },
+    {
+      "table": "decision",
+      "rows": 0,
+      "digest": "e3b0c44298fc1c14"
+    },
+    {
+      "table": "equity",
+      "rows": 134400,
+      "digest": "ea4d55d8f27a8a00"
+    },
+    {
+      "table": "event_ledger",
+      "rows": 0,
+      "digest": "e3b0c44298fc1c14"
+    },
+    {
+      "table": "exit_obligation",
+      "rows": 0,
+      "digest": "e3b0c44298fc1c14"
+    },
+    {
+      "table": "fill_event",
+      "rows": 6387,
+      "digest": "a3614d5d8165010d"
+    },
+    {
+      "table": "job",
+      "rows": 4,
+      "digest": "13bffdeb27bd0515"
+    },
+    {
+      "table": "kline_day",
+      "rows": 25728,
+      "digest": "3691edb6082c9439"
+    },
+    {
+      "table": "observation",
+      "rows": 0,
+      "digest": "e3b0c44298fc1c14"
+    },
+    {
+      "table": "outbox",
+      "rows": 0,
+      "digest": "e3b0c44298fc1c14"
+    },
+    {
+      "table": "positions",
+      "rows": 3,
+      "digest": "103dd7d70bfc1aca"
+    },
+    {
+      "table": "preferences",
+      "rows": 0,
+      "digest": "e3b0c44298fc1c14"
+    },
+    {
+      "table": "protocol",
+      "rows": 0,
+      "digest": "e3b0c44298fc1c14"
+    },
+    {
+      "table": "protocol_freeze_guard",
+      "rows": 0,
+      "digest": "e3b0c44298fc1c14"
+    },
+    {
+      "table": "push_messages",
+      "rows": 5,
+      "digest": "70298f8e82a84185"
+    },
+    {
+      "table": "raw_revision",
+      "rows": 0,
+      "digest": "e3b0c44298fc1c14"
+    },
+    {
+      "table": "risk_rules",
+      "rows": 6,
+      "digest": "1a497c790812baf8"
+    },
+    {
+      "table": "rules_version",
+      "rows": 1,
+      "digest": "ed8a7815d6fe91cc"
+    },
+    {
+      "table": "run",
+      "rows": 84,
+      "digest": "f89bdddfe2edf179"
+    },
+    {
+      "table": "scan_results",
+      "rows": 12,
+      "digest": "e8e809debe8a274f"
+    },
+    {
+      "table": "signal_event",
+      "rows": 21452,
+      "digest": "4f0a2324538840bc"
+    },
+    {
+      "table": "signal_tracker",
+      "rows": 0,
+      "digest": "e3b0c44298fc1c14"
+    },
+    {
+      "table": "snapshot",
+      "rows": 3,
+      "digest": "bc7d08f0ae4f0965"
+    },
+    {
+      "table": "snapshot_gap",
+      "rows": 4,
+      "digest": "92340e35384f93b9"
+    },
+    {
+      "table": "snapshot_item",
+      "rows": 0,
+      "digest": "e3b0c44298fc1c14"
+    },
+    {
+      "table": "source_check_log",
+      "rows": 0,
+      "digest": "e3b0c44298fc1c14"
+    },
+    {
+      "table": "source_registry",
+      "rows": 12,
+      "digest": "de7d33d1a5f38a0a"
+    },
+    {
+      "table": "stock_meta",
+      "rows": 5599,
+      "digest": "328e7e8803af00a6"
+    },
+    {
+      "table": "strategies",
+      "rows": 2,
+      "digest": "47337fec426004a5"
+    },
+    {
+      "table": "strategy_revision",
+      "rows": 2,
+      "digest": "016c4d3b861a8e30"
+    },
+    {
+      "table": "validation",
+      "rows": 0,
+      "digest": "e3b0c44298fc1c14"
+    },
+    {
+      "table": "watchlist",
+      "rows": 3,
+      "digest": "5899dfe24f294578"
+    }
+  ],
+  "tableSummariesAfter": [
+    {
+      "table": "clean_revision",
+      "rows": 0,
+      "digest": "e3b0c44298fc1c14"
+    },
+    {
+      "table": "conflict",
+      "rows": 0,
+      "digest": "e3b0c44298fc1c14"
+    },
+    {
+      "table": "cost_rule",
+      "rows": 2,
+      "digest": "3bea0d3ebb2108e0"
+    },
+    {
+      "table": "decision",
+      "rows": 0,
+      "digest": "e3b0c44298fc1c14"
+    },
+    {
+      "table": "equity",
+      "rows": 134400,
+      "digest": "ea4d55d8f27a8a00"
+    },
+    {
+      "table": "event_ledger",
+      "rows": 0,
+      "digest": "e3b0c44298fc1c14"
+    },
+    {
+      "table": "exit_obligation",
+      "rows": 0,
+      "digest": "e3b0c44298fc1c14"
+    },
+    {
+      "table": "fill_event",
+      "rows": 6387,
+      "digest": "a3614d5d8165010d"
+    },
+    {
+      "table": "job",
+      "rows": 4,
+      "digest": "13bffdeb27bd0515"
+    },
+    {
+      "table": "kline_day",
+      "rows": 25728,
+      "digest": "3691edb6082c9439"
+    },
+    {
+      "table": "observation",
+      "rows": 0,
+      "digest": "e3b0c44298fc1c14"
+    },
+    {
+      "table": "outbox",
+      "rows": 0,
+      "digest": "e3b0c44298fc1c14"
+    },
+    {
+      "table": "positions",
+      "rows": 3,
+      "digest": "103dd7d70bfc1aca"
+    },
+    {
+      "table": "preferences",
+      "rows": 0,
+      "digest": "e3b0c44298fc1c14"
+    },
+    {
+      "table": "protocol",
+      "rows": 0,
+      "digest": "e3b0c44298fc1c14"
+    },
+    {
+      "table": "protocol_freeze_guard",
+      "rows": 0,
+      "digest": "e3b0c44298fc1c14"
+    },
+    {
+      "table": "push_messages",
+      "rows": 5,
+      "digest": "70298f8e82a84185"
+    },
+    {
+      "table": "raw_revision",
+      "rows": 0,
+      "digest": "e3b0c44298fc1c14"
+    },
+    {
+      "table": "risk_rules",
+      "rows": 6,
+      "digest": "1a497c790812baf8"
+    },
+    {
+      "table": "rules_version",
+      "rows": 1,
+      "digest": "ed8a7815d6fe91cc"
+    },
+    {
+      "table": "run",
+      "rows": 84,
+      "digest": "f89bdddfe2edf179"
+    },
+    {
+      "table": "scan_results",
+      "rows": 12,
+      "digest": "e8e809debe8a274f"
+    },
+    {
+      "table": "signal_event",
+      "rows": 21452,
+      "digest": "4f0a2324538840bc"
+    },
+    {
+      "table": "signal_tracker",
+      "rows": 0,
+      "digest": "e3b0c44298fc1c14"
+    },
+    {
+      "table": "snapshot",
+      "rows": 3,
+      "digest": "bc7d08f0ae4f0965"
+    },
+    {
+      "table": "snapshot_gap",
+      "rows": 4,
+      "digest": "92340e35384f93b9"
+    },
+    {
+      "table": "snapshot_item",
+      "rows": 0,
+      "digest": "e3b0c44298fc1c14"
+    },
+    {
+      "table": "source_check_log",
+      "rows": 0,
+      "digest": "e3b0c44298fc1c14"
+    },
+    {
+      "table": "source_registry",
+      "rows": 12,
+      "digest": "de7d33d1a5f38a0a"
+    },
+    {
+      "table": "stock_meta",
+      "rows": 5599,
+      "digest": "328e7e8803af00a6"
+    },
+    {
+      "table": "strategies",
+      "rows": 2,
+      "digest": "47337fec426004a5"
+    },
+    {
+      "table": "strategy_revision",
+      "rows": 2,
+      "digest": "016c4d3b861a8e30"
+    },
+    {
+      "table": "validation",
+      "rows": 0,
+      "digest": "e3b0c44298fc1c14"
+    },
+    {
+      "table": "watchlist",
+      "rows": 3,
+      "digest": "5899dfe24f294578"
+    }
+  ],
+  "tableDiff": [],
+  "consistent": true,
+  "klineDay": {
+    "table": "kline_day",
+    "rows": 25728,
+    "digest": "3691edb6082c9439"
+  },
+  "generatedAt": "2026-12-25T05:06:41.198Z",
+  "postMainrun2": {
+    "note": "B1-B6 修复后 84 次重跑落库（run 85..168）后对副本 checkpoint(TRUNCATE) 的复证",
+    "beforeMainrun2Sha": "4c5df2a01e39064c7f9abc5af4d0c8b0cdc7e8807741129355f27295d7bfcc45",
+    "afterMainrun2Sha": "afd86f1651e324201bc5386aa08d4e917a524f55255c6c17b065d44221b54508",
+    "checkpointedSha": "afd86f1651e324201bc5386aa08d4e917a524f55255c6c17b065d44221b54508",
+    "walSha": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "klineDay": [
+      25728,
+      "434945273753b5a0"
+    ],
+    "run": [
+      168,
+      "a3bb2fa911e88e99"
+    ]
+  }
+}
