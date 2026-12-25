@@ -33,9 +33,9 @@
 test at tests/recheck-b2-b6.test.ts:492:1
 ✖ B3-R2a：pendingExit 跨端午（06-11 信号→06-15 成交）只成交、不 SUSPENDED（PM 复现锁） (2.7805ms)
   AssertionError [ERR_ASSERTION]: 跨端午离场不得产生任何 SUSPENDED（旧实现 06-15 既成交又留痕假停牌——实际 ["2021-06-15"]）
-  
+
   1 !== 0
-  
+
       at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/t08-framework/tests/recheck-b2-b6.test.ts:503:12)
       at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
       at Test.run (node:internal/test_runner/test:1447:25)
@@ -54,9 +54,9 @@ test at tests/recheck-b2-b6.test.ts:492:1
 test at tests/recheck-b2-b6.test.ts:570:1
 ✖ B3-R2d：missingTradingDaysBetween 传入日历 → 休市日不计（端午 missed=0）；无日历 → 旧工作日近似保持 (0.117167ms)
   AssertionError [ERR_ASSERTION]: 权威日历下跨端午 missed=0（不假停牌）
-  
+
   1 !== 0
-  
+
       at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/t08-framework/tests/recheck-b2-b6.test.ts:575:10)
       at async Test.run (node:internal/test_runner/test:1454:7)
       at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
