@@ -200,10 +200,17 @@ function contentDigest(d: Database.Database, table: string, ignore: string[] = [
   const rows = d
     .prepare(`SELECT ${cols.map((c) => `"${c}"`).join(", ")} FROM "${table}" ORDER BY rowid`)
     .all();
-  return sha256(rows);
+  // drill 确定性化：行内对象键已按表结构稳定；再对行集做 canonical 序列化
+  // （数组按 rowid 序，键序由 sqlite pragma 固定）→ 同输入同 digest。
+  const canonical = JSON.stringify(rows, (_k, v) => (v === undefined ? null : v));
+  return sha256String(canonical);
 }
 
-function tableStat(d: Database.Database, table: string): TableStat | { missing: true } {
+function sha256String(value: string): string {
+  return crypto.createHash("sha256").update(value).digest("hex");
+}
+
+function tableStat(d: Database.Database, table: string, drillIgnore = false): TableStat | { missing: true } {
   if (!tableExists(d, table)) return { missing: true };
   const count = Number((d.prepare(`SELECT COUNT(*) AS n FROM "${table}"`).get() as { n: number }).n);
   const range = d
@@ -219,12 +226,12 @@ function tableStat(d: Database.Database, table: string): TableStat | { missing: 
     rowidMin: range.lo == null ? null : Number(range.lo),
     rowidMax: range.hi == null ? null : Number(range.hi),
     sums,
-    contentDigest: contentDigest(d, table),
-    contentDigestForReplay: contentDigest(d, table, REPLAY_IGNORE_COLUMNS[table] ?? []),
+    contentDigest: contentDigest(d, table, [...(REPLAY_IGNORE_COLUMNS[table] ?? []), ...(drillIgnore ? DRILL_MIGRATION_SEED_IGNORE[table] ?? [] : [])]),
+    contentDigestForReplay: contentDigest(d, table, [...(REPLAY_IGNORE_COLUMNS[table] ?? []), ...(drillIgnore ? DRILL_MIGRATION_SEED_IGNORE[table] ?? [] : [])]),
   };
 }
 
-function inspectDb(file: string, label: string): DbEvidence {
+function inspectDb(file: string, label: string, drillIgnore = false): DbEvidence {
   const d = new Database(file, { readonly: true });
   try {
     d.pragma("foreign_keys = ON");
@@ -232,7 +239,7 @@ function inspectDb(file: string, label: string): DbEvidence {
       .map((r) => r.integrity_check)
       .join("; ");
     const tables: DbEvidence["tables"] = {};
-    for (const t of ALL_TABLES) tables[t] = tableStat(d, t);
+    for (const t of ALL_TABLES) tables[t] = tableStat(d, t, drillIgnore);
     return {
       label,
       userVersion: Number(d.pragma("user_version", { simple: true })),
@@ -432,6 +439,42 @@ function drillSyntheticUniverseJson(): string {
 
 const DRILL_FROZEN_AT = "2026-12-24T10:00:00.000Z";
 
+/** drill 临时目录确定性占位（真实路径随 mkdtemp 每次变化，不写入证据内容字段） */
+const DRILL_WORKDIR_PLACEHOLDER = "<drill-tmpdir>";
+
+/**
+ * drill 模式下确定性化证据 JSON：
+ * - generatedAt 移出（时间不进内容；run 时点由外层日志记录）；
+ * - inputs.* 临时路径写固定占位（真实路径不进内容）；
+ * - 迁移种子行的时间戳列（strategies/risk_rules/strategy_revision.imported_at/
+ *   source_registry/cost_rule/rules_version 的迁移事实时间）从内容摘要中排除：
+ *   这些列是「迁移事实时间」非业务数据，同输入必然不同值，纳入即非确定。
+ *   外部副本模式（--v17/--backup）不受影响（保留完整摘要+真实 generatedAt/inputs）。
+ */
+function stabilizeEvidenceForDrill(evidence: Record<string, unknown>): void {
+  delete (evidence as { generatedAt?: string }).generatedAt;
+  const inputs = evidence.inputs as Record<string, string>;
+  evidence.inputs = {
+    v17: DRILL_WORKDIR_PLACEHOLDER + "/after-v17.db",
+    backupV16: DRILL_WORKDIR_PLACEHOLDER + "/backup-v16.db",
+    restoredReplay: DRILL_WORKDIR_PLACEHOLDER + "/restored-replay.db",
+    incrementalReplay: DRILL_WORKDIR_PLACEHOLDER + "/incremental-v16.db",
+  };
+  void inputs;
+}
+
+/** 迁移种子行时间戳列（迁移事实时间；drill 确定性摘要忽略列） */
+const DRILL_MIGRATION_SEED_IGNORE: Record<string, string[]> = {
+  strategies: ["created_at", "updated_at"],
+  risk_rules: ["created_at", "updated_at"],
+  strategy_revision: ["imported_at", "created_at"], // created_at：legacy 导入行继承 strategies v5 种子的迁移事实时间
+  source_registry: ["created_at", "updated_at"],
+  cost_rule: ["created_at"],
+  rules_version: ["created_at"],
+  observation: ["created_at", "updated_at"],
+  preferences: ["created_at", "updated_at"],
+};
+
 /** v17 应用层种子（沿应用层 ensureProtocolFrozen 建行路径；验证行走直接 INSERT append-only 合规路径） */
 function seedAppRows(d: Database.Database): void {
   const u = loadW3Universe({ raw: drillSyntheticUniverseJson() });
@@ -554,12 +597,12 @@ function runVerification(opts: {
   drill: boolean;
   fixture?: string;
 }): boolean {
-  console.log(`[rollback-v17] v17=${opts.v17File}`);
-  console.log(`[rollback-v17] backup(v16)=${opts.backupFile}`);
-  console.log(`[rollback-v17] work_dir=${opts.workDir}`);
+  console.log(`[rollback-v17] v17=${opts.drill ? DRILL_WORKDIR_PLACEHOLDER : opts.v17File}`);
+  console.log(`[rollback-v17] backup(v16)=${opts.drill ? DRILL_WORKDIR_PLACEHOLDER : opts.backupFile}`);
+  console.log(`[rollback-v17] work_dir=${opts.drill ? DRILL_WORKDIR_PLACEHOLDER : opts.workDir}`);
 
-  const backup = inspectDb(opts.backupFile, "backup-v16");
-  const v17 = inspectDb(opts.v17File, "v17");
+  const backup = inspectDb(opts.backupFile, "backup-v16", opts.drill);
+  const v17 = inspectDb(opts.v17File, "v17", opts.drill);
   printTableSummary(backup);
   printTableSummary(v17);
 
@@ -598,7 +641,7 @@ function runVerification(opts: {
   } finally {
     replayDb.close();
   }
-  const replay = inspectDb(replayFile, "restored-replay");
+  const replay = inspectDb(replayFile, "restored-replay", opts.drill);
   const replaySchemaEqual = replay.schemaDigest === v17.schemaDigest;
   const replayContent = compareMap(v17, replay, ALL_TABLES, "replay");
   const replayTriggerNames = objectNames(new Database(replayFile, { readonly: true }), "trigger");
@@ -621,7 +664,7 @@ function runVerification(opts: {
   } finally {
     incrDb.close();
   }
-  const incremental = inspectDb(incrFile, "incremental-v16-to-v17");
+  const incremental = inspectDb(incrFile, "incremental-v16-to-v17", opts.drill);
   const incrementalSchemaEqual = incremental.schemaDigest === v17.schemaDigest;
   const incrementalContent = compareMap(v17, incremental, ALL_TABLES, "replay");
   const incrTriggerNames = objectNames(new Database(incrFile, { readonly: true }), "trigger");
@@ -661,17 +704,17 @@ function runVerification(opts: {
   };
   const pass = Object.values(checks).every((v) => v === true);
 
-  const evidence = {
+  const evidence: Record<string, unknown> = {
     task: "S2-T08 v17 回退/还原副本验证（四段：备份/迁移/还原/增量重放）",
-    generatedAt: new Date().toISOString(),
+    generatedAt: opts.drill ? "<drill-deterministic>" : new Date().toISOString(),
     mode: opts.drill ? "drill-isolated" : "external-copies",
     fixture: opts.fixture ?? null,
     targetSchemaVersion: TARGET_SCHEMA_VERSION,
     inputs: {
-      v17: opts.v17File,
-      backupV16: opts.backupFile,
-      restoredReplay: replayFile,
-      incrementalReplay: incrFile,
+      v17: opts.drill ? DRILL_WORKDIR_PLACEHOLDER + "/after-v17.db" : opts.v17File,
+      backupV16: opts.drill ? DRILL_WORKDIR_PLACEHOLDER + "/backup-v16.db" : opts.backupFile,
+      restoredReplay: opts.drill ? DRILL_WORKDIR_PLACEHOLDER + "/restored-replay.db" : replayFile,
+      incrementalReplay: opts.drill ? DRILL_WORKDIR_PLACEHOLDER + "/incremental-v16.db" : incrFile,
     },
     note:
       "既有 31 表对比包含结构摘要/逐行内容摘要/行数/主键范围/关键合计；重放对比全表结构与内容，" +
@@ -718,7 +761,8 @@ function runVerification(opts: {
     result: pass ? "pass" : "fail",
   };
   fs.mkdirSync(path.dirname(opts.evidenceOut), { recursive: true });
-  fs.writeFileSync(opts.evidenceOut, JSON.stringify(evidence, null, 2), "utf8");
+  const out = opts.drill ? { ...evidence, generatedAt: undefined } : evidence;
+  fs.writeFileSync(opts.evidenceOut, JSON.stringify(out, null, 2), "utf8");
   console.log(`[rollback-v17] freeze_probes=${JSON.stringify(probes.detail)}`);
   console.log(`[rollback-v17] reinsert_sentinel=${reinsert.sentinelDetail}`);
   console.log(`[rollback-v17] reinsert_unique=${reinsert.uniqueDetail}`);

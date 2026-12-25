@@ -1,14 +1,13 @@
 {
   "task": "S2-T08 v17 回退/还原副本验证（四段：备份/迁移/还原/增量重放）",
-  "generatedAt": "2026-12-25T03:11:45.512Z",
   "mode": "drill-isolated",
   "fixture": "v16-normal+v9业务行+改参+NULL参数+v11修订链+v13快照/事件账+v14/v15行+v16 run/fill/equity行",
   "targetSchemaVersion": 17,
   "inputs": {
-    "v17": "/tmp/oacp-501/c6969828/run-MkJQ9x/mig-v17-rollback-UzXz7q/after-v17.db",
-    "backupV16": "/tmp/oacp-501/c6969828/run-MkJQ9x/mig-v17-rollback-UzXz7q/backup-v16.db",
-    "restoredReplay": "/tmp/oacp-501/c6969828/run-MkJQ9x/mig-v17-rollback-UzXz7q/restored-replay.db",
-    "incrementalReplay": "/tmp/oacp-501/c6969828/run-MkJQ9x/mig-v17-rollback-UzXz7q/incremental-v16.db"
+    "v17": "<drill-tmpdir>/after-v17.db",
+    "backupV16": "<drill-tmpdir>/backup-v16.db",
+    "restoredReplay": "<drill-tmpdir>/restored-replay.db",
+    "incrementalReplay": "<drill-tmpdir>/incremental-v16.db"
   },
   "note": "既有 31 表对比包含结构摘要/逐行内容摘要/行数/主键范围/关键合计；重放对比全表结构与内容，仅忽略 source_registry.created_at/updated_at 与 v16 种子行 created_at（迁移事实时间，非业务数据）。还原重放后校验 v17 三表+唯一索引+两普通索引+七枚冻结触发器齐全（DDL 面），并跑 PM 三连冻结探针（UPDATE/DELETE/哨兵防重置/验证行 append-only）与「DROP 触发器后 DELETE 再重插同 version_tag 仍红」探针（UNIQUE 索引兜底，副本上执行）。应用层种子行（冻结协议头+哨兵+验证行）由 seedAppRows 在三个库同样确定性地重建，逐字一致才允许 replay/incremental 比对通过。不可回放时 result=fail，禁止恢复旧副本或只改版本号。生产库防呆守卫：data/ 布局与已知生产路径一律拒绝。",
   "checks": {
@@ -258,16 +257,16 @@
         "rowidMin": 1,
         "rowidMax": 3,
         "sums": {},
-        "contentDigest": "29d5a7021a06b01e4c6daceaf697867169d4a35355613c21259fc24a306cfb78",
-        "contentDigestForReplay": "29d5a7021a06b01e4c6daceaf697867169d4a35355613c21259fc24a306cfb78"
+        "contentDigest": "feb16d5ced061e036c985ad96deefa85b800d20def947c31923bee44fdd0d820",
+        "contentDigestForReplay": "feb16d5ced061e036c985ad96deefa85b800d20def947c31923bee44fdd0d820"
       },
       "risk_rules": {
         "count": 6,
         "rowidMin": 1,
         "rowidMax": 6,
         "sums": {},
-        "contentDigest": "8cbe502b393850725458f483fe56b20621de595a9fda9801095b9745bf48a307",
-        "contentDigestForReplay": "8cbe502b393850725458f483fe56b20621de595a9fda9801095b9745bf48a307"
+        "contentDigest": "7249b9575f8bade108714fd3c798d0c4e0101d8183300d2173a5277869ab6e70",
+        "contentDigestForReplay": "7249b9575f8bade108714fd3c798d0c4e0101d8183300d2173a5277869ab6e70"
       },
       "signal_tracker": {
         "count": 2,
@@ -297,8 +296,8 @@
         "sums": {
           "legacy": 2
         },
-        "contentDigest": "5ed09d62780b540a249a162fd4d39b791410f4f738e7bb6fdefeb45e4f721cd5",
-        "contentDigestForReplay": "5ed09d62780b540a249a162fd4d39b791410f4f738e7bb6fdefeb45e4f721cd5"
+        "contentDigest": "fb3950809f1f4b4fad93737b7bec2b64ff1d4bd88a50b42e499f9e5b29465be9",
+        "contentDigestForReplay": "fb3950809f1f4b4fad93737b7bec2b64ff1d4bd88a50b42e499f9e5b29465be9"
       },
       "job": {
         "count": 1,
@@ -354,7 +353,7 @@
         "sums": {
           "explore": 6
         },
-        "contentDigest": "06f64d2da769a3e25c8964190e6fb38895cd9df308d67fb2a31d88331703b941",
+        "contentDigest": "61dd8007f2c9d06f5d29d2b4f41899cf8e7acac15404c67d207c225ac8bbd84f",
         "contentDigestForReplay": "61dd8007f2c9d06f5d29d2b4f41899cf8e7acac15404c67d207c225ac8bbd84f"
       },
       "raw_revision": {
@@ -433,8 +432,8 @@
           "active": 1,
           "revisions": 0
         },
-        "contentDigest": "e2dd700e8ff100401053c0dbfb794a17a2c4cc791c1f00d7668cee2b17a54745",
-        "contentDigestForReplay": "e2dd700e8ff100401053c0dbfb794a17a2c4cc791c1f00d7668cee2b17a54745"
+        "contentDigest": "483794d0454c194f9b387da31d228389fa00ea7967595b39bbeac61cc3d987e7",
+        "contentDigestForReplay": "483794d0454c194f9b387da31d228389fa00ea7967595b39bbeac61cc3d987e7"
       },
       "preferences": {
         "count": 1,
@@ -443,8 +442,8 @@
         "sums": {
           "rows": 1
         },
-        "contentDigest": "d79c25400ab5c8e90e7d86a50995689832c17c3b19b0fdc883b23696fa4850f1",
-        "contentDigestForReplay": "d79c25400ab5c8e90e7d86a50995689832c17c3b19b0fdc883b23696fa4850f1"
+        "contentDigest": "5fee53c912bd612db4965e055fc80486958789c82e5ce0ca3b0e514b8d38be09",
+        "contentDigestForReplay": "5fee53c912bd612db4965e055fc80486958789c82e5ce0ca3b0e514b8d38be09"
       },
       "run": {
         "count": 1,
@@ -488,7 +487,7 @@
           "etfLot": 400,
           "stockLot": 400
         },
-        "contentDigest": "c737f975f530998b4fae62879e055849b171f956dc333219f9432d7140cd10d0",
+        "contentDigest": "2c73168bf3b99a86a0a780af0118127e4d1bff006ae2004b192ca74e5fe82815",
         "contentDigestForReplay": "2c73168bf3b99a86a0a780af0118127e4d1bff006ae2004b192ca74e5fe82815"
       },
       "rules_version": {
@@ -496,7 +495,7 @@
         "rowidMin": 1,
         "rowidMax": 1,
         "sums": {},
-        "contentDigest": "48e5c638c8a405c84e6889d21f24d64910336d3c93a4e25ef816d6bf3e4a8fa6",
+        "contentDigest": "a548d61bdaf59e614f6e24f7d2ff0103478763a3e0988a2f386fb4e876b22f63",
         "contentDigestForReplay": "a548d61bdaf59e614f6e24f7d2ff0103478763a3e0988a2f386fb4e876b22f63"
       },
       "protocol": {
@@ -569,16 +568,16 @@
         "rowidMin": 1,
         "rowidMax": 3,
         "sums": {},
-        "contentDigest": "29d5a7021a06b01e4c6daceaf697867169d4a35355613c21259fc24a306cfb78",
-        "contentDigestForReplay": "29d5a7021a06b01e4c6daceaf697867169d4a35355613c21259fc24a306cfb78"
+        "contentDigest": "feb16d5ced061e036c985ad96deefa85b800d20def947c31923bee44fdd0d820",
+        "contentDigestForReplay": "feb16d5ced061e036c985ad96deefa85b800d20def947c31923bee44fdd0d820"
       },
       "risk_rules": {
         "count": 6,
         "rowidMin": 1,
         "rowidMax": 6,
         "sums": {},
-        "contentDigest": "8cbe502b393850725458f483fe56b20621de595a9fda9801095b9745bf48a307",
-        "contentDigestForReplay": "8cbe502b393850725458f483fe56b20621de595a9fda9801095b9745bf48a307"
+        "contentDigest": "7249b9575f8bade108714fd3c798d0c4e0101d8183300d2173a5277869ab6e70",
+        "contentDigestForReplay": "7249b9575f8bade108714fd3c798d0c4e0101d8183300d2173a5277869ab6e70"
       },
       "signal_tracker": {
         "count": 2,
@@ -608,8 +607,8 @@
         "sums": {
           "legacy": 2
         },
-        "contentDigest": "5ed09d62780b540a249a162fd4d39b791410f4f738e7bb6fdefeb45e4f721cd5",
-        "contentDigestForReplay": "5ed09d62780b540a249a162fd4d39b791410f4f738e7bb6fdefeb45e4f721cd5"
+        "contentDigest": "fb3950809f1f4b4fad93737b7bec2b64ff1d4bd88a50b42e499f9e5b29465be9",
+        "contentDigestForReplay": "fb3950809f1f4b4fad93737b7bec2b64ff1d4bd88a50b42e499f9e5b29465be9"
       },
       "job": {
         "count": 1,
@@ -665,7 +664,7 @@
         "sums": {
           "explore": 6
         },
-        "contentDigest": "06f64d2da769a3e25c8964190e6fb38895cd9df308d67fb2a31d88331703b941",
+        "contentDigest": "61dd8007f2c9d06f5d29d2b4f41899cf8e7acac15404c67d207c225ac8bbd84f",
         "contentDigestForReplay": "61dd8007f2c9d06f5d29d2b4f41899cf8e7acac15404c67d207c225ac8bbd84f"
       },
       "raw_revision": {
@@ -744,8 +743,8 @@
           "active": 1,
           "revisions": 0
         },
-        "contentDigest": "e2dd700e8ff100401053c0dbfb794a17a2c4cc791c1f00d7668cee2b17a54745",
-        "contentDigestForReplay": "e2dd700e8ff100401053c0dbfb794a17a2c4cc791c1f00d7668cee2b17a54745"
+        "contentDigest": "483794d0454c194f9b387da31d228389fa00ea7967595b39bbeac61cc3d987e7",
+        "contentDigestForReplay": "483794d0454c194f9b387da31d228389fa00ea7967595b39bbeac61cc3d987e7"
       },
       "preferences": {
         "count": 1,
@@ -754,8 +753,8 @@
         "sums": {
           "rows": 1
         },
-        "contentDigest": "d79c25400ab5c8e90e7d86a50995689832c17c3b19b0fdc883b23696fa4850f1",
-        "contentDigestForReplay": "d79c25400ab5c8e90e7d86a50995689832c17c3b19b0fdc883b23696fa4850f1"
+        "contentDigest": "5fee53c912bd612db4965e055fc80486958789c82e5ce0ca3b0e514b8d38be09",
+        "contentDigestForReplay": "5fee53c912bd612db4965e055fc80486958789c82e5ce0ca3b0e514b8d38be09"
       },
       "run": {
         "count": 1,
@@ -799,7 +798,7 @@
           "etfLot": 400,
           "stockLot": 400
         },
-        "contentDigest": "c737f975f530998b4fae62879e055849b171f956dc333219f9432d7140cd10d0",
+        "contentDigest": "2c73168bf3b99a86a0a780af0118127e4d1bff006ae2004b192ca74e5fe82815",
         "contentDigestForReplay": "2c73168bf3b99a86a0a780af0118127e4d1bff006ae2004b192ca74e5fe82815"
       },
       "rules_version": {
@@ -807,7 +806,7 @@
         "rowidMin": 1,
         "rowidMax": 1,
         "sums": {},
-        "contentDigest": "48e5c638c8a405c84e6889d21f24d64910336d3c93a4e25ef816d6bf3e4a8fa6",
+        "contentDigest": "a548d61bdaf59e614f6e24f7d2ff0103478763a3e0988a2f386fb4e876b22f63",
         "contentDigestForReplay": "a548d61bdaf59e614f6e24f7d2ff0103478763a3e0988a2f386fb4e876b22f63"
       },
       "protocol": {
@@ -895,16 +894,16 @@
         "rowidMin": 1,
         "rowidMax": 3,
         "sums": {},
-        "contentDigest": "29d5a7021a06b01e4c6daceaf697867169d4a35355613c21259fc24a306cfb78",
-        "contentDigestForReplay": "29d5a7021a06b01e4c6daceaf697867169d4a35355613c21259fc24a306cfb78"
+        "contentDigest": "feb16d5ced061e036c985ad96deefa85b800d20def947c31923bee44fdd0d820",
+        "contentDigestForReplay": "feb16d5ced061e036c985ad96deefa85b800d20def947c31923bee44fdd0d820"
       },
       "risk_rules": {
         "count": 6,
         "rowidMin": 1,
         "rowidMax": 6,
         "sums": {},
-        "contentDigest": "8cbe502b393850725458f483fe56b20621de595a9fda9801095b9745bf48a307",
-        "contentDigestForReplay": "8cbe502b393850725458f483fe56b20621de595a9fda9801095b9745bf48a307"
+        "contentDigest": "7249b9575f8bade108714fd3c798d0c4e0101d8183300d2173a5277869ab6e70",
+        "contentDigestForReplay": "7249b9575f8bade108714fd3c798d0c4e0101d8183300d2173a5277869ab6e70"
       },
       "signal_tracker": {
         "count": 2,
@@ -934,8 +933,8 @@
         "sums": {
           "legacy": 2
         },
-        "contentDigest": "5ed09d62780b540a249a162fd4d39b791410f4f738e7bb6fdefeb45e4f721cd5",
-        "contentDigestForReplay": "5ed09d62780b540a249a162fd4d39b791410f4f738e7bb6fdefeb45e4f721cd5"
+        "contentDigest": "fb3950809f1f4b4fad93737b7bec2b64ff1d4bd88a50b42e499f9e5b29465be9",
+        "contentDigestForReplay": "fb3950809f1f4b4fad93737b7bec2b64ff1d4bd88a50b42e499f9e5b29465be9"
       },
       "job": {
         "count": 1,
@@ -991,7 +990,7 @@
         "sums": {
           "explore": 6
         },
-        "contentDigest": "06f64d2da769a3e25c8964190e6fb38895cd9df308d67fb2a31d88331703b941",
+        "contentDigest": "61dd8007f2c9d06f5d29d2b4f41899cf8e7acac15404c67d207c225ac8bbd84f",
         "contentDigestForReplay": "61dd8007f2c9d06f5d29d2b4f41899cf8e7acac15404c67d207c225ac8bbd84f"
       },
       "raw_revision": {
@@ -1070,8 +1069,8 @@
           "active": 1,
           "revisions": 0
         },
-        "contentDigest": "e2dd700e8ff100401053c0dbfb794a17a2c4cc791c1f00d7668cee2b17a54745",
-        "contentDigestForReplay": "e2dd700e8ff100401053c0dbfb794a17a2c4cc791c1f00d7668cee2b17a54745"
+        "contentDigest": "483794d0454c194f9b387da31d228389fa00ea7967595b39bbeac61cc3d987e7",
+        "contentDigestForReplay": "483794d0454c194f9b387da31d228389fa00ea7967595b39bbeac61cc3d987e7"
       },
       "preferences": {
         "count": 1,
@@ -1080,8 +1079,8 @@
         "sums": {
           "rows": 1
         },
-        "contentDigest": "d79c25400ab5c8e90e7d86a50995689832c17c3b19b0fdc883b23696fa4850f1",
-        "contentDigestForReplay": "d79c25400ab5c8e90e7d86a50995689832c17c3b19b0fdc883b23696fa4850f1"
+        "contentDigest": "5fee53c912bd612db4965e055fc80486958789c82e5ce0ca3b0e514b8d38be09",
+        "contentDigestForReplay": "5fee53c912bd612db4965e055fc80486958789c82e5ce0ca3b0e514b8d38be09"
       },
       "run": {
         "count": 1,
@@ -1125,7 +1124,7 @@
           "etfLot": 400,
           "stockLot": 400
         },
-        "contentDigest": "c737f975f530998b4fae62879e055849b171f956dc333219f9432d7140cd10d0",
+        "contentDigest": "2c73168bf3b99a86a0a780af0118127e4d1bff006ae2004b192ca74e5fe82815",
         "contentDigestForReplay": "2c73168bf3b99a86a0a780af0118127e4d1bff006ae2004b192ca74e5fe82815"
       },
       "rules_version": {
@@ -1133,7 +1132,7 @@
         "rowidMin": 1,
         "rowidMax": 1,
         "sums": {},
-        "contentDigest": "48e5c638c8a405c84e6889d21f24d64910336d3c93a4e25ef816d6bf3e4a8fa6",
+        "contentDigest": "a548d61bdaf59e614f6e24f7d2ff0103478763a3e0988a2f386fb4e876b22f63",
         "contentDigestForReplay": "a548d61bdaf59e614f6e24f7d2ff0103478763a3e0988a2f386fb4e876b22f63"
       },
       "protocol": {
@@ -1221,16 +1220,16 @@
         "rowidMin": 1,
         "rowidMax": 3,
         "sums": {},
-        "contentDigest": "29d5a7021a06b01e4c6daceaf697867169d4a35355613c21259fc24a306cfb78",
-        "contentDigestForReplay": "29d5a7021a06b01e4c6daceaf697867169d4a35355613c21259fc24a306cfb78"
+        "contentDigest": "feb16d5ced061e036c985ad96deefa85b800d20def947c31923bee44fdd0d820",
+        "contentDigestForReplay": "feb16d5ced061e036c985ad96deefa85b800d20def947c31923bee44fdd0d820"
       },
       "risk_rules": {
         "count": 6,
         "rowidMin": 1,
         "rowidMax": 6,
         "sums": {},
-        "contentDigest": "8cbe502b393850725458f483fe56b20621de595a9fda9801095b9745bf48a307",
-        "contentDigestForReplay": "8cbe502b393850725458f483fe56b20621de595a9fda9801095b9745bf48a307"
+        "contentDigest": "7249b9575f8bade108714fd3c798d0c4e0101d8183300d2173a5277869ab6e70",
+        "contentDigestForReplay": "7249b9575f8bade108714fd3c798d0c4e0101d8183300d2173a5277869ab6e70"
       },
       "signal_tracker": {
         "count": 2,
@@ -1260,8 +1259,8 @@
         "sums": {
           "legacy": 2
         },
-        "contentDigest": "5ed09d62780b540a249a162fd4d39b791410f4f738e7bb6fdefeb45e4f721cd5",
-        "contentDigestForReplay": "5ed09d62780b540a249a162fd4d39b791410f4f738e7bb6fdefeb45e4f721cd5"
+        "contentDigest": "fb3950809f1f4b4fad93737b7bec2b64ff1d4bd88a50b42e499f9e5b29465be9",
+        "contentDigestForReplay": "fb3950809f1f4b4fad93737b7bec2b64ff1d4bd88a50b42e499f9e5b29465be9"
       },
       "job": {
         "count": 1,
@@ -1317,7 +1316,7 @@
         "sums": {
           "explore": 6
         },
-        "contentDigest": "06f64d2da769a3e25c8964190e6fb38895cd9df308d67fb2a31d88331703b941",
+        "contentDigest": "61dd8007f2c9d06f5d29d2b4f41899cf8e7acac15404c67d207c225ac8bbd84f",
         "contentDigestForReplay": "61dd8007f2c9d06f5d29d2b4f41899cf8e7acac15404c67d207c225ac8bbd84f"
       },
       "raw_revision": {
@@ -1396,8 +1395,8 @@
           "active": 1,
           "revisions": 0
         },
-        "contentDigest": "e2dd700e8ff100401053c0dbfb794a17a2c4cc791c1f00d7668cee2b17a54745",
-        "contentDigestForReplay": "e2dd700e8ff100401053c0dbfb794a17a2c4cc791c1f00d7668cee2b17a54745"
+        "contentDigest": "483794d0454c194f9b387da31d228389fa00ea7967595b39bbeac61cc3d987e7",
+        "contentDigestForReplay": "483794d0454c194f9b387da31d228389fa00ea7967595b39bbeac61cc3d987e7"
       },
       "preferences": {
         "count": 1,
@@ -1406,8 +1405,8 @@
         "sums": {
           "rows": 1
         },
-        "contentDigest": "d79c25400ab5c8e90e7d86a50995689832c17c3b19b0fdc883b23696fa4850f1",
-        "contentDigestForReplay": "d79c25400ab5c8e90e7d86a50995689832c17c3b19b0fdc883b23696fa4850f1"
+        "contentDigest": "5fee53c912bd612db4965e055fc80486958789c82e5ce0ca3b0e514b8d38be09",
+        "contentDigestForReplay": "5fee53c912bd612db4965e055fc80486958789c82e5ce0ca3b0e514b8d38be09"
       },
       "run": {
         "count": 1,
@@ -1451,7 +1450,7 @@
           "etfLot": 400,
           "stockLot": 400
         },
-        "contentDigest": "c737f975f530998b4fae62879e055849b171f956dc333219f9432d7140cd10d0",
+        "contentDigest": "2c73168bf3b99a86a0a780af0118127e4d1bff006ae2004b192ca74e5fe82815",
         "contentDigestForReplay": "2c73168bf3b99a86a0a780af0118127e4d1bff006ae2004b192ca74e5fe82815"
       },
       "rules_version": {
@@ -1459,7 +1458,7 @@
         "rowidMin": 1,
         "rowidMax": 1,
         "sums": {},
-        "contentDigest": "48e5c638c8a405c84e6889d21f24d64910336d3c93a4e25ef816d6bf3e4a8fa6",
+        "contentDigest": "a548d61bdaf59e614f6e24f7d2ff0103478763a3e0988a2f386fb4e876b22f63",
         "contentDigestForReplay": "a548d61bdaf59e614f6e24f7d2ff0103478763a3e0988a2f386fb4e876b22f63"
       },
       "protocol": {

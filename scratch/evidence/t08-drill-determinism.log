@@ -1,0 +1,23 @@
+=== 修3验收：drill 确定性（修复后） ===
+--- 第一次跑 ---
+drill#1 exit=0 (RESULT=PASS)
+git status --porcelain（第一次跑后）:
+ M scratch/migration-v17-rollback-evidence.json
+ M scripts/migration-v17-rollback.ts
+ M src/server/migrations.ts
+ M tests/migration-v17.test.ts
+--- 第二次跑 ---
+drill#2 exit=0
+git status --porcelain（第二次跑后）:
+ M scratch/migration-v17-rollback-evidence.json
+ M scripts/migration-v17-rollback.ts
+ M src/server/migrations.ts
+ M tests/migration-v17.test.ts
+--- git diff 该文件 ---
+diff --git a/scratch/migration-v17-rollback-evidence.json b/scratch/migration-v17-rollback-evidence.json
+index 8acc88f..a553f8a 100644
+--- a/scratch/migration-v17-rollback-evidence.json
++++ b/scratch/migration-v17-rollback-evidence.json
+@@ -1,14 +1,13 @@
+git diff 输出行数: 347
+tracked 文件 sha256: b14b67cfd7abc3f27f371f2983a8b085ff2d98290f180412bb3eb7ff29212e7d

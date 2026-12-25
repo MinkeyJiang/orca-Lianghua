@@ -47,7 +47,7 @@ function integrityOk(d: import("better-sqlite3").Database): boolean {
 
 /** 合法 protocol 冻结行（测试夹具：四源引用齐备） */
 const PROTO_FIXTURE = {
-  version_tag: "w3-v1.0",
+  version_tag: "w3-research-protocol-v1.0",
   pool_doc_ref: "docs/quant/candidate-pool-expanded.md#v1.0",
   bucket_map_ref: "docs/quant/w2.5-expanded-backtest.md#s4.1",
   universe_json_sha256: "3c83bbeffad0b1ff1f5584d8bb3e657aa59b761acecaf8b9347702281d65934c",
@@ -253,7 +253,7 @@ test("破坏 V17-③B：DROP 全部守卫后重插同 version_tag → UNIQUE 索
   const d = freshMigratedDb();
   try {
     insertProtocol(d);
-    const row = d.prepare(`SELECT * FROM protocol WHERE version_tag = 'w3-v1.0'`).get() as Record<string, unknown>;
+    const row = d.prepare(`SELECT * FROM protocol WHERE version_tag = '${PROTO_FIXTURE.version_tag}'`).get() as Record<string, unknown>;
     // 极端路径：DROP 哨兵守卫 + DELETE 触发器；行未删时重插同 version_tag 必被索引拒绝
     d.exec(`DROP TRIGGER protocol_no_reinsert`);
     d.exec(`DROP TRIGGER protocol_no_delete`);

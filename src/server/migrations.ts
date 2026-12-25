@@ -1226,7 +1226,7 @@ const v16: MigrationStep = {
 /**
  * v17：W3 验证框架（S2-T08）——两表 + 看结果前冻结 D10 触发器（PM 强化口径）。
  * - protocol：W3 协议冻结头（看结果前冻结）——四源引用齐备：
- *   · version_tag：协议版本号（如 'w3-v1.0'）；
+ *   · version_tag：协议版本号（冻结字面值 'w3-research-protocol-v1.0'，PM msg_b79cfdd9e112）；
  *   · pool_doc_ref：候选池文档 v1.0 引用；
  *   · bucket_map_ref：W2.5 §4.1 桶映射唯一权威引用；
  *   · universe_json_sha256：docs/quant/w3-universe.json 内容 SHA-256；
