@@ -2,7 +2,7 @@
   "task": "S2-T08 v17 回退/还原副本验证（四段：备份/迁移/还原/增量重放）",
   "mode": "drill-isolated",
   "fixture": "v16-normal+v9业务行+改参+NULL参数+v11修订链+v13快照/事件账+v14/v15行+v16 run/fill/equity行",
-  "targetSchemaVersion": 17,
+  "targetSchemaVersion": 18,
   "inputs": {
     "v17": "<drill-tmpdir>/after-v17.db",
     "backupV16": "<drill-tmpdir>/backup-v16.db",
@@ -512,10 +512,10 @@
   },
   "v17": {
     "label": "v17",
-    "userVersion": 17,
+    "userVersion": 18,
     "integrityCheck": "ok",
     "foreignKeyViolations": [],
-    "schemaDigest": "e49856510d6cda4dfd178da1158ec18ce66c44ea8f46513376f4c9abefd168f9",
+    "schemaDigest": "81f1c0b05501e3b1e1443b2e5ea5f7463f935638f0abe9ad7ee7da9b2c16b4ec",
     "tables": {
       "positions": {
         "count": 2,
@@ -834,14 +834,14 @@
         "contentDigestForReplay": "94e0921b5c50a719380f4bb50e3091ad260a26f1d5d83199719f421f60a6ba59"
       }
     },
-    "oldSchemaDigest": "88d8dfb01f4e004fb54c80b39b25e2a15ed9bb63a6adccbac312bc618c312c0b"
+    "oldSchemaDigest": "07889ff43a0b2785a65fbbbcf699e7536f69cc703785ab6a34831032552b3b94"
   },
   "replay": {
     "label": "restored-replay",
-    "userVersion": 17,
+    "userVersion": 18,
     "integrityCheck": "ok",
     "foreignKeyViolations": [],
-    "schemaDigest": "e49856510d6cda4dfd178da1158ec18ce66c44ea8f46513376f4c9abefd168f9",
+    "schemaDigest": "81f1c0b05501e3b1e1443b2e5ea5f7463f935638f0abe9ad7ee7da9b2c16b4ec",
     "tables": {
       "positions": {
         "count": 2,
@@ -1160,14 +1160,14 @@
         "contentDigestForReplay": "94e0921b5c50a719380f4bb50e3091ad260a26f1d5d83199719f421f60a6ba59"
       }
     },
-    "oldSchemaDigest": "88d8dfb01f4e004fb54c80b39b25e2a15ed9bb63a6adccbac312bc618c312c0b"
+    "oldSchemaDigest": "07889ff43a0b2785a65fbbbcf699e7536f69cc703785ab6a34831032552b3b94"
   },
   "incremental": {
     "label": "incremental-v16-to-v17",
-    "userVersion": 17,
+    "userVersion": 18,
     "integrityCheck": "ok",
     "foreignKeyViolations": [],
-    "schemaDigest": "e49856510d6cda4dfd178da1158ec18ce66c44ea8f46513376f4c9abefd168f9",
+    "schemaDigest": "81f1c0b05501e3b1e1443b2e5ea5f7463f935638f0abe9ad7ee7da9b2c16b4ec",
     "tables": {
       "positions": {
         "count": 2,
@@ -1486,7 +1486,7 @@
         "contentDigestForReplay": "94e0921b5c50a719380f4bb50e3091ad260a26f1d5d83199719f421f60a6ba59"
       }
     },
-    "oldSchemaDigest": "88d8dfb01f4e004fb54c80b39b25e2a15ed9bb63a6adccbac312bc618c312c0b"
+    "oldSchemaDigest": "07889ff43a0b2785a65fbbbcf699e7536f69cc703785ab6a34831032552b3b94"
   },
   "result": "pass"
 }
