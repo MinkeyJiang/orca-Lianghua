@@ -1,0 +1,93 @@
+✔ A08-U1：universe happy path——合成 JSON 按 14 只/11 桶/4 排除解析通过且 sha256 现算一致 (0.737459ms)
+✔ A08-U2：universe 文件路径读取——sha256 与磁盘字节一致（当时读到即所算） (0.542041ms)
+✔ A08-U3：protocol 冻结行 sha256 绑定——创建时对当时读到的文件内容现算存列 (5.670583ms)
+✔ A08-U4：ensureProtocolFrozen 幂等——重复调用返回原 id 不重插；异版字面值拒绝 (2.853916ms)
+✔ A08-P1：protocolId 字面值精确比对——5 个近似变体全部 PROTOCOL_ID_MISMATCH（不模糊匹配） (0.182125ms)
+✔ A08-F1：fail-closed 文件缺失——显式 UNIVERSE_FILE_MISSING，不静默降级 (0.049333ms)
+✔ A08-F2：默认仓库路径 docs/quant/w3-universe.json——未合 main 期间缺失即 fail-closed；落地后直接消费 (0.031084ms)
+✔ A08-F3：结构不合法——非 JSON / schemaVersion 错 / 窗口错 / bucketType 非枚举 → UNIVERSE_INVALID (0.128792ms)
+✔ A08-F4：来源行与字段校验——eventStatus 非枚举 / 缺 source / 重复标的 / 悬空桶归属 → UNIVERSE_INVALID (0.135958ms)
+✔ A08-F5：14 只/11 桶不完整——13 只 / 10 桶 / 空桶 → UNIVERSE_INCOMPLETE（计数口径，不硬编码清单） (0.150167ms)
+✖ A08-V1：POST 200 validated——runIds+protocolId 落库，GET 详情一致，digest 与复算一致 (20.252292ms)
+✖ A08-V2：422 输入不足四路——EMPTY_RUN_IDS / RUN_NOT_FOUND / NOT_EXECUTION_V1 / PROTOCOL_NOT_FOUND (6.664417ms)
+✖ A08-V3：C08-2 样本不足——1 日 1 回合 → status=insufficient + reasons，资格不产生 (5.169958ms)
+✖ A08-V4：C08-3 旧资格不能继承——registry 出新 paramsVersion 后旧 validation 引用失配 (4.169541ms)
+✖ A08-V5：C08-1 digest 三次提交一致——同 runIds 三次 POST digest 逐位一致 (4.359375ms)
+✖ A08-V6：回放端点复算 digest——一致 matches=true；篡改后 500 REPLAY_DIGEST_MISMATCH (3.800791ms)
+✖ A08-V7：GET 不存在 validation → 404 VALIDATION_NOT_FOUND（v2 信封） (3.7945ms)
+✔ A08-V8：V08-1 append-only 直接 SQL——UPDATE/DELETE validation 冻结行均 RAISE ABORT (3.398416ms)
+✔ A08-V9：service 层 submitValidation 输入不足三路显式错误码（非 HTTP 面） (3.059625ms)
+✔ A08-V10：getValidation 不存在返回 null（service 面 404 前置） (2.3905ms)
+ℹ tests 20
+ℹ suites 0
+ℹ pass 13
+ℹ fail 7
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 179.433125
+
+✖ failing tests:
+
+test at tests/validation-api.test.ts:467:1
+✖ A08-V1：POST 200 validated——runIds+protocolId 落库，GET 详情一致，digest 与复算一致 (20.252292ms)
+  SyntaxError [Error]: Unexpected token '<', "<!DOCTYPE "... is not valid JSON
+      at JSON.parse (<anonymous>)
+      at parseJSONFromBytes (node:internal/deps/undici/undici:2985:19)
+      at successSteps (node:internal/deps/undici/undici:7294:27)
+      at readAllBytes (node:internal/deps/undici/undici:4441:13)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+
+test at tests/validation-api.test.ts:492:1
+✖ A08-V2：422 输入不足四路——EMPTY_RUN_IDS / RUN_NOT_FOUND / NOT_EXECUTION_V1 / PROTOCOL_NOT_FOUND (6.664417ms)
+  SyntaxError [Error]: Unexpected token '<', "<!DOCTYPE "... is not valid JSON
+      at JSON.parse (<anonymous>)
+      at parseJSONFromBytes (node:internal/deps/undici/undici:2985:19)
+      at successSteps (node:internal/deps/undici/undici:7294:27)
+      at readAllBytes (node:internal/deps/undici/undici:4441:13)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+
+test at tests/validation-api.test.ts:511:1
+✖ A08-V3：C08-2 样本不足——1 日 1 回合 → status=insufficient + reasons，资格不产生 (5.169958ms)
+  SyntaxError [Error]: Unexpected token '<', "<!DOCTYPE "... is not valid JSON
+      at JSON.parse (<anonymous>)
+      at parseJSONFromBytes (node:internal/deps/undici/undici:2985:19)
+      at successSteps (node:internal/deps/undici/undici:7294:27)
+      at readAllBytes (node:internal/deps/undici/undici:4441:13)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+
+test at tests/validation-api.test.ts:531:1
+✖ A08-V4：C08-3 旧资格不能继承——registry 出新 paramsVersion 后旧 validation 引用失配 (4.169541ms)
+  SyntaxError [Error]: Unexpected token '<', "<!DOCTYPE "... is not valid JSON
+      at JSON.parse (<anonymous>)
+      at parseJSONFromBytes (node:internal/deps/undici/undici:2985:19)
+      at successSteps (node:internal/deps/undici/undici:7294:27)
+      at readAllBytes (node:internal/deps/undici/undici:4441:13)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+
+test at tests/validation-api.test.ts:549:1
+✖ A08-V5：C08-1 digest 三次提交一致——同 runIds 三次 POST digest 逐位一致 (4.359375ms)
+  SyntaxError [Error]: Unexpected token '<', "<!DOCTYPE "... is not valid JSON
+      at JSON.parse (<anonymous>)
+      at parseJSONFromBytes (node:internal/deps/undici/undici:2985:19)
+      at successSteps (node:internal/deps/undici/undici:7294:27)
+      at readAllBytes (node:internal/deps/undici/undici:4441:13)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+
+test at tests/validation-api.test.ts:563:1
+✖ A08-V6：回放端点复算 digest——一致 matches=true；篡改后 500 REPLAY_DIGEST_MISMATCH (3.800791ms)
+  SyntaxError [Error]: Unexpected token '<', "<!DOCTYPE "... is not valid JSON
+      at JSON.parse (<anonymous>)
+      at parseJSONFromBytes (node:internal/deps/undici/undici:2985:19)
+      at successSteps (node:internal/deps/undici/undici:7294:27)
+      at readAllBytes (node:internal/deps/undici/undici:4441:13)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+
+test at tests/validation-api.test.ts:584:1
+✖ A08-V7：GET 不存在 validation → 404 VALIDATION_NOT_FOUND（v2 信封） (3.7945ms)
+  SyntaxError [Error]: Unexpected token '<', "<!DOCTYPE "... is not valid JSON
+      at JSON.parse (<anonymous>)
+      at parseJSONFromBytes (node:internal/deps/undici/undici:2985:19)
+      at successSteps (node:internal/deps/undici/undici:7294:27)
+      at readAllBytes (node:internal/deps/undici/undici:4441:13)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
