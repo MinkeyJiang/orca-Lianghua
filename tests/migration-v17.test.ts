@@ -86,11 +86,11 @@ function insertProtocol(d: import("better-sqlite3").Database, o: Partial<typeof 
 // 1. 结构：两表 + user_version 17 + 冻结触发器（UPDATE/DELETE 双拒）
 // ---------------------------------------------------------------------------
 
-test("v17 迁移：目标版本 17，两表字段齐全（protocol 四源引用 + validation 引用面）", () => {
+test("v17 迁移：v17 步语义（两表字段齐全，protocol 四源引用 + validation 引用面；F1 起目标演进 18）", () => {
   const d = freshMigratedDb();
   try {
-    assert.equal(TARGET_SCHEMA_VERSION, 17, "T08：v17 预分配（T07=v16 契约禁撞号）");
-    assert.equal(Number(d.pragma("user_version", { simple: true })), 17);
+    assert.equal(TARGET_SCHEMA_VERSION, 18, "T08：v17 预分配（T07=v16 契约禁撞号）——F1 起 v18 追加（run provenance 放宽），版本只增不减");
+    assert.equal(Number(d.pragma("user_version", { simple: true })), 18);
     const tables = tableNames(d);
     for (const t of V17_TABLES) assert.ok(tables.includes(t), `应有表 ${t}`);
 
@@ -315,7 +315,7 @@ test("v17 迁移：幂等复跑零变化（重复 runMigrations 不报错不重�
     runMigrations(d);
     const after = (d.prepare(`SELECT type,name,sql FROM sqlite_master ORDER BY name`).all() as unknown[]).map((r) => JSON.stringify(r)).join("\n");
     assert.equal(after, before, "复跑后 schema 应零变化（幂等）");
-    assert.equal(Number(d.pragma("user_version", { simple: true })), 17);
+    assert.ok(Number(d.pragma("user_version", { simple: true })) >= 17);
   } finally {
     d.close();
   }
@@ -333,7 +333,7 @@ test("v17 迁移：v16 库增量推进到 v17（user_version 16→17，v16 数�
        VALUES ('probe', 0, 0, 0, 0.002, 200, 200, '${FIXED_NOW}')`,
     );
     runMigrations(d);
-    assert.equal(Number(d.pragma("user_version", { simple: true })), 17, "v16→v17 增量推进应成功");
+    assert.ok(Number(d.pragma("user_version", { simple: true })) >= 17, "v16→v17+ 增量推进应成功");
     assert.ok(tableNames(d).includes("protocol"));
     const cost = d.prepare(`SELECT COUNT(*) AS n FROM cost_rule`).get() as { n: number };
     assert.equal(cost.n, 3, "v16 业务行升级后保留（etf-w3/stock-default/新行）");
@@ -350,7 +350,10 @@ test("v17 迁移：v16 段零改动（v1..v16 全部既有对象 schema 摘要 v
   try {
     const d = openDbFile(t.file);
     runMigrations(d, { targetVersion: 16 });
-    // 排除 v17 自身新增对象（两表/两索引/四触发器）后逐对象比对——v17 只增不改
+    // 排除 v17 自身新增对象（两表/两索引/四触发器）后逐对象比对——v17 只增不改。
+    // F1（PM handoff msg_afa5df46791c）：run 表 DDL 在 v17 段内重建放宽 data_source CHECK
+    //（容 'preloaded' 正式落库）——排除 run 表与随之重建的三个 run 索引；其余 v1..v16
+    // 对象仍逐字零改动（本断言保留全量比对）。
     const isNew = (name: string) =>
       name === "protocol" || name === "validation" || name === "protocol_freeze_guard" ||
       name === "idx_validation_protocol" || name === "idx_validation_status" ||
@@ -358,7 +361,8 @@ test("v17 迁移：v16 段零改动（v1..v16 全部既有对象 schema 摘要 v
       name === "protocol_no_update" || name === "protocol_no_delete" ||
       name === "protocol_no_reinsert" || name === "protocol_freeze_guard_no_update" ||
       name === "protocol_freeze_guard_no_delete" ||
-      name === "validation_no_update" || name === "validation_no_delete";
+      name === "validation_no_update" || name === "validation_no_delete" ||
+      name === "run" || name === "idx_run_snapshot" || name === "idx_run_revision" || name === "idx_run_engine";
     const dump = () =>
       (d.prepare(`SELECT type,name,sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY type,name`).all() as { type: string; name: string; sql: string }[])
         .filter((r) => !isNew(r.name))

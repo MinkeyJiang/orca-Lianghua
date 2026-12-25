@@ -14,7 +14,7 @@ import type Database from "better-sqlite3";
  */
 
 /** 当前 schema 目标版本（新增迁移时递增，并在 MIGRATIONS 追加对应步骤） */
-export const TARGET_SCHEMA_VERSION = 17;
+export const TARGET_SCHEMA_VERSION = 18;
 
 type MigrationStep = {
   version: number;
@@ -1239,10 +1239,80 @@ const v16: MigrationStep = {
  *   「DELETE 后重插」绕过——DB 级触发器 UPDATE 与 DELETE 均拒绝（RAISE ABORT，
  *   四枚：两表 × UPDATE/DELETE）；破坏测试直接 SQL 三连（UPDATE 红/DELETE 红/
  *   DROP 触发器后 DELETE 再重插同 id/同 version_tag 仍红）见 migration-v17.test.ts。
- * 幂等：CREATE TABLE IF NOT EXISTS + IF NOT EXISTS 索引/触发器。
+ * - F1 窄修（PM handoff msg_afa5df46791c，老板已批）：v17 run provenance 契约放宽——
+ *   v16 建表 run.data_source CHECK 仅容 NULL/'frozen'/'live'，engine 已返回 'preloaded'
+ *   （B4 行注入口径），persistRun 原样写入触发 CHECK 失败，平台主跑/第三方被迫用
+ *   data_source=NULL+degraded_reason 伪装绕过。实现在 v18 步（run-provenance-preloaded）：
+ *   本步（v17）保持原两表+冻结触发器语义不变（PM 已签收面不动），重建载体在 v18——
+ *   原因：user_version=17 的存量库（含生产）不会再跑 v17.up，只有 v18 才能把放宽
+ *   送达全部已迁移库；fresh 建库直接吃到 v17+v18 连续两步，效果等同。
+ *   v18 重建：新表（CHECK 放宽容 'preloaded'）+stash+同名重建（SQLite 标准重建法，同 v10 先例），
+ *   全程普通事务（runMigrations 统一包事）+defer_foreign_keys（单事务作用域，COMMIT 后自动复位，
+ *   非「永久关闭外键」）、不用 writable_schema；v16→v17→v18 与存量 v17→v18 双路径均成立；
+ *   升级完整保留既有 run/fill_event/equity 行、索引随之重建、AUTOINCREMENT 序延续；
+ *   未知枚举（如 'fabricated'）仍拒绝（CHECK 枚举面只增不删）；degraded_reason 语义不变。
+ * 幂等：CREATE TABLE IF NOT EXISTS + IF NOT EXISTS 索引/触发器（v17 步语义不变；
+ * run 重建幂等自检在 v18 步内：已放宽库零变化）。
  * 事务：本步骤由 runMigrations 统一包在事务内，最后推进 user_version 16→17；
- * 中途失败整体回滚且不推进版本。v16 段（T07 交付物）零改动。
+ * 中途失败整体回滚且不推进版本。v16 段 DDL 文本（T07 交付物）零改动（重建发生在 v18 步）。
  */
+
+/** F1：run 表重建（data_source CHECK 放宽容 'preloaded'）；已放宽则幂等跳过。
+ *
+ * 实现口径（SQLite 标准重建法的 FK 安全变体，全程普通事务、foreign_keys 保持 ON）：
+ * - DROP 被引用表（fill_event/equity 的 FK 父表）在 FK 立即检查下被拒（COMMIT 时亦然），
+ *   RENAME 交换法会让子表 FK 挂到旧表名上（DROP 旧表仍失败）——两者均不可用；
+ * - 本函数用 PRAGMA defer_foreign_keys=ON（单事务作用域，COMMIT 后自动复位）：
+ *   stash（CREATE TABLE AS SELECT）→ DROP run → 同名 CREATE run（新 CHECK）→ 回填 →
+ *   DROP stash → 重建三索引。COMMIT 时统一 FK 复验：任何行级违规（含回填数据坏行）
+ *   仍拒绝，事务整体回滚；defer 不是「永久关闭外键」，事务外 FK 立即强制不变（测试锁死）。
+ * - AUTOINCREMENT 序延续：sqlite_sequence.run 行随同名重建保留（回填 id 推进 seq），
+ *   新 INSERT 不重号不跳号（测试锁死）。
+ */
+function rebuildRunTableForPreloaded(d: Database.Database): void {
+  const ddl = (d.prepare(`SELECT sql FROM sqlite_master WHERE type='table' AND name='run'`).get() as { sql: string } | undefined)?.sql ?? "";
+  if (ddl.includes("'preloaded'")) return; // 幂等：fresh 重跑/已放宽库零变化
+  d.pragma("defer_foreign_keys = ON");
+  d.exec(`
+    -- 暂存既有行（含 id；AUTOINCREMENT 主键原样）
+    CREATE TABLE run_v17_stash AS SELECT * FROM run;
+    DROP TABLE run;
+    CREATE TABLE run (
+      id              INTEGER PRIMARY KEY AUTOINCREMENT,
+      snapshot_id     TEXT    NOT NULL,
+      revision_id     INTEGER NOT NULL REFERENCES strategy_revision(id),
+      cost_id         INTEGER NOT NULL REFERENCES cost_rule(id),
+      rules_id        INTEGER NOT NULL REFERENCES rules_version(id),
+      engine_id       TEXT    NOT NULL CHECK (engine_id IN ('legacy-zero-slippage', 'execution-v1')),
+      status          TEXT    NOT NULL DEFAULT 'queued'
+                      CHECK (status IN ('queued', 'running', 'done', 'failed')),
+      code            TEXT,
+      strategy        TEXT,
+      params_json     TEXT,
+      -- P1 run 复现性：canonical 参数快照 digest（与 v16 同列同语义）
+      params_digest   TEXT,
+      -- P0 数据源 provenance（F1：+ 'preloaded'——引擎行注入口径正式落库；
+      -- frozen=冻结载荷消费 / live=活表显式降级 / preloaded=调用方注入行（qfq 行价）；
+      -- NULL=历史遗留未记——v16 时代行为保留可读）
+      data_source     TEXT CHECK (data_source IS NULL OR data_source IN ('frozen', 'live', 'preloaded')),
+      degraded_reason TEXT,
+      initial_capital REAL    NOT NULL,
+      final_equity    REAL,
+      created_at      TEXT    NOT NULL
+    );
+    INSERT INTO run
+      (id, snapshot_id, revision_id, cost_id, rules_id, engine_id, status, code, strategy,
+       params_json, params_digest, data_source, degraded_reason, initial_capital, final_equity, created_at)
+    SELECT id, snapshot_id, revision_id, cost_id, rules_id, engine_id, status, code, strategy,
+           params_json, params_digest, data_source, degraded_reason, initial_capital, final_equity, created_at
+    FROM run_v17_stash;
+    DROP TABLE run_v17_stash;
+    CREATE INDEX IF NOT EXISTS idx_run_snapshot ON run (snapshot_id);
+    CREATE INDEX IF NOT EXISTS idx_run_revision ON run (revision_id);
+    CREATE INDEX IF NOT EXISTS idx_run_engine ON run (engine_id, created_at);
+  `);
+}
+
 const v17: MigrationStep = {
   version: 17,
   name: "w3-validation-framework-v17",
@@ -1334,8 +1404,24 @@ const v17: MigrationStep = {
   },
 };
 
+/**
+ * v18：F1 窄修（PM handoff msg_afa5df46791c，老板已批）——run provenance 契约放宽。
+ * run.data_source CHECK 增容 'preloaded'（引擎行注入口径正式落库；删 NULL+degraded_reason 伪装绕过）。
+ * 载体为 v18（非 v17.up 内改）：user_version=17 的存量库（含生产 dashboard.db）不会再跑 v17.up，
+ * 只有新版本步才能把放宽送达全部已迁移库；v17 步（PM 已签收面：两表+冻结触发器）不动。
+ * 实现：rebuildRunTableForPreloaded（stash+同名重建，defer_foreign_keys 单事务作用域，
+ * 全程普通事务、无 writable_schema、非永久关外键；幂等：已放宽库零变化）。
+ */
+const v18: MigrationStep = {
+  version: 18,
+  name: "run-provenance-preloaded-v18",
+  up: (d) => {
+    rebuildRunTableForPreloaded(d);
+  },
+};
+
 /** 按版本号升序排列的迁移步骤 */
-const MIGRATIONS: MigrationStep[] = [v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17];
+const MIGRATIONS: MigrationStep[] = [v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17, v18];
 
 /**
  * 执行迁移：从 user_version 逐级推进到 TARGET_SCHEMA_VERSION。

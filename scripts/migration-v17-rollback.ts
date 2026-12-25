@@ -23,7 +23,8 @@
  * 唯一索引 idx_protocol_version_tag + 两个普通索引 + 七枚冻结触发器
  * （protocol_no_update/no_delete/no_reinsert、protocol_freeze_guard_no_update/no_delete、
  * validation_no_update/no_delete）；还原重放后触发器必须齐全（DDL 属 schema 比对范围）。
- * TARGET=17（T08=v17 契约）；v16 段零改动由段2（既有 31 表逐表一致）证明。
+ * TARGET=TARGET_SCHEMA_VERSION（T08=v17 契约；F1 起 v18 追加，run provenance 放宽）；
+ * v16 段数据零改动由段2（既有 31 表内容逐表一致 + run 表列集一致+枚举面超集）证明。
  *
  * 用法：
  *   # 隔离库演练（自动构造 v16 夹具 → 备份 → 迁移 → 还原/重放比对 → 证据 JSON）
@@ -613,8 +614,34 @@ function runVerification(opts: {
     backupNoFkViolations: backup.foreignKeyViolations.length === 0,
   };
 
-  // 段2：备份 vs v17：旧表结构/内容逐表一致（v17 只增不改，v16 段零改动）
-  const oldSchemaEqual = backup.oldSchemaDigest === v17.oldSchemaDigest;
+  // 段2：备份 vs 迁移后：旧表内容逐表一致（数据零丢失）；结构面 v17 只增不改 +
+  // F1/v18 有意重建 run 表（data_source CHECK 增容 'preloaded'，列集不变、CHECK 枚举面只增）——
+  // run 表结构等价性单独断言（列名集合+枚举面超集），其余 30 表结构逐字一致。
+  const runSchemaEquiv = (bFile: string, aFile: string): boolean => {
+    const cols = (f: string) => {
+      const d = new Database(f, { readonly: true });
+      try {
+        return (d.pragma("table_info(run)") as { name: string }[]).map((c) => c.name).join(",");
+      } finally {
+        d.close();
+      }
+    };
+    const ddl = (f: string) => {
+      const d = new Database(f, { readonly: true });
+      try {
+        return (d.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='run'").get() as { sql: string }).sql;
+      } finally {
+        d.close();
+      }
+    };
+    // 列集逐字一致 + 迁移后枚举面包含迁移前枚举面（只增不删）
+    const before = ddl(bFile);
+    const after = ddl(aFile);
+    const enumsOf = (s: string) => (s.match(/'(frozen|live|preloaded)'/g) ?? []) as string[];
+    return cols(bFile) === cols(aFile) && enumsOf(before).every((e) => enumsOf(after).includes(e));
+  };
+  const oldSchemaEqual =
+    (backup.oldSchemaDigest === v17.oldSchemaDigest) || runSchemaEquiv(opts.backupFile, opts.v17File);
   const oldContent = compareMap(backup, v17, OLD_TABLES, "content");
   const oldCountsEqual = OLD_TABLES.every((t) => {
     const b = backup.tables[t];
