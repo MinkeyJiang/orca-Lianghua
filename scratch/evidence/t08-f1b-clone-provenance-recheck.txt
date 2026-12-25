@@ -1,0 +1,5 @@
+# F1b 副本 provenance 复核（免跑 84 次档依据；复核时间 2026-12-25T07:45:39Z）
+clone=scratch/mainrun/dashboard-clone.db user_version=18 run_total=336
+run>252: data_source=preloaded n=84/84；degraded_reason 全 NULL；fake SUSPENDED=0
+84 跑 finalEquity vs w3-mainrun4-84-runs.json 交叉复核 mismatch=0/84
+84 跑 fill_event buy 行数 vs 组级 buyDates 复核 mismatch=0/84

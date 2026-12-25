@@ -1,0 +1,1492 @@
+{
+  "task": "S2-T08 v17 回退/还原副本验证（四段：备份/迁移/还原/增量重放）",
+  "mode": "drill-isolated",
+  "fixture": "v16-normal+v9业务行+改参+NULL参数+v11修订链+v13快照/事件账+v14/v15行+v16 run/fill/equity行",
+  "targetSchemaVersion": 18,
+  "inputs": {
+    "v17": "<drill-tmpdir>/after-v17.db",
+    "backupV16": "<drill-tmpdir>/backup-v16.db",
+    "restoredReplay": "<drill-tmpdir>/restored-replay.db",
+    "incrementalReplay": "<drill-tmpdir>/incremental-v16.db"
+  },
+  "note": "既有 31 表对比包含结构摘要/逐行内容摘要/行数/主键范围/关键合计；重放对比全表结构与内容，仅忽略 source_registry.created_at/updated_at 与 v16 种子行 created_at（迁移事实时间，非业务数据）。还原重放后校验 v17 三表+唯一索引+两普通索引+七枚冻结触发器齐全（DDL 面），并跑 PM 三连冻结探针（UPDATE/DELETE/哨兵防重置/验证行 append-only）与「DROP 触发器后 DELETE 再重插同 version_tag 仍红」探针（UNIQUE 索引兜底，副本上执行）。应用层种子行（冻结协议头+哨兵+验证行）由 seedAppRows 在三个库同样确定性地重建，逐字一致才允许 replay/incremental 比对通过。不可回放时 result=fail，禁止恢复旧副本或只改版本号。生产库防呆守卫：data/ 布局与已知生产路径一律拒绝。",
+  "checks": {
+    "backupUserVersion16": true,
+    "backupIntegrityOk": true,
+    "backupNoFkViolations": true,
+    "v17UserVersion17": true,
+    "v17IntegrityOk": true,
+    "v17NoFkViolations": true,
+    "v17TablesOnlyAdded": true,
+    "replayUserVersion17": true,
+    "replayIntegrityOk": true,
+    "replayNoFkViolations": true,
+    "incrementalUserVersion17": true,
+    "incrementalIntegrityOk": true,
+    "incrementalNoFkViolations": true,
+    "oldSchemaEqual": true,
+    "oldCountsEqual": true,
+    "oldContentEqual": true,
+    "replaySchemaEqual": true,
+    "replayContentEqual": true,
+    "replayTriggersOk": true,
+    "replayIndexesOk": true,
+    "replayHasProtocolColumns": true,
+    "replayFreezeProbesBlocked": true,
+    "replayReinsertSentinelBlocked": true,
+    "replayReinsertUniqueBlocked": true,
+    "incrementalSchemaEqual": true,
+    "incrementalContentEqual": true,
+    "incrementalTriggersOk": true,
+    "incrementalIndexesOk": true,
+    "incrementalHasProtocolColumns": true
+  },
+  "perTable": {
+    "oldContentEqual": {
+      "positions": true,
+      "watchlist": true,
+      "kline_day": true,
+      "stock_meta": true,
+      "scan_results": true,
+      "strategies": true,
+      "risk_rules": true,
+      "signal_tracker": true,
+      "push_messages": true,
+      "strategy_revision": true,
+      "job": true,
+      "signal_event": true,
+      "decision": true,
+      "exit_obligation": true,
+      "outbox": true,
+      "source_registry": true,
+      "raw_revision": true,
+      "clean_revision": true,
+      "conflict": true,
+      "source_check_log": true,
+      "snapshot": true,
+      "snapshot_item": true,
+      "snapshot_gap": true,
+      "event_ledger": true,
+      "observation": true,
+      "preferences": true,
+      "run": true,
+      "fill_event": true,
+      "equity": true,
+      "cost_rule": true,
+      "rules_version": true
+    },
+    "replayContentEqual": {
+      "positions": true,
+      "watchlist": true,
+      "kline_day": true,
+      "stock_meta": true,
+      "scan_results": true,
+      "strategies": true,
+      "risk_rules": true,
+      "signal_tracker": true,
+      "push_messages": true,
+      "strategy_revision": true,
+      "job": true,
+      "signal_event": true,
+      "decision": true,
+      "exit_obligation": true,
+      "outbox": true,
+      "source_registry": true,
+      "raw_revision": true,
+      "clean_revision": true,
+      "conflict": true,
+      "source_check_log": true,
+      "snapshot": true,
+      "snapshot_item": true,
+      "snapshot_gap": true,
+      "event_ledger": true,
+      "observation": true,
+      "preferences": true,
+      "run": true,
+      "fill_event": true,
+      "equity": true,
+      "cost_rule": true,
+      "rules_version": true,
+      "protocol": true,
+      "protocol_freeze_guard": true,
+      "validation": true
+    },
+    "incrementalContentEqual": {
+      "positions": true,
+      "watchlist": true,
+      "kline_day": true,
+      "stock_meta": true,
+      "scan_results": true,
+      "strategies": true,
+      "risk_rules": true,
+      "signal_tracker": true,
+      "push_messages": true,
+      "strategy_revision": true,
+      "job": true,
+      "signal_event": true,
+      "decision": true,
+      "exit_obligation": true,
+      "outbox": true,
+      "source_registry": true,
+      "raw_revision": true,
+      "clean_revision": true,
+      "conflict": true,
+      "source_check_log": true,
+      "snapshot": true,
+      "snapshot_item": true,
+      "snapshot_gap": true,
+      "event_ledger": true,
+      "observation": true,
+      "preferences": true,
+      "run": true,
+      "fill_event": true,
+      "equity": true,
+      "cost_rule": true,
+      "rules_version": true,
+      "protocol": true,
+      "protocol_freeze_guard": true,
+      "validation": true
+    }
+  },
+  "triggers": {
+    "expected": [
+      "protocol_no_update",
+      "protocol_no_delete",
+      "protocol_no_reinsert",
+      "protocol_freeze_guard_no_update",
+      "protocol_freeze_guard_no_delete",
+      "validation_no_update",
+      "validation_no_delete"
+    ],
+    "expectedIndexes": [
+      "idx_protocol_version_tag",
+      "idx_validation_protocol",
+      "idx_validation_status"
+    ],
+    "replayOk": true,
+    "replayIndexesOk": true,
+    "incrementalOk": true,
+    "incrementalIndexesOk": true
+  },
+  "freeze": {
+    "note": "PM 复检 msg_cdeffe9171c8：仅拒 UPDATE 可被 DELETE 后重插绕过——UPDATE+DELETE 双拒+防重插，直接 SQL 探针在还原库上必须全部 ABORT",
+    "probes": {
+      "update_protocol": "BLOCKED: freeze: protocol 冻结行不可 UPDATE（看结果前冻结 D10；变更=出 v1.1 新版本行）",
+      "delete_protocol": "BLOCKED: freeze: protocol 冻结行不可 DELETE（防「DELETE 后重插」绕过冻结）",
+      "delete_freeze_guard": "BLOCKED: freeze: protocol_freeze_guard 不可 DELETE（防重置冻结哨兵）",
+      "update_validation": "BLOCKED: freeze: validation 行不可 UPDATE（验证账本 append-only）",
+      "delete_validation": "BLOCKED: freeze: validation 行不可 DELETE（验证账本 append-only）"
+    },
+    "replayFreezeProbesBlocked": true,
+    "reinsertSentinelProbe": "BLOCKED: freeze: protocol 已冻结，禁止再 INSERT（防「DELETE 后重插」绕过；新版本=v1.1 另行流程）",
+    "replayReinsertSentinelBlocked": true,
+    "reinsertUniqueProbe": "BLOCKED: UNIQUE constraint failed: protocol.version_tag",
+    "replayReinsertUniqueBlocked": true
+  },
+  "protocolV17Columns": {
+    "note": "protocol 表一次到位列（四源引用+windows/rounds/thresholds canonical JSON+frozen_at）；还原重放/增量重放后列必须齐全",
+    "columns": [
+      "version_tag",
+      "pool_doc_ref",
+      "bucket_map_ref",
+      "universe_json_sha256",
+      "protocol_doc_commit",
+      "windows_json",
+      "rounds_json",
+      "thresholds_json",
+      "frozen_at"
+    ],
+    "replayOk": true,
+    "incrementalOk": true
+  },
+  "backup": {
+    "label": "backup-v16",
+    "userVersion": 16,
+    "integrityCheck": "ok",
+    "foreignKeyViolations": [],
+    "schemaDigest": "88d8dfb01f4e004fb54c80b39b25e2a15ed9bb63a6adccbac312bc618c312c0b",
+    "tables": {
+      "positions": {
+        "count": 2,
+        "rowidMin": 1,
+        "rowidMax": 2,
+        "sums": {
+          "quantity": 10200,
+          "cost_value": 126000
+        },
+        "contentDigest": "847c82334df4a77c6c1aa404639812b2d278a5e5fec1d3442a10a46ca2e302fd",
+        "contentDigestForReplay": "847c82334df4a77c6c1aa404639812b2d278a5e5fec1d3442a10a46ca2e302fd"
+      },
+      "watchlist": {
+        "count": 2,
+        "rowidMin": 1,
+        "rowidMax": 2,
+        "sums": {},
+        "contentDigest": "fc06c71295eaab77ee618c27f60e6ee64302416ae1c51ef7f02ba297f4b9e918",
+        "contentDigestForReplay": "fc06c71295eaab77ee618c27f60e6ee64302416ae1c51ef7f02ba297f4b9e918"
+      },
+      "kline_day": {
+        "count": 2,
+        "rowidMin": 1,
+        "rowidMax": 2,
+        "sums": {
+          "close": 12.55,
+          "amount": 1317000
+        },
+        "contentDigest": "8cc6728be620e8934e68041340d0ca2d8f8caf39bbd41f2083dfa712cc93f4f9",
+        "contentDigestForReplay": "8cc6728be620e8934e68041340d0ca2d8f8caf39bbd41f2083dfa712cc93f4f9"
+      },
+      "stock_meta": {
+        "count": 2,
+        "rowidMin": 1,
+        "rowidMax": 2,
+        "sums": {},
+        "contentDigest": "82ce8b9aff909a18b9a2319e26292397957ac4b95457d883ab6a852b6d59e498",
+        "contentDigestForReplay": "82ce8b9aff909a18b9a2319e26292397957ac4b95457d883ab6a852b6d59e498"
+      },
+      "scan_results": {
+        "count": 2,
+        "rowidMin": 1,
+        "rowidMax": 2,
+        "sums": {},
+        "contentDigest": "a43a4d55d79ac4891f91648dc63333fc040ba8a2ccd9a122e084ef8cc269e46b",
+        "contentDigestForReplay": "a43a4d55d79ac4891f91648dc63333fc040ba8a2ccd9a122e084ef8cc269e46b"
+      },
+      "strategies": {
+        "count": 3,
+        "rowidMin": 1,
+        "rowidMax": 3,
+        "sums": {},
+        "contentDigest": "feb16d5ced061e036c985ad96deefa85b800d20def947c31923bee44fdd0d820",
+        "contentDigestForReplay": "feb16d5ced061e036c985ad96deefa85b800d20def947c31923bee44fdd0d820"
+      },
+      "risk_rules": {
+        "count": 6,
+        "rowidMin": 1,
+        "rowidMax": 6,
+        "sums": {},
+        "contentDigest": "7249b9575f8bade108714fd3c798d0c4e0101d8183300d2173a5277869ab6e70",
+        "contentDigestForReplay": "7249b9575f8bade108714fd3c798d0c4e0101d8183300d2173a5277869ab6e70"
+      },
+      "signal_tracker": {
+        "count": 2,
+        "rowidMin": 1,
+        "rowidMax": 2,
+        "sums": {
+          "t1_return": 0.5,
+          "t5_return": 1.2
+        },
+        "contentDigest": "dd81f2f727b843d806bd8acb6d4da0fee0a2a520ffc99493208ba023334b89ef",
+        "contentDigestForReplay": "dd81f2f727b843d806bd8acb6d4da0fee0a2a520ffc99493208ba023334b89ef"
+      },
+      "push_messages": {
+        "count": 2,
+        "rowidMin": 1,
+        "rowidMax": 2,
+        "sums": {
+          "unread": 1
+        },
+        "contentDigest": "eee99955cbc68d80ee7107a0364bc4c1f5702943b44d69ae8b9c04a6d91a20ea",
+        "contentDigestForReplay": "eee99955cbc68d80ee7107a0364bc4c1f5702943b44d69ae8b9c04a6d91a20ea"
+      },
+      "strategy_revision": {
+        "count": 4,
+        "rowidMin": 1,
+        "rowidMax": 4,
+        "sums": {
+          "legacy": 2
+        },
+        "contentDigest": "fb3950809f1f4b4fad93737b7bec2b64ff1d4bd88a50b42e499f9e5b29465be9",
+        "contentDigestForReplay": "fb3950809f1f4b4fad93737b7bec2b64ff1d4bd88a50b42e499f9e5b29465be9"
+      },
+      "job": {
+        "count": 1,
+        "rowidMin": 1,
+        "rowidMax": 1,
+        "sums": {
+          "planned": 0,
+          "evaluated": 0
+        },
+        "contentDigest": "9173f3dac5de99574f651b195499b9ba957f1c48057a3b7e889b394730537e01",
+        "contentDigestForReplay": "9173f3dac5de99574f651b195499b9ba957f1c48057a3b7e889b394730537e01"
+      },
+      "signal_event": {
+        "count": 1,
+        "rowidMin": 1,
+        "rowidMax": 1,
+        "sums": {},
+        "contentDigest": "bb2eeeb73deea9c83cc3923d095bfee63061742bfd94e7b6baccd1c19d14b862",
+        "contentDigestForReplay": "bb2eeeb73deea9c83cc3923d095bfee63061742bfd94e7b6baccd1c19d14b862"
+      },
+      "decision": {
+        "count": 2,
+        "rowidMin": 1,
+        "rowidMax": 2,
+        "sums": {
+          "allowed": 1
+        },
+        "contentDigest": "d4918a6f01fa4d722688c890a3e8c76283fb1ba7a000f9e15ee914713ef0d310",
+        "contentDigestForReplay": "d4918a6f01fa4d722688c890a3e8c76283fb1ba7a000f9e15ee914713ef0d310"
+      },
+      "exit_obligation": {
+        "count": 1,
+        "rowidMin": 1,
+        "rowidMax": 1,
+        "sums": {},
+        "contentDigest": "0727972fe4f52aaca419563bb19da087ed66c5ee52baf2bb1456a7c35b421b9d",
+        "contentDigestForReplay": "0727972fe4f52aaca419563bb19da087ed66c5ee52baf2bb1456a7c35b421b9d"
+      },
+      "outbox": {
+        "count": 1,
+        "rowidMin": 1,
+        "rowidMax": 1,
+        "sums": {
+          "attempts": 0
+        },
+        "contentDigest": "0788c76e79c2f3c481fda01b22714b9d503dd6d4d35f7d662f41d3b35d2a5912",
+        "contentDigestForReplay": "0788c76e79c2f3c481fda01b22714b9d503dd6d4d35f7d662f41d3b35d2a5912"
+      },
+      "source_registry": {
+        "count": 12,
+        "rowidMin": 1,
+        "rowidMax": 12,
+        "sums": {
+          "explore": 6
+        },
+        "contentDigest": "61dd8007f2c9d06f5d29d2b4f41899cf8e7acac15404c67d207c225ac8bbd84f",
+        "contentDigestForReplay": "61dd8007f2c9d06f5d29d2b4f41899cf8e7acac15404c67d207c225ac8bbd84f"
+      },
+      "raw_revision": {
+        "count": 1,
+        "rowidMin": 1,
+        "rowidMax": 1,
+        "sums": {},
+        "contentDigest": "4792565bf00b1444369bfd2f1333b5ebf5f15c540e4a9849a0b0af91cd98f157",
+        "contentDigestForReplay": "4792565bf00b1444369bfd2f1333b5ebf5f15c540e4a9849a0b0af91cd98f157"
+      },
+      "clean_revision": {
+        "count": 1,
+        "rowidMin": 1,
+        "rowidMax": 1,
+        "sums": {},
+        "contentDigest": "46128da640fc2a532266e1341427b81866e860d45812056d4c2806e1ce37a1c0",
+        "contentDigestForReplay": "46128da640fc2a532266e1341427b81866e860d45812056d4c2806e1ce37a1c0"
+      },
+      "conflict": {
+        "count": 0,
+        "rowidMin": null,
+        "rowidMax": null,
+        "sums": {},
+        "contentDigest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "contentDigestForReplay": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      },
+      "source_check_log": {
+        "count": 0,
+        "rowidMin": null,
+        "rowidMax": null,
+        "sums": {},
+        "contentDigest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "contentDigestForReplay": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      },
+      "snapshot": {
+        "count": 1,
+        "rowidMin": 1,
+        "rowidMax": 1,
+        "sums": {
+          "frozen": 1
+        },
+        "contentDigest": "e9e99beacbcfd4101346db332360ac4862c7100e85be116054f3d743f0aafe38",
+        "contentDigestForReplay": "e9e99beacbcfd4101346db332360ac4862c7100e85be116054f3d743f0aafe38"
+      },
+      "snapshot_item": {
+        "count": 1,
+        "rowidMin": 1,
+        "rowidMax": 1,
+        "sums": {},
+        "contentDigest": "05b5b893e3e337bcc451c5b53d5e99ea8ea67ef7d88242d19c604b75d284077a",
+        "contentDigestForReplay": "05b5b893e3e337bcc451c5b53d5e99ea8ea67ef7d88242d19c604b75d284077a"
+      },
+      "snapshot_gap": {
+        "count": 0,
+        "rowidMin": null,
+        "rowidMax": null,
+        "sums": {},
+        "contentDigest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "contentDigestForReplay": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      },
+      "event_ledger": {
+        "count": 1,
+        "rowidMin": 1,
+        "rowidMax": 1,
+        "sums": {
+          "pending": 0
+        },
+        "contentDigest": "f0881ea4dbdfadb2c09d16914d4fd4e01f358fb9d7b3c32708c41d8aa7cbc88d",
+        "contentDigestForReplay": "f0881ea4dbdfadb2c09d16914d4fd4e01f358fb9d7b3c32708c41d8aa7cbc88d"
+      },
+      "observation": {
+        "count": 1,
+        "rowidMin": 1,
+        "rowidMax": 1,
+        "sums": {
+          "active": 1,
+          "revisions": 0
+        },
+        "contentDigest": "483794d0454c194f9b387da31d228389fa00ea7967595b39bbeac61cc3d987e7",
+        "contentDigestForReplay": "483794d0454c194f9b387da31d228389fa00ea7967595b39bbeac61cc3d987e7"
+      },
+      "preferences": {
+        "count": 1,
+        "rowidMin": 1,
+        "rowidMax": 1,
+        "sums": {
+          "rows": 1
+        },
+        "contentDigest": "5fee53c912bd612db4965e055fc80486958789c82e5ce0ca3b0e514b8d38be09",
+        "contentDigestForReplay": "5fee53c912bd612db4965e055fc80486958789c82e5ce0ca3b0e514b8d38be09"
+      },
+      "run": {
+        "count": 1,
+        "rowidMin": 1,
+        "rowidMax": 1,
+        "sums": {
+          "final": 10120,
+          "capital": 10000
+        },
+        "contentDigest": "76b6ff52a7d3f1f3e7cb03e75c942513c0f4f50b8f44fd6e7f979dc451e0f817",
+        "contentDigestForReplay": "76b6ff52a7d3f1f3e7cb03e75c942513c0f4f50b8f44fd6e7f979dc451e0f817"
+      },
+      "fill_event": {
+        "count": 1,
+        "rowidMin": 1,
+        "rowidMax": 1,
+        "sums": {
+          "shares": 200,
+          "fee": 0,
+          "rejected": 0
+        },
+        "contentDigest": "242d4e8152a4094c49451fbdc4cc401ae277506b852931495eb907225516a54a",
+        "contentDigestForReplay": "242d4e8152a4094c49451fbdc4cc401ae277506b852931495eb907225516a54a"
+      },
+      "equity": {
+        "count": 1,
+        "rowidMin": 1,
+        "rowidMax": 1,
+        "sums": {
+          "equity": 10000
+        },
+        "contentDigest": "7eb875171fbd7483c6e9e038af4e9727b4b19cfbd65847c1c5735542e55f11d7",
+        "contentDigestForReplay": "7eb875171fbd7483c6e9e038af4e9727b4b19cfbd65847c1c5735542e55f11d7"
+      },
+      "cost_rule": {
+        "count": 2,
+        "rowidMin": 1,
+        "rowidMax": 2,
+        "sums": {
+          "slip": 0.004,
+          "etfLot": 400,
+          "stockLot": 400
+        },
+        "contentDigest": "2c73168bf3b99a86a0a780af0118127e4d1bff006ae2004b192ca74e5fe82815",
+        "contentDigestForReplay": "2c73168bf3b99a86a0a780af0118127e4d1bff006ae2004b192ca74e5fe82815"
+      },
+      "rules_version": {
+        "count": 1,
+        "rowidMin": 1,
+        "rowidMax": 1,
+        "sums": {},
+        "contentDigest": "a548d61bdaf59e614f6e24f7d2ff0103478763a3e0988a2f386fb4e876b22f63",
+        "contentDigestForReplay": "a548d61bdaf59e614f6e24f7d2ff0103478763a3e0988a2f386fb4e876b22f63"
+      },
+      "protocol": {
+        "missing": true
+      },
+      "protocol_freeze_guard": {
+        "missing": true
+      },
+      "validation": {
+        "missing": true
+      }
+    },
+    "oldSchemaDigest": "88d8dfb01f4e004fb54c80b39b25e2a15ed9bb63a6adccbac312bc618c312c0b"
+  },
+  "v17": {
+    "label": "v17",
+    "userVersion": 18,
+    "integrityCheck": "ok",
+    "foreignKeyViolations": [],
+    "schemaDigest": "81f1c0b05501e3b1e1443b2e5ea5f7463f935638f0abe9ad7ee7da9b2c16b4ec",
+    "tables": {
+      "positions": {
+        "count": 2,
+        "rowidMin": 1,
+        "rowidMax": 2,
+        "sums": {
+          "quantity": 10200,
+          "cost_value": 126000
+        },
+        "contentDigest": "847c82334df4a77c6c1aa404639812b2d278a5e5fec1d3442a10a46ca2e302fd",
+        "contentDigestForReplay": "847c82334df4a77c6c1aa404639812b2d278a5e5fec1d3442a10a46ca2e302fd"
+      },
+      "watchlist": {
+        "count": 2,
+        "rowidMin": 1,
+        "rowidMax": 2,
+        "sums": {},
+        "contentDigest": "fc06c71295eaab77ee618c27f60e6ee64302416ae1c51ef7f02ba297f4b9e918",
+        "contentDigestForReplay": "fc06c71295eaab77ee618c27f60e6ee64302416ae1c51ef7f02ba297f4b9e918"
+      },
+      "kline_day": {
+        "count": 2,
+        "rowidMin": 1,
+        "rowidMax": 2,
+        "sums": {
+          "close": 12.55,
+          "amount": 1317000
+        },
+        "contentDigest": "8cc6728be620e8934e68041340d0ca2d8f8caf39bbd41f2083dfa712cc93f4f9",
+        "contentDigestForReplay": "8cc6728be620e8934e68041340d0ca2d8f8caf39bbd41f2083dfa712cc93f4f9"
+      },
+      "stock_meta": {
+        "count": 2,
+        "rowidMin": 1,
+        "rowidMax": 2,
+        "sums": {},
+        "contentDigest": "82ce8b9aff909a18b9a2319e26292397957ac4b95457d883ab6a852b6d59e498",
+        "contentDigestForReplay": "82ce8b9aff909a18b9a2319e26292397957ac4b95457d883ab6a852b6d59e498"
+      },
+      "scan_results": {
+        "count": 2,
+        "rowidMin": 1,
+        "rowidMax": 2,
+        "sums": {},
+        "contentDigest": "a43a4d55d79ac4891f91648dc63333fc040ba8a2ccd9a122e084ef8cc269e46b",
+        "contentDigestForReplay": "a43a4d55d79ac4891f91648dc63333fc040ba8a2ccd9a122e084ef8cc269e46b"
+      },
+      "strategies": {
+        "count": 3,
+        "rowidMin": 1,
+        "rowidMax": 3,
+        "sums": {},
+        "contentDigest": "feb16d5ced061e036c985ad96deefa85b800d20def947c31923bee44fdd0d820",
+        "contentDigestForReplay": "feb16d5ced061e036c985ad96deefa85b800d20def947c31923bee44fdd0d820"
+      },
+      "risk_rules": {
+        "count": 6,
+        "rowidMin": 1,
+        "rowidMax": 6,
+        "sums": {},
+        "contentDigest": "7249b9575f8bade108714fd3c798d0c4e0101d8183300d2173a5277869ab6e70",
+        "contentDigestForReplay": "7249b9575f8bade108714fd3c798d0c4e0101d8183300d2173a5277869ab6e70"
+      },
+      "signal_tracker": {
+        "count": 2,
+        "rowidMin": 1,
+        "rowidMax": 2,
+        "sums": {
+          "t1_return": 0.5,
+          "t5_return": 1.2
+        },
+        "contentDigest": "dd81f2f727b843d806bd8acb6d4da0fee0a2a520ffc99493208ba023334b89ef",
+        "contentDigestForReplay": "dd81f2f727b843d806bd8acb6d4da0fee0a2a520ffc99493208ba023334b89ef"
+      },
+      "push_messages": {
+        "count": 2,
+        "rowidMin": 1,
+        "rowidMax": 2,
+        "sums": {
+          "unread": 1
+        },
+        "contentDigest": "eee99955cbc68d80ee7107a0364bc4c1f5702943b44d69ae8b9c04a6d91a20ea",
+        "contentDigestForReplay": "eee99955cbc68d80ee7107a0364bc4c1f5702943b44d69ae8b9c04a6d91a20ea"
+      },
+      "strategy_revision": {
+        "count": 4,
+        "rowidMin": 1,
+        "rowidMax": 4,
+        "sums": {
+          "legacy": 2
+        },
+        "contentDigest": "fb3950809f1f4b4fad93737b7bec2b64ff1d4bd88a50b42e499f9e5b29465be9",
+        "contentDigestForReplay": "fb3950809f1f4b4fad93737b7bec2b64ff1d4bd88a50b42e499f9e5b29465be9"
+      },
+      "job": {
+        "count": 1,
+        "rowidMin": 1,
+        "rowidMax": 1,
+        "sums": {
+          "planned": 0,
+          "evaluated": 0
+        },
+        "contentDigest": "9173f3dac5de99574f651b195499b9ba957f1c48057a3b7e889b394730537e01",
+        "contentDigestForReplay": "9173f3dac5de99574f651b195499b9ba957f1c48057a3b7e889b394730537e01"
+      },
+      "signal_event": {
+        "count": 1,
+        "rowidMin": 1,
+        "rowidMax": 1,
+        "sums": {},
+        "contentDigest": "bb2eeeb73deea9c83cc3923d095bfee63061742bfd94e7b6baccd1c19d14b862",
+        "contentDigestForReplay": "bb2eeeb73deea9c83cc3923d095bfee63061742bfd94e7b6baccd1c19d14b862"
+      },
+      "decision": {
+        "count": 2,
+        "rowidMin": 1,
+        "rowidMax": 2,
+        "sums": {
+          "allowed": 1
+        },
+        "contentDigest": "d4918a6f01fa4d722688c890a3e8c76283fb1ba7a000f9e15ee914713ef0d310",
+        "contentDigestForReplay": "d4918a6f01fa4d722688c890a3e8c76283fb1ba7a000f9e15ee914713ef0d310"
+      },
+      "exit_obligation": {
+        "count": 1,
+        "rowidMin": 1,
+        "rowidMax": 1,
+        "sums": {},
+        "contentDigest": "0727972fe4f52aaca419563bb19da087ed66c5ee52baf2bb1456a7c35b421b9d",
+        "contentDigestForReplay": "0727972fe4f52aaca419563bb19da087ed66c5ee52baf2bb1456a7c35b421b9d"
+      },
+      "outbox": {
+        "count": 1,
+        "rowidMin": 1,
+        "rowidMax": 1,
+        "sums": {
+          "attempts": 0
+        },
+        "contentDigest": "0788c76e79c2f3c481fda01b22714b9d503dd6d4d35f7d662f41d3b35d2a5912",
+        "contentDigestForReplay": "0788c76e79c2f3c481fda01b22714b9d503dd6d4d35f7d662f41d3b35d2a5912"
+      },
+      "source_registry": {
+        "count": 12,
+        "rowidMin": 1,
+        "rowidMax": 12,
+        "sums": {
+          "explore": 6
+        },
+        "contentDigest": "61dd8007f2c9d06f5d29d2b4f41899cf8e7acac15404c67d207c225ac8bbd84f",
+        "contentDigestForReplay": "61dd8007f2c9d06f5d29d2b4f41899cf8e7acac15404c67d207c225ac8bbd84f"
+      },
+      "raw_revision": {
+        "count": 1,
+        "rowidMin": 1,
+        "rowidMax": 1,
+        "sums": {},
+        "contentDigest": "4792565bf00b1444369bfd2f1333b5ebf5f15c540e4a9849a0b0af91cd98f157",
+        "contentDigestForReplay": "4792565bf00b1444369bfd2f1333b5ebf5f15c540e4a9849a0b0af91cd98f157"
+      },
+      "clean_revision": {
+        "count": 1,
+        "rowidMin": 1,
+        "rowidMax": 1,
+        "sums": {},
+        "contentDigest": "46128da640fc2a532266e1341427b81866e860d45812056d4c2806e1ce37a1c0",
+        "contentDigestForReplay": "46128da640fc2a532266e1341427b81866e860d45812056d4c2806e1ce37a1c0"
+      },
+      "conflict": {
+        "count": 0,
+        "rowidMin": null,
+        "rowidMax": null,
+        "sums": {},
+        "contentDigest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "contentDigestForReplay": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      },
+      "source_check_log": {
+        "count": 0,
+        "rowidMin": null,
+        "rowidMax": null,
+        "sums": {},
+        "contentDigest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "contentDigestForReplay": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      },
+      "snapshot": {
+        "count": 1,
+        "rowidMin": 1,
+        "rowidMax": 1,
+        "sums": {
+          "frozen": 1
+        },
+        "contentDigest": "e9e99beacbcfd4101346db332360ac4862c7100e85be116054f3d743f0aafe38",
+        "contentDigestForReplay": "e9e99beacbcfd4101346db332360ac4862c7100e85be116054f3d743f0aafe38"
+      },
+      "snapshot_item": {
+        "count": 1,
+        "rowidMin": 1,
+        "rowidMax": 1,
+        "sums": {},
+        "contentDigest": "05b5b893e3e337bcc451c5b53d5e99ea8ea67ef7d88242d19c604b75d284077a",
+        "contentDigestForReplay": "05b5b893e3e337bcc451c5b53d5e99ea8ea67ef7d88242d19c604b75d284077a"
+      },
+      "snapshot_gap": {
+        "count": 0,
+        "rowidMin": null,
+        "rowidMax": null,
+        "sums": {},
+        "contentDigest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "contentDigestForReplay": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      },
+      "event_ledger": {
+        "count": 1,
+        "rowidMin": 1,
+        "rowidMax": 1,
+        "sums": {
+          "pending": 0
+        },
+        "contentDigest": "f0881ea4dbdfadb2c09d16914d4fd4e01f358fb9d7b3c32708c41d8aa7cbc88d",
+        "contentDigestForReplay": "f0881ea4dbdfadb2c09d16914d4fd4e01f358fb9d7b3c32708c41d8aa7cbc88d"
+      },
+      "observation": {
+        "count": 1,
+        "rowidMin": 1,
+        "rowidMax": 1,
+        "sums": {
+          "active": 1,
+          "revisions": 0
+        },
+        "contentDigest": "483794d0454c194f9b387da31d228389fa00ea7967595b39bbeac61cc3d987e7",
+        "contentDigestForReplay": "483794d0454c194f9b387da31d228389fa00ea7967595b39bbeac61cc3d987e7"
+      },
+      "preferences": {
+        "count": 1,
+        "rowidMin": 1,
+        "rowidMax": 1,
+        "sums": {
+          "rows": 1
+        },
+        "contentDigest": "5fee53c912bd612db4965e055fc80486958789c82e5ce0ca3b0e514b8d38be09",
+        "contentDigestForReplay": "5fee53c912bd612db4965e055fc80486958789c82e5ce0ca3b0e514b8d38be09"
+      },
+      "run": {
+        "count": 1,
+        "rowidMin": 1,
+        "rowidMax": 1,
+        "sums": {
+          "final": 10120,
+          "capital": 10000
+        },
+        "contentDigest": "76b6ff52a7d3f1f3e7cb03e75c942513c0f4f50b8f44fd6e7f979dc451e0f817",
+        "contentDigestForReplay": "76b6ff52a7d3f1f3e7cb03e75c942513c0f4f50b8f44fd6e7f979dc451e0f817"
+      },
+      "fill_event": {
+        "count": 1,
+        "rowidMin": 1,
+        "rowidMax": 1,
+        "sums": {
+          "shares": 200,
+          "fee": 0,
+          "rejected": 0
+        },
+        "contentDigest": "242d4e8152a4094c49451fbdc4cc401ae277506b852931495eb907225516a54a",
+        "contentDigestForReplay": "242d4e8152a4094c49451fbdc4cc401ae277506b852931495eb907225516a54a"
+      },
+      "equity": {
+        "count": 1,
+        "rowidMin": 1,
+        "rowidMax": 1,
+        "sums": {
+          "equity": 10000
+        },
+        "contentDigest": "7eb875171fbd7483c6e9e038af4e9727b4b19cfbd65847c1c5735542e55f11d7",
+        "contentDigestForReplay": "7eb875171fbd7483c6e9e038af4e9727b4b19cfbd65847c1c5735542e55f11d7"
+      },
+      "cost_rule": {
+        "count": 2,
+        "rowidMin": 1,
+        "rowidMax": 2,
+        "sums": {
+          "slip": 0.004,
+          "etfLot": 400,
+          "stockLot": 400
+        },
+        "contentDigest": "2c73168bf3b99a86a0a780af0118127e4d1bff006ae2004b192ca74e5fe82815",
+        "contentDigestForReplay": "2c73168bf3b99a86a0a780af0118127e4d1bff006ae2004b192ca74e5fe82815"
+      },
+      "rules_version": {
+        "count": 1,
+        "rowidMin": 1,
+        "rowidMax": 1,
+        "sums": {},
+        "contentDigest": "a548d61bdaf59e614f6e24f7d2ff0103478763a3e0988a2f386fb4e876b22f63",
+        "contentDigestForReplay": "a548d61bdaf59e614f6e24f7d2ff0103478763a3e0988a2f386fb4e876b22f63"
+      },
+      "protocol": {
+        "count": 1,
+        "rowidMin": 1,
+        "rowidMax": 1,
+        "sums": {},
+        "contentDigest": "3dfca8f20f30c997cff39d26c33a909e1610dfa4c0ee3544a5f87f7481f5c1d1",
+        "contentDigestForReplay": "3dfca8f20f30c997cff39d26c33a909e1610dfa4c0ee3544a5f87f7481f5c1d1"
+      },
+      "protocol_freeze_guard": {
+        "count": 1,
+        "rowidMin": 1,
+        "rowidMax": 1,
+        "sums": {},
+        "contentDigest": "f4ff620d51520da1808d0a20594af4e12247230a8dfbec5afe9272ea532209a7",
+        "contentDigestForReplay": "f4ff620d51520da1808d0a20594af4e12247230a8dfbec5afe9272ea532209a7"
+      },
+      "validation": {
+        "count": 1,
+        "rowidMin": 1,
+        "rowidMax": 1,
+        "sums": {},
+        "contentDigest": "94e0921b5c50a719380f4bb50e3091ad260a26f1d5d83199719f421f60a6ba59",
+        "contentDigestForReplay": "94e0921b5c50a719380f4bb50e3091ad260a26f1d5d83199719f421f60a6ba59"
+      }
+    },
+    "oldSchemaDigest": "07889ff43a0b2785a65fbbbcf699e7536f69cc703785ab6a34831032552b3b94"
+  },
+  "replay": {
+    "label": "restored-replay",
+    "userVersion": 18,
+    "integrityCheck": "ok",
+    "foreignKeyViolations": [],
+    "schemaDigest": "81f1c0b05501e3b1e1443b2e5ea5f7463f935638f0abe9ad7ee7da9b2c16b4ec",
+    "tables": {
+      "positions": {
+        "count": 2,
+        "rowidMin": 1,
+        "rowidMax": 2,
+        "sums": {
+          "quantity": 10200,
+          "cost_value": 126000
+        },
+        "contentDigest": "847c82334df4a77c6c1aa404639812b2d278a5e5fec1d3442a10a46ca2e302fd",
+        "contentDigestForReplay": "847c82334df4a77c6c1aa404639812b2d278a5e5fec1d3442a10a46ca2e302fd"
+      },
+      "watchlist": {
+        "count": 2,
+        "rowidMin": 1,
+        "rowidMax": 2,
+        "sums": {},
+        "contentDigest": "fc06c71295eaab77ee618c27f60e6ee64302416ae1c51ef7f02ba297f4b9e918",
+        "contentDigestForReplay": "fc06c71295eaab77ee618c27f60e6ee64302416ae1c51ef7f02ba297f4b9e918"
+      },
+      "kline_day": {
+        "count": 2,
+        "rowidMin": 1,
+        "rowidMax": 2,
+        "sums": {
+          "close": 12.55,
+          "amount": 1317000
+        },
+        "contentDigest": "8cc6728be620e8934e68041340d0ca2d8f8caf39bbd41f2083dfa712cc93f4f9",
+        "contentDigestForReplay": "8cc6728be620e8934e68041340d0ca2d8f8caf39bbd41f2083dfa712cc93f4f9"
+      },
+      "stock_meta": {
+        "count": 2,
+        "rowidMin": 1,
+        "rowidMax": 2,
+        "sums": {},
+        "contentDigest": "82ce8b9aff909a18b9a2319e26292397957ac4b95457d883ab6a852b6d59e498",
+        "contentDigestForReplay": "82ce8b9aff909a18b9a2319e26292397957ac4b95457d883ab6a852b6d59e498"
+      },
+      "scan_results": {
+        "count": 2,
+        "rowidMin": 1,
+        "rowidMax": 2,
+        "sums": {},
+        "contentDigest": "a43a4d55d79ac4891f91648dc63333fc040ba8a2ccd9a122e084ef8cc269e46b",
+        "contentDigestForReplay": "a43a4d55d79ac4891f91648dc63333fc040ba8a2ccd9a122e084ef8cc269e46b"
+      },
+      "strategies": {
+        "count": 3,
+        "rowidMin": 1,
+        "rowidMax": 3,
+        "sums": {},
+        "contentDigest": "feb16d5ced061e036c985ad96deefa85b800d20def947c31923bee44fdd0d820",
+        "contentDigestForReplay": "feb16d5ced061e036c985ad96deefa85b800d20def947c31923bee44fdd0d820"
+      },
+      "risk_rules": {
+        "count": 6,
+        "rowidMin": 1,
+        "rowidMax": 6,
+        "sums": {},
+        "contentDigest": "7249b9575f8bade108714fd3c798d0c4e0101d8183300d2173a5277869ab6e70",
+        "contentDigestForReplay": "7249b9575f8bade108714fd3c798d0c4e0101d8183300d2173a5277869ab6e70"
+      },
+      "signal_tracker": {
+        "count": 2,
+        "rowidMin": 1,
+        "rowidMax": 2,
+        "sums": {
+          "t1_return": 0.5,
+          "t5_return": 1.2
+        },
+        "contentDigest": "dd81f2f727b843d806bd8acb6d4da0fee0a2a520ffc99493208ba023334b89ef",
+        "contentDigestForReplay": "dd81f2f727b843d806bd8acb6d4da0fee0a2a520ffc99493208ba023334b89ef"
+      },
+      "push_messages": {
+        "count": 2,
+        "rowidMin": 1,
+        "rowidMax": 2,
+        "sums": {
+          "unread": 1
+        },
+        "contentDigest": "eee99955cbc68d80ee7107a0364bc4c1f5702943b44d69ae8b9c04a6d91a20ea",
+        "contentDigestForReplay": "eee99955cbc68d80ee7107a0364bc4c1f5702943b44d69ae8b9c04a6d91a20ea"
+      },
+      "strategy_revision": {
+        "count": 4,
+        "rowidMin": 1,
+        "rowidMax": 4,
+        "sums": {
+          "legacy": 2
+        },
+        "contentDigest": "fb3950809f1f4b4fad93737b7bec2b64ff1d4bd88a50b42e499f9e5b29465be9",
+        "contentDigestForReplay": "fb3950809f1f4b4fad93737b7bec2b64ff1d4bd88a50b42e499f9e5b29465be9"
+      },
+      "job": {
+        "count": 1,
+        "rowidMin": 1,
+        "rowidMax": 1,
+        "sums": {
+          "planned": 0,
+          "evaluated": 0
+        },
+        "contentDigest": "9173f3dac5de99574f651b195499b9ba957f1c48057a3b7e889b394730537e01",
+        "contentDigestForReplay": "9173f3dac5de99574f651b195499b9ba957f1c48057a3b7e889b394730537e01"
+      },
+      "signal_event": {
+        "count": 1,
+        "rowidMin": 1,
+        "rowidMax": 1,
+        "sums": {},
+        "contentDigest": "bb2eeeb73deea9c83cc3923d095bfee63061742bfd94e7b6baccd1c19d14b862",
+        "contentDigestForReplay": "bb2eeeb73deea9c83cc3923d095bfee63061742bfd94e7b6baccd1c19d14b862"
+      },
+      "decision": {
+        "count": 2,
+        "rowidMin": 1,
+        "rowidMax": 2,
+        "sums": {
+          "allowed": 1
+        },
+        "contentDigest": "d4918a6f01fa4d722688c890a3e8c76283fb1ba7a000f9e15ee914713ef0d310",
+        "contentDigestForReplay": "d4918a6f01fa4d722688c890a3e8c76283fb1ba7a000f9e15ee914713ef0d310"
+      },
+      "exit_obligation": {
+        "count": 1,
+        "rowidMin": 1,
+        "rowidMax": 1,
+        "sums": {},
+        "contentDigest": "0727972fe4f52aaca419563bb19da087ed66c5ee52baf2bb1456a7c35b421b9d",
+        "contentDigestForReplay": "0727972fe4f52aaca419563bb19da087ed66c5ee52baf2bb1456a7c35b421b9d"
+      },
+      "outbox": {
+        "count": 1,
+        "rowidMin": 1,
+        "rowidMax": 1,
+        "sums": {
+          "attempts": 0
+        },
+        "contentDigest": "0788c76e79c2f3c481fda01b22714b9d503dd6d4d35f7d662f41d3b35d2a5912",
+        "contentDigestForReplay": "0788c76e79c2f3c481fda01b22714b9d503dd6d4d35f7d662f41d3b35d2a5912"
+      },
+      "source_registry": {
+        "count": 12,
+        "rowidMin": 1,
+        "rowidMax": 12,
+        "sums": {
+          "explore": 6
+        },
+        "contentDigest": "61dd8007f2c9d06f5d29d2b4f41899cf8e7acac15404c67d207c225ac8bbd84f",
+        "contentDigestForReplay": "61dd8007f2c9d06f5d29d2b4f41899cf8e7acac15404c67d207c225ac8bbd84f"
+      },
+      "raw_revision": {
+        "count": 1,
+        "rowidMin": 1,
+        "rowidMax": 1,
+        "sums": {},
+        "contentDigest": "4792565bf00b1444369bfd2f1333b5ebf5f15c540e4a9849a0b0af91cd98f157",
+        "contentDigestForReplay": "4792565bf00b1444369bfd2f1333b5ebf5f15c540e4a9849a0b0af91cd98f157"
+      },
+      "clean_revision": {
+        "count": 1,
+        "rowidMin": 1,
+        "rowidMax": 1,
+        "sums": {},
+        "contentDigest": "46128da640fc2a532266e1341427b81866e860d45812056d4c2806e1ce37a1c0",
+        "contentDigestForReplay": "46128da640fc2a532266e1341427b81866e860d45812056d4c2806e1ce37a1c0"
+      },
+      "conflict": {
+        "count": 0,
+        "rowidMin": null,
+        "rowidMax": null,
+        "sums": {},
+        "contentDigest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "contentDigestForReplay": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      },
+      "source_check_log": {
+        "count": 0,
+        "rowidMin": null,
+        "rowidMax": null,
+        "sums": {},
+        "contentDigest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "contentDigestForReplay": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      },
+      "snapshot": {
+        "count": 1,
+        "rowidMin": 1,
+        "rowidMax": 1,
+        "sums": {
+          "frozen": 1
+        },
+        "contentDigest": "e9e99beacbcfd4101346db332360ac4862c7100e85be116054f3d743f0aafe38",
+        "contentDigestForReplay": "e9e99beacbcfd4101346db332360ac4862c7100e85be116054f3d743f0aafe38"
+      },
+      "snapshot_item": {
+        "count": 1,
+        "rowidMin": 1,
+        "rowidMax": 1,
+        "sums": {},
+        "contentDigest": "05b5b893e3e337bcc451c5b53d5e99ea8ea67ef7d88242d19c604b75d284077a",
+        "contentDigestForReplay": "05b5b893e3e337bcc451c5b53d5e99ea8ea67ef7d88242d19c604b75d284077a"
+      },
+      "snapshot_gap": {
+        "count": 0,
+        "rowidMin": null,
+        "rowidMax": null,
+        "sums": {},
+        "contentDigest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "contentDigestForReplay": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      },
+      "event_ledger": {
+        "count": 1,
+        "rowidMin": 1,
+        "rowidMax": 1,
+        "sums": {
+          "pending": 0
+        },
+        "contentDigest": "f0881ea4dbdfadb2c09d16914d4fd4e01f358fb9d7b3c32708c41d8aa7cbc88d",
+        "contentDigestForReplay": "f0881ea4dbdfadb2c09d16914d4fd4e01f358fb9d7b3c32708c41d8aa7cbc88d"
+      },
+      "observation": {
+        "count": 1,
+        "rowidMin": 1,
+        "rowidMax": 1,
+        "sums": {
+          "active": 1,
+          "revisions": 0
+        },
+        "contentDigest": "483794d0454c194f9b387da31d228389fa00ea7967595b39bbeac61cc3d987e7",
+        "contentDigestForReplay": "483794d0454c194f9b387da31d228389fa00ea7967595b39bbeac61cc3d987e7"
+      },
+      "preferences": {
+        "count": 1,
+        "rowidMin": 1,
+        "rowidMax": 1,
+        "sums": {
+          "rows": 1
+        },
+        "contentDigest": "5fee53c912bd612db4965e055fc80486958789c82e5ce0ca3b0e514b8d38be09",
+        "contentDigestForReplay": "5fee53c912bd612db4965e055fc80486958789c82e5ce0ca3b0e514b8d38be09"
+      },
+      "run": {
+        "count": 1,
+        "rowidMin": 1,
+        "rowidMax": 1,
+        "sums": {
+          "final": 10120,
+          "capital": 10000
+        },
+        "contentDigest": "76b6ff52a7d3f1f3e7cb03e75c942513c0f4f50b8f44fd6e7f979dc451e0f817",
+        "contentDigestForReplay": "76b6ff52a7d3f1f3e7cb03e75c942513c0f4f50b8f44fd6e7f979dc451e0f817"
+      },
+      "fill_event": {
+        "count": 1,
+        "rowidMin": 1,
+        "rowidMax": 1,
+        "sums": {
+          "shares": 200,
+          "fee": 0,
+          "rejected": 0
+        },
+        "contentDigest": "242d4e8152a4094c49451fbdc4cc401ae277506b852931495eb907225516a54a",
+        "contentDigestForReplay": "242d4e8152a4094c49451fbdc4cc401ae277506b852931495eb907225516a54a"
+      },
+      "equity": {
+        "count": 1,
+        "rowidMin": 1,
+        "rowidMax": 1,
+        "sums": {
+          "equity": 10000
+        },
+        "contentDigest": "7eb875171fbd7483c6e9e038af4e9727b4b19cfbd65847c1c5735542e55f11d7",
+        "contentDigestForReplay": "7eb875171fbd7483c6e9e038af4e9727b4b19cfbd65847c1c5735542e55f11d7"
+      },
+      "cost_rule": {
+        "count": 2,
+        "rowidMin": 1,
+        "rowidMax": 2,
+        "sums": {
+          "slip": 0.004,
+          "etfLot": 400,
+          "stockLot": 400
+        },
+        "contentDigest": "2c73168bf3b99a86a0a780af0118127e4d1bff006ae2004b192ca74e5fe82815",
+        "contentDigestForReplay": "2c73168bf3b99a86a0a780af0118127e4d1bff006ae2004b192ca74e5fe82815"
+      },
+      "rules_version": {
+        "count": 1,
+        "rowidMin": 1,
+        "rowidMax": 1,
+        "sums": {},
+        "contentDigest": "a548d61bdaf59e614f6e24f7d2ff0103478763a3e0988a2f386fb4e876b22f63",
+        "contentDigestForReplay": "a548d61bdaf59e614f6e24f7d2ff0103478763a3e0988a2f386fb4e876b22f63"
+      },
+      "protocol": {
+        "count": 1,
+        "rowidMin": 1,
+        "rowidMax": 1,
+        "sums": {},
+        "contentDigest": "3dfca8f20f30c997cff39d26c33a909e1610dfa4c0ee3544a5f87f7481f5c1d1",
+        "contentDigestForReplay": "3dfca8f20f30c997cff39d26c33a909e1610dfa4c0ee3544a5f87f7481f5c1d1"
+      },
+      "protocol_freeze_guard": {
+        "count": 1,
+        "rowidMin": 1,
+        "rowidMax": 1,
+        "sums": {},
+        "contentDigest": "f4ff620d51520da1808d0a20594af4e12247230a8dfbec5afe9272ea532209a7",
+        "contentDigestForReplay": "f4ff620d51520da1808d0a20594af4e12247230a8dfbec5afe9272ea532209a7"
+      },
+      "validation": {
+        "count": 1,
+        "rowidMin": 1,
+        "rowidMax": 1,
+        "sums": {},
+        "contentDigest": "94e0921b5c50a719380f4bb50e3091ad260a26f1d5d83199719f421f60a6ba59",
+        "contentDigestForReplay": "94e0921b5c50a719380f4bb50e3091ad260a26f1d5d83199719f421f60a6ba59"
+      }
+    },
+    "oldSchemaDigest": "07889ff43a0b2785a65fbbbcf699e7536f69cc703785ab6a34831032552b3b94"
+  },
+  "incremental": {
+    "label": "incremental-v16-to-v17",
+    "userVersion": 18,
+    "integrityCheck": "ok",
+    "foreignKeyViolations": [],
+    "schemaDigest": "81f1c0b05501e3b1e1443b2e5ea5f7463f935638f0abe9ad7ee7da9b2c16b4ec",
+    "tables": {
+      "positions": {
+        "count": 2,
+        "rowidMin": 1,
+        "rowidMax": 2,
+        "sums": {
+          "quantity": 10200,
+          "cost_value": 126000
+        },
+        "contentDigest": "847c82334df4a77c6c1aa404639812b2d278a5e5fec1d3442a10a46ca2e302fd",
+        "contentDigestForReplay": "847c82334df4a77c6c1aa404639812b2d278a5e5fec1d3442a10a46ca2e302fd"
+      },
+      "watchlist": {
+        "count": 2,
+        "rowidMin": 1,
+        "rowidMax": 2,
+        "sums": {},
+        "contentDigest": "fc06c71295eaab77ee618c27f60e6ee64302416ae1c51ef7f02ba297f4b9e918",
+        "contentDigestForReplay": "fc06c71295eaab77ee618c27f60e6ee64302416ae1c51ef7f02ba297f4b9e918"
+      },
+      "kline_day": {
+        "count": 2,
+        "rowidMin": 1,
+        "rowidMax": 2,
+        "sums": {
+          "close": 12.55,
+          "amount": 1317000
+        },
+        "contentDigest": "8cc6728be620e8934e68041340d0ca2d8f8caf39bbd41f2083dfa712cc93f4f9",
+        "contentDigestForReplay": "8cc6728be620e8934e68041340d0ca2d8f8caf39bbd41f2083dfa712cc93f4f9"
+      },
+      "stock_meta": {
+        "count": 2,
+        "rowidMin": 1,
+        "rowidMax": 2,
+        "sums": {},
+        "contentDigest": "82ce8b9aff909a18b9a2319e26292397957ac4b95457d883ab6a852b6d59e498",
+        "contentDigestForReplay": "82ce8b9aff909a18b9a2319e26292397957ac4b95457d883ab6a852b6d59e498"
+      },
+      "scan_results": {
+        "count": 2,
+        "rowidMin": 1,
+        "rowidMax": 2,
+        "sums": {},
+        "contentDigest": "a43a4d55d79ac4891f91648dc63333fc040ba8a2ccd9a122e084ef8cc269e46b",
+        "contentDigestForReplay": "a43a4d55d79ac4891f91648dc63333fc040ba8a2ccd9a122e084ef8cc269e46b"
+      },
+      "strategies": {
+        "count": 3,
+        "rowidMin": 1,
+        "rowidMax": 3,
+        "sums": {},
+        "contentDigest": "feb16d5ced061e036c985ad96deefa85b800d20def947c31923bee44fdd0d820",
+        "contentDigestForReplay": "feb16d5ced061e036c985ad96deefa85b800d20def947c31923bee44fdd0d820"
+      },
+      "risk_rules": {
+        "count": 6,
+        "rowidMin": 1,
+        "rowidMax": 6,
+        "sums": {},
+        "contentDigest": "7249b9575f8bade108714fd3c798d0c4e0101d8183300d2173a5277869ab6e70",
+        "contentDigestForReplay": "7249b9575f8bade108714fd3c798d0c4e0101d8183300d2173a5277869ab6e70"
+      },
+      "signal_tracker": {
+        "count": 2,
+        "rowidMin": 1,
+        "rowidMax": 2,
+        "sums": {
+          "t1_return": 0.5,
+          "t5_return": 1.2
+        },
+        "contentDigest": "dd81f2f727b843d806bd8acb6d4da0fee0a2a520ffc99493208ba023334b89ef",
+        "contentDigestForReplay": "dd81f2f727b843d806bd8acb6d4da0fee0a2a520ffc99493208ba023334b89ef"
+      },
+      "push_messages": {
+        "count": 2,
+        "rowidMin": 1,
+        "rowidMax": 2,
+        "sums": {
+          "unread": 1
+        },
+        "contentDigest": "eee99955cbc68d80ee7107a0364bc4c1f5702943b44d69ae8b9c04a6d91a20ea",
+        "contentDigestForReplay": "eee99955cbc68d80ee7107a0364bc4c1f5702943b44d69ae8b9c04a6d91a20ea"
+      },
+      "strategy_revision": {
+        "count": 4,
+        "rowidMin": 1,
+        "rowidMax": 4,
+        "sums": {
+          "legacy": 2
+        },
+        "contentDigest": "fb3950809f1f4b4fad93737b7bec2b64ff1d4bd88a50b42e499f9e5b29465be9",
+        "contentDigestForReplay": "fb3950809f1f4b4fad93737b7bec2b64ff1d4bd88a50b42e499f9e5b29465be9"
+      },
+      "job": {
+        "count": 1,
+        "rowidMin": 1,
+        "rowidMax": 1,
+        "sums": {
+          "planned": 0,
+          "evaluated": 0
+        },
+        "contentDigest": "9173f3dac5de99574f651b195499b9ba957f1c48057a3b7e889b394730537e01",
+        "contentDigestForReplay": "9173f3dac5de99574f651b195499b9ba957f1c48057a3b7e889b394730537e01"
+      },
+      "signal_event": {
+        "count": 1,
+        "rowidMin": 1,
+        "rowidMax": 1,
+        "sums": {},
+        "contentDigest": "bb2eeeb73deea9c83cc3923d095bfee63061742bfd94e7b6baccd1c19d14b862",
+        "contentDigestForReplay": "bb2eeeb73deea9c83cc3923d095bfee63061742bfd94e7b6baccd1c19d14b862"
+      },
+      "decision": {
+        "count": 2,
+        "rowidMin": 1,
+        "rowidMax": 2,
+        "sums": {
+          "allowed": 1
+        },
+        "contentDigest": "d4918a6f01fa4d722688c890a3e8c76283fb1ba7a000f9e15ee914713ef0d310",
+        "contentDigestForReplay": "d4918a6f01fa4d722688c890a3e8c76283fb1ba7a000f9e15ee914713ef0d310"
+      },
+      "exit_obligation": {
+        "count": 1,
+        "rowidMin": 1,
+        "rowidMax": 1,
+        "sums": {},
+        "contentDigest": "0727972fe4f52aaca419563bb19da087ed66c5ee52baf2bb1456a7c35b421b9d",
+        "contentDigestForReplay": "0727972fe4f52aaca419563bb19da087ed66c5ee52baf2bb1456a7c35b421b9d"
+      },
+      "outbox": {
+        "count": 1,
+        "rowidMin": 1,
+        "rowidMax": 1,
+        "sums": {
+          "attempts": 0
+        },
+        "contentDigest": "0788c76e79c2f3c481fda01b22714b9d503dd6d4d35f7d662f41d3b35d2a5912",
+        "contentDigestForReplay": "0788c76e79c2f3c481fda01b22714b9d503dd6d4d35f7d662f41d3b35d2a5912"
+      },
+      "source_registry": {
+        "count": 12,
+        "rowidMin": 1,
+        "rowidMax": 12,
+        "sums": {
+          "explore": 6
+        },
+        "contentDigest": "61dd8007f2c9d06f5d29d2b4f41899cf8e7acac15404c67d207c225ac8bbd84f",
+        "contentDigestForReplay": "61dd8007f2c9d06f5d29d2b4f41899cf8e7acac15404c67d207c225ac8bbd84f"
+      },
+      "raw_revision": {
+        "count": 1,
+        "rowidMin": 1,
+        "rowidMax": 1,
+        "sums": {},
+        "contentDigest": "4792565bf00b1444369bfd2f1333b5ebf5f15c540e4a9849a0b0af91cd98f157",
+        "contentDigestForReplay": "4792565bf00b1444369bfd2f1333b5ebf5f15c540e4a9849a0b0af91cd98f157"
+      },
+      "clean_revision": {
+        "count": 1,
+        "rowidMin": 1,
+        "rowidMax": 1,
+        "sums": {},
+        "contentDigest": "46128da640fc2a532266e1341427b81866e860d45812056d4c2806e1ce37a1c0",
+        "contentDigestForReplay": "46128da640fc2a532266e1341427b81866e860d45812056d4c2806e1ce37a1c0"
+      },
+      "conflict": {
+        "count": 0,
+        "rowidMin": null,
+        "rowidMax": null,
+        "sums": {},
+        "contentDigest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "contentDigestForReplay": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      },
+      "source_check_log": {
+        "count": 0,
+        "rowidMin": null,
+        "rowidMax": null,
+        "sums": {},
+        "contentDigest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "contentDigestForReplay": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      },
+      "snapshot": {
+        "count": 1,
+        "rowidMin": 1,
+        "rowidMax": 1,
+        "sums": {
+          "frozen": 1
+        },
+        "contentDigest": "e9e99beacbcfd4101346db332360ac4862c7100e85be116054f3d743f0aafe38",
+        "contentDigestForReplay": "e9e99beacbcfd4101346db332360ac4862c7100e85be116054f3d743f0aafe38"
+      },
+      "snapshot_item": {
+        "count": 1,
+        "rowidMin": 1,
+        "rowidMax": 1,
+        "sums": {},
+        "contentDigest": "05b5b893e3e337bcc451c5b53d5e99ea8ea67ef7d88242d19c604b75d284077a",
+        "contentDigestForReplay": "05b5b893e3e337bcc451c5b53d5e99ea8ea67ef7d88242d19c604b75d284077a"
+      },
+      "snapshot_gap": {
+        "count": 0,
+        "rowidMin": null,
+        "rowidMax": null,
+        "sums": {},
+        "contentDigest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "contentDigestForReplay": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      },
+      "event_ledger": {
+        "count": 1,
+        "rowidMin": 1,
+        "rowidMax": 1,
+        "sums": {
+          "pending": 0
+        },
+        "contentDigest": "f0881ea4dbdfadb2c09d16914d4fd4e01f358fb9d7b3c32708c41d8aa7cbc88d",
+        "contentDigestForReplay": "f0881ea4dbdfadb2c09d16914d4fd4e01f358fb9d7b3c32708c41d8aa7cbc88d"
+      },
+      "observation": {
+        "count": 1,
+        "rowidMin": 1,
+        "rowidMax": 1,
+        "sums": {
+          "active": 1,
+          "revisions": 0
+        },
+        "contentDigest": "483794d0454c194f9b387da31d228389fa00ea7967595b39bbeac61cc3d987e7",
+        "contentDigestForReplay": "483794d0454c194f9b387da31d228389fa00ea7967595b39bbeac61cc3d987e7"
+      },
+      "preferences": {
+        "count": 1,
+        "rowidMin": 1,
+        "rowidMax": 1,
+        "sums": {
+          "rows": 1
+        },
+        "contentDigest": "5fee53c912bd612db4965e055fc80486958789c82e5ce0ca3b0e514b8d38be09",
+        "contentDigestForReplay": "5fee53c912bd612db4965e055fc80486958789c82e5ce0ca3b0e514b8d38be09"
+      },
+      "run": {
+        "count": 1,
+        "rowidMin": 1,
+        "rowidMax": 1,
+        "sums": {
+          "final": 10120,
+          "capital": 10000
+        },
+        "contentDigest": "76b6ff52a7d3f1f3e7cb03e75c942513c0f4f50b8f44fd6e7f979dc451e0f817",
+        "contentDigestForReplay": "76b6ff52a7d3f1f3e7cb03e75c942513c0f4f50b8f44fd6e7f979dc451e0f817"
+      },
+      "fill_event": {
+        "count": 1,
+        "rowidMin": 1,
+        "rowidMax": 1,
+        "sums": {
+          "shares": 200,
+          "fee": 0,
+          "rejected": 0
+        },
+        "contentDigest": "242d4e8152a4094c49451fbdc4cc401ae277506b852931495eb907225516a54a",
+        "contentDigestForReplay": "242d4e8152a4094c49451fbdc4cc401ae277506b852931495eb907225516a54a"
+      },
+      "equity": {
+        "count": 1,
+        "rowidMin": 1,
+        "rowidMax": 1,
+        "sums": {
+          "equity": 10000
+        },
+        "contentDigest": "7eb875171fbd7483c6e9e038af4e9727b4b19cfbd65847c1c5735542e55f11d7",
+        "contentDigestForReplay": "7eb875171fbd7483c6e9e038af4e9727b4b19cfbd65847c1c5735542e55f11d7"
+      },
+      "cost_rule": {
+        "count": 2,
+        "rowidMin": 1,
+        "rowidMax": 2,
+        "sums": {
+          "slip": 0.004,
+          "etfLot": 400,
+          "stockLot": 400
+        },
+        "contentDigest": "2c73168bf3b99a86a0a780af0118127e4d1bff006ae2004b192ca74e5fe82815",
+        "contentDigestForReplay": "2c73168bf3b99a86a0a780af0118127e4d1bff006ae2004b192ca74e5fe82815"
+      },
+      "rules_version": {
+        "count": 1,
+        "rowidMin": 1,
+        "rowidMax": 1,
+        "sums": {},
+        "contentDigest": "a548d61bdaf59e614f6e24f7d2ff0103478763a3e0988a2f386fb4e876b22f63",
+        "contentDigestForReplay": "a548d61bdaf59e614f6e24f7d2ff0103478763a3e0988a2f386fb4e876b22f63"
+      },
+      "protocol": {
+        "count": 1,
+        "rowidMin": 1,
+        "rowidMax": 1,
+        "sums": {},
+        "contentDigest": "3dfca8f20f30c997cff39d26c33a909e1610dfa4c0ee3544a5f87f7481f5c1d1",
+        "contentDigestForReplay": "3dfca8f20f30c997cff39d26c33a909e1610dfa4c0ee3544a5f87f7481f5c1d1"
+      },
+      "protocol_freeze_guard": {
+        "count": 1,
+        "rowidMin": 1,
+        "rowidMax": 1,
+        "sums": {},
+        "contentDigest": "f4ff620d51520da1808d0a20594af4e12247230a8dfbec5afe9272ea532209a7",
+        "contentDigestForReplay": "f4ff620d51520da1808d0a20594af4e12247230a8dfbec5afe9272ea532209a7"
+      },
+      "validation": {
+        "count": 1,
+        "rowidMin": 1,
+        "rowidMax": 1,
+        "sums": {},
+        "contentDigest": "94e0921b5c50a719380f4bb50e3091ad260a26f1d5d83199719f421f60a6ba59",
+        "contentDigestForReplay": "94e0921b5c50a719380f4bb50e3091ad260a26f1d5d83199719f421f60a6ba59"
+      }
+    },
+    "oldSchemaDigest": "07889ff43a0b2785a65fbbbcf699e7536f69cc703785ab6a34831032552b3b94"
+  },
+  "result": "pass"
+}
