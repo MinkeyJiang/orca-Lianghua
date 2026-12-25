@@ -207,6 +207,8 @@ export function compareControlVariants(v: {
   n55: N55VariantResult;
   volumeOff: VolumeVariantResult;
   volumeOn: VolumeVariantResult;
+  /** 合成 K 线（与 computeN55Exits 同一序列）：§8.2 门控坑检测需窗口索引面（PM 退回修 2） */
+  rows: KlineRow[];
 }): {
   sellsOk: boolean;
   exitDateOk: boolean;
@@ -227,15 +229,19 @@ export function compareControlVariants(v: {
   }
   const offSet = new Set(v.volumeOff.buyDates);
   const buyDatesSubsetOk = v.volumeOn.buyDates.every((d) => offSet.has(d));
-  // §8.2 门控坑检测（在 n55 结果面上）：离场必须全部落在第 55 根（0 基 54）之后
+  // §8.2 门控坑检测（真实计算，PM 退回修 2）：用 rows 建 date→idx 索引，逐回合离场
+  // idx 必须 ≥ max(lookback, exitLookback)-1（0 基 54）——早于门控的 N55 离场 = 门控未生效
+  // （坏结果必须 gateOk=false）；exitDate 早于 buyDate、离场日不在窗口内同样红（fail-closed）。
+  const gate = 55 - 1; // max(lookback=20, exitLookback=55) - 1，0 基
   const dateIdx = new Map<string, number>();
+  for (let i = 0; i < v.rows.length; i++) dateIdx.set(v.rows[i]!.date, i);
   let gateOk = true;
-  // rounds 内 exitDate 的窗口位置由调用方用 rows 对齐；此处用保守口径：exitDate 必须
-  // 出现在 buyDate 之后 55 根（近似），不行再由测试面精确对齐。
-  void dateIdxCtor;
-  function dateIdxCtor() {}
   for (const r of v.n55.rounds) {
-    if (r.exitDate != null && r.exitDate < r.buyDate) gateOk = false;
+    if (r.exitDate == null) continue;
+    if (r.exitDate < r.buyDate || !dateIdx.has(r.exitDate) || dateIdx.get(r.exitDate)! < gate) {
+      gateOk = false;
+      break;
+    }
   }
   return {
     sellsOk,

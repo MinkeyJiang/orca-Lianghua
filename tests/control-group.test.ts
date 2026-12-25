@@ -126,6 +126,47 @@ test("T08-CTRL-2：(b) 同一买点逐回合离场日 N55 ≥ MA20（同一 buyD
 test("T08-CTRL-3：§8.2 门控坑抓取——N55 离场门控 i≥max(lookback,exitLookback)=55 必须生效", () => {
   const rows = syntheticTrendRows();
   const n55 = computeN55Exits(rows, { mode: "n55", exitLookback: 55, lookback: 20 });
+  // 聚合路径与底层判定面打通（PM 退回修 2）：compareControlVariants().gateOk 必须
+  // 真实执行 §8.2 idx 检查——正常结果 gateOk=true，篡改早离场的坏结果 gateOk=false
+  const ma20 = computeN55Exits(rows, { mode: "ma20" });
+  const aggOk = compareControlVariants({
+    ma20,
+    n55,
+    volumeOff: computeVolumeFilteredBuys(rows, { volumeFilter: false }),
+    volumeOn: computeVolumeFilteredBuys(rows, { volumeFilter: true }),
+    rows,
+  });
+  assert.equal(aggOk.gateOk, true, "正常合成结果聚合 gateOk 必须 true（§8.2 检查通过）");
+  // 坏结果注入：把离场日改到窗口首根（idx=0 < 54）→ 聚合 gateOk 必须翻红
+  const badN55 = {
+    ...n55,
+    rounds: n55.rounds.map((r, i) =>
+      i === 0 && r.exitDate != null ? { ...r, exitDate: rows[0]!.date } : r,
+    ),
+  };
+  const aggBad = compareControlVariants({
+    ma20,
+    n55: badN55,
+    volumeOff: computeVolumeFilteredBuys(rows, { volumeFilter: false }),
+    volumeOn: computeVolumeFilteredBuys(rows, { volumeFilter: true }),
+    rows,
+  });
+  assert.equal(aggBad.gateOk, false, "早于 idx54 的坏离场必须令聚合 gateOk=false（§8.2 门控检查真实生效）");
+  // 坏结果注入 2：离场日不在窗口内（结果与数据面不一致）→ fail-closed 翻红
+  const ghostN55 = {
+    ...n55,
+    rounds: n55.rounds.map((r, i) =>
+      i === 0 && r.exitDate != null ? { ...r, exitDate: "2099-01-01" } : r,
+    ),
+  };
+  const aggGhost = compareControlVariants({
+    ma20,
+    n55: ghostN55,
+    volumeOff: computeVolumeFilteredBuys(rows, { volumeFilter: false }),
+    volumeOn: computeVolumeFilteredBuys(rows, { volumeFilter: true }),
+    rows,
+  });
+  assert.equal(aggGhost.gateOk, false, "离场日不在窗口内的不一致结果必须 gateOk=false（fail-closed）");
   // 坑形态 1：前 55 根内出现 N55 离场 = 门控未生效（i>=lookback 错写）
   for (const r of n55.rounds) {
     const idx = rows.findIndex((row) => row.date === r.exitDate);
@@ -174,7 +215,7 @@ test("T08-CTRL-5：对照组 observational 零回归锁——比较结果不写�
     const rows = syntheticTrendRows();
     const ma20 = computeN55Exits(rows, { mode: "ma20" });
     const n55 = computeN55Exits(rows, { mode: "n55", exitLookback: 55, lookback: 20 });
-    compareControlVariants({ ma20, n55, volumeOff: computeVolumeFilteredBuys(rows, { volumeFilter: false }), volumeOn: computeVolumeFilteredBuys(rows, { volumeFilter: true }) });
+    compareControlVariants({ ma20, n55, volumeOff: computeVolumeFilteredBuys(rows, { volumeFilter: false }), volumeOn: computeVolumeFilteredBuys(rows, { volumeFilter: true }), rows });
     const n = (d.prepare(`SELECT COUNT(*) AS n FROM validation`).get() as { n: number }).n;
     const p = (d.prepare(`SELECT COUNT(*) AS n FROM protocol`).get() as { n: number }).n;
     assert.equal(n, 0, "对照组校验零 validation 写入（observational，不进回归锁）");

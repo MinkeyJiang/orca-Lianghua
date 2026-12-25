@@ -1,0 +1,13 @@
+✔ T08-CTRL-1：(a) 卖出笔数 N55 组 ≤ MA20 降级组；回撤/收益登记事实不作错误信号 (4.209375ms)
+✔ T08-CTRL-2：(b) 同一买点逐回合离场日 N55 ≥ MA20（同一 buyDate 配对，N55 不早于 MA20） (0.2685ms)
+✔ T08-CTRL-3：§8.2 门控坑抓取——N55 离场门控 i≥max(lookback,exitLookback)=55 必须生效 (0.549209ms)
+✔ T08-CTRL-4：(c) 量能开启组 buyDates ⊆ 关闭组（同引擎同数据仅开关不同） (0.140208ms)
+✔ T08-CTRL-5：对照组 observational 零回归锁——比较结果不写入 validation/protocol 表（框架面） (10.990083ms)
+ℹ tests 5
+ℹ suites 0
+ℹ pass 5
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 123.495584
