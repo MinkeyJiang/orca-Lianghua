@@ -483,3 +483,96 @@ test("B6 回归锁：25% 预算充足 → 按整手取整（1200 股@10 元=1200
     db.close();
   }
 });
+
+// ---------------------------------------------------------------------------
+// B3 二轮重做（PM 阻塞 1/2）：跨休市离场不假停牌；日历来自权威交易日；节后案例
+// ---------------------------------------------------------------------------
+
+/** PM 复现场景：2021-06-10 买入、06-11 收盘离场，日历不含 06-14（端午），06-15 卖出 */
+test("B3-R2a：pendingExit 跨端午（06-11 信号→06-15 成交）只成交、不 SUSPENDED（PM 复现锁）", () => {
+  const db = freshMigratedDb();
+  try {
+    registerStrategy(db);
+    seedSnapshot(db, "snap-b23456", "2021-06-18");
+    const tradeDays = ["2021-06-07", "2021-06-08", "2021-06-09", "2021-06-10", "2021-06-11", "2021-06-15", "2021-06-16", "2021-06-17", "2021-06-18"];
+    const rows = tradeDays.map((d) => qfqRow(d, 10));
+    const cal = makeCalendar(tradeDays, "test-authority-dragonboat");
+    const script: Record<string, ("buy" | "exit")[]> = { "2021-06-10": ["buy"], "2021-06-11": ["exit"] };
+    const res = executeRun(baseInput(db, { preloadedRows: rows, asOf: "2021-06-18", tradingCalendar: cal, signalScript: script, count: 9 }));
+    const susp = res.rejects.filter((f) => f.rejectReason === "SUSPENDED");
+    assert.equal(susp.length, 0, `跨端午离场不得产生任何 SUSPENDED（旧实现 06-15 既成交又留痕假停牌——实际 ${JSON.stringify(susp.map((s) => s.tradeDate))}）`);
+    const sell = res.executedFills.find((f) => f.action === "sell");
+    assert.ok(sell && sell.tradeDate === "2021-06-15", "06-11 离场信号应顺延至节后首个交易日 06-15 成交");
+  } finally {
+    db.close();
+  }
+});
+
+/** 阻塞 2：2026-10-02/05/06/07 国庆休市，不得因单码（HK00700）K 线污染变成交易日 */
+test("B3-R2b：权威日历不含 2026-10-02..07（国庆）——单码 K 线不得污染日历（合成验证）", () => {
+  // 权威日历构建语义：来自 data.tradeDates()（akshare tool_trade_date_hist），
+  // 不是 kline_day 并集。此处用合成日历锁引擎行为：国庆 4 日不在日历 → 引擎即便
+  // 被喂了这几天的行也不推进、不留痕。
+  const db = freshMigratedDb();
+  try {
+    registerStrategy(db);
+    seedSnapshot(db, "snap-b23456", "2026-10-09");
+    // 行含国庆 4 日（模拟 kline_day 并集污染面），但权威日历不含
+    const allDays = ["2026-09-30", "2026-10-01", "2026-10-02", "2026-10-05", "2026-10-06", "2026-10-07", "2026-10-08", "2026-10-09"];
+    const rows = allDays.map((d) => qfqRow(d, 10));
+    const authorityDays = allDays.filter((d) => !["2026-10-01", "2026-10-02", "2026-10-05", "2026-10-06", "2026-10-07"].includes(d));
+    const cal = makeCalendar(authorityDays, "test-authority-national");
+    const script: Record<string, ("buy" | "exit")[]> = { "2026-09-30": ["buy"] };
+    const res = executeRun(baseInput(db, { preloadedRows: rows, asOf: "2026-10-09", tradingCalendar: cal, signalScript: script, count: 8 }));
+    for (const holiday of ["2026-10-01", "2026-10-02", "2026-10-05", "2026-10-06", "2026-10-07"]) {
+      assert.equal(res.fills.filter((f) => f.tradeDate === holiday).length, 0, `国庆休市日 ${holiday} 不得产生任何 fill（即便行在）`);
+    }
+    assert.ok(res.executedFills.some((f) => f.action === "buy" && f.tradeDate === "2026-10-08"), "节后首个交易日 10-08 买入成交");
+  } finally {
+    db.close();
+  }
+});
+
+/** 阻塞 3：真实交易日缺 K 线仍必须 SUSPENDED（2021-09-22 节后案例：交易日但停牌） */
+test("B3-R2c：真实交易日缺 K 线仍 SUSPENDED（2021-09-22 案例合成）+ 无日历不假留痕", () => {
+  const db = freshMigratedDb();
+  try {
+    registerStrategy(db);
+    seedSnapshot(db, "snap-b23456", "2021-09-24");
+    // 权威日历：09-22 是交易日（中秋后），但该标的无行（停牌）
+    const tradeDays = ["2021-09-17", "2021-09-22", "2021-09-23", "2021-09-24"];
+    const rows: PreloadedKlineRow[] = [qfqRow("2021-09-17", 10), qfqRow("2021-09-23", 10), qfqRow("2021-09-24", 10)];
+    const cal = makeCalendar(tradeDays, "test-authority-midautumn");
+    const script: Record<string, ("buy" | "exit")[]> = { "2021-09-17": ["buy"] };
+    const res = executeRun(baseInput(db, { preloadedRows: rows, asOf: "2021-09-24", tradingCalendar: cal, signalScript: script, count: 3 }));
+    const susp = res.rejects.filter((f) => f.rejectReason === "SUSPENDED");
+    assert.ok(susp.length > 0, "交易日 09-22 缺 K 线必须 SUSPENDED（停牌语义保留）");
+    assert.ok(susp.some((f) => f.tradeDate === "2021-09-22"), `SUSPENDED 落在缺行交易日 09-22（实际 ${JSON.stringify(susp.map((s) => s.tradeDate))}）`);
+    const sellLater = res.executedFills.some((f) => f.action === "sell" || f.action === "buy");
+    void sellLater; // 本例信号只挂一次买入，停牌日拒后不重试（买入义务不保留）；不要求成交
+    // 同 run 同日不得既成交又 SUSPENDED（双留痕禁）
+    const byDay = new Map<string, { executed: number; suspended: number }>();
+    for (const f of res.fills) {
+      const e = byDay.get(f.tradeDate) ?? { executed: 0, suspended: 0 };
+      if (f.rejectReason == null && f.shares > 0) e.executed++;
+      if (f.rejectReason === "SUSPENDED") e.suspended++;
+      byDay.set(f.tradeDate, e);
+    }
+    for (const [d, e] of byDay) {
+      assert.ok(!(e.executed > 0 && e.suspended > 0), `同日 ${d} 不得既成交又 SUSPENDED（双留痕）`);
+    }
+  } finally {
+    db.close();
+  }
+});
+
+/** B3-R2d：missingTradingDaysBetween 按权威日历判定（跨休市 missed=0） */
+test("B3-R2d：missingTradingDaysBetween 传入日历 → 休市日不计（端午 missed=0）；无日历 → 旧工作日近似保持", async () => {
+  const { missingTradingDaysBetween } = await import("../src/server/execution/engine.ts");
+  // 06-11(五) → 06-15(二)：中间 06-12 周六 06-13 周日 06-14 端午休市
+  const klineSet = new Set(["2021-06-11", "2021-06-15"]);
+  const authority = new Set(["2021-06-07", "2021-06-08", "2021-06-09", "2021-06-10", "2021-06-11", "2021-06-15", "2021-06-16", "2021-06-17", "2021-06-18"]);
+  assert.equal(missingTradingDaysBetween("2021-06-11", "2021-06-15", klineSet, authority), 0, "权威日历下跨端午 missed=0（不假停牌）");
+  const oldWay = missingTradingDaysBetween("2021-06-11", "2021-06-15", klineSet);
+  assert.equal(oldWay, 1, "无日历旧口径：06-14 工作日缺行 missed=1（兼容历史夹具）");
+});

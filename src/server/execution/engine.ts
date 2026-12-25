@@ -170,20 +170,26 @@ export interface ExecutionResult {
 }
 
 /**
- * 停牌顺延检测（§2.2-4 辅助）：(from, to] 区间内「工作日且无 K 线行」的天数。
- * 周末不计（T to 侧车日历的节假日也不在 kline_day，属数据面缺口，非停牌——
- * 严格停牌判定以个股停牌公告为准，本引擎以缺行为口径，显式留痕不虚造）。
+ * 停牌顺延检测（§2.2-4 辅助，B3 二轮重做）：(from, to) 区间内「交易日且无 K 线行」的天数。
+ * 传入 tradingDaySet（冻结权威日历）时按交易日判定：休市日（节假日/周末）不计——
+ * 只有「交易日但该标的无 K 线行」才是停牌/缺数据；工作日近似已废弃（PM 二轮阻塞 1）。
+ * 未传日历（tradingDaySet=null）时保持旧工作日近似（冻结/活表路径兼容历史夹具）。
  */
-export function missingTradingDaysBetween(from: string, to: string, klineDateSet: Set<string>): number {
+export function missingTradingDaysBetween(from: string, to: string, klineDateSet: Set<string>, tradingDaySet?: Set<string> | null): number {
   const fromMs = Date.parse(`${from}T00:00:00Z`);
   const toMs = Date.parse(`${to}T00:00:00Z`);
   if (!Number.isFinite(fromMs) || !Number.isFinite(toMs) || toMs <= fromMs) return 0;
   let missed = 0;
   for (let ms = fromMs + 86400000; ms < toMs; ms += 86400000) {
     const d = new Date(ms).toISOString().slice(0, 10);
-    const dow = new Date(ms).getUTCDay();
-    if (dow === 0 || dow === 6) continue; // 周末不算停牌
-    if (!klineDateSet.has(d)) missed++;
+    if (tradingDaySet != null) {
+      // B3 权威口径：只数「交易日但缺 K 线」；休市日不计（不判停牌）
+      if (tradingDaySet.has(d) && !klineDateSet.has(d)) missed++;
+    } else {
+      const dow = new Date(ms).getUTCDay();
+      if (dow === 0 || dow === 6) continue; // 周末不算停牌（旧口径）
+      if (!klineDateSet.has(d)) missed++;
+    }
   }
   return missed;
 }
@@ -854,12 +860,20 @@ export function executeRun(input: ExecutionInput): ExecutionResult {
         pendingBuy = null;
         tryBuy(date, buyReason);
       }
-      // 停牌顺延检测：义务基准日（创建日/最近处理日）与今日之间，工作日且无 K 线行
-      // （停牌/缺数据日）→ 显式拒单 SUSPENDED 留痕（不静默吞）后继续重试。
-      // 周末/节假日外的缺行才算停牌顺延；基准日随每次处理推进，已留痕日不重复计数。
+      // 停牌顺延检测（B3 二轮重做）：义务基准日与今日之间的「交易日但缺 K 线行」→
+      // 显式拒单 SUSPENDED 留痕后继续重试；休市日（节假日/周末）不计——跨端午顺延到
+      // 下个交易日是正常顺延，不是停牌（PM 二轮阻塞 1：工作日近似已废弃）。
+      // 双留痕防护：主循环已把缺行日插入日期轴（缺行日 tryBuy/trySell 已各自 SUSPENDED
+      // 留痕）——此处只在「基准日与今日之间无任何已留痕缺行日」时才补拒单，避免同一缺口
+      // 既在缺行日留痕又在复牌首日重复留痕（如 06-15 既成交又 SUSPENDED）。
       if (pendingExitSince && date > pendingExitSince) {
-        const missed = missingTradingDaysBetween(pendingExitSince, date, klineDateSet);
-        if (missed > 0) {
+        const missed = missingTradingDaysBetween(pendingExitSince, date, klineDateSet, tradingDaySet);
+        // B3 双留痕防护：缺行日已由主循环插入的日期轴留过痕（本义务持有期间已产生过
+        // SUSPENDED）→ 不再在复牌首日补留（否则 06-15 既成交又 SUSPENDED）。日历注入时，
+        // missed>0 意味着中间存在「交易日但缺 K 线」——该日必然在日期轴上（已插回），
+        // 义务跨过它时 trySell 已在缺行日拒过单；因此日历路径直接不补留。无日历（旧夹具）
+        // 保持补留（旧行为：缺行日不在日期轴，留痕只能落在复牌首日）。
+        if (missed > 0 && tradingDaySet == null) {
           pushFill({ tradeDate: date, action: "sell", shares: 0, price: 0, fee: 0, cashAfter: round2(cash), rejectReason: "SUSPENDED", reason: `${reason}（原应执行日 ${pendingExitSince} 停牌顺延）` });
         }
       }
