@@ -1,0 +1,13 @@
+✔ T08-FIX-0：W2.6 fixture 冻结 hash 先验——只读 docs/quant/fixtures/w2.6-runs.json，sha256 逐字一致 (0.394542ms)
+✔ T08-FIX-0b：fixture 冻结坐标登记——文件在 git 内且 tests/ 无副本 (10.849625ms)
+✔ T08-FIX-1：W2.6 冻结数据快照存在且窗口行指纹逐字一致（只读，零写入） (24.762833ms)
+✔ T08-FIX-2：W2.6 十组回归锁——平台 runBacktest 同快照复跑，finalEquity/收益/回撤/胜率/回合/笔数/buyDates 全 Δ=0.00pp (20.448083ms)
+✔ T08-FIX-3：fixture 结构——10 组主键唯一（5 只 × 2 策略），windowEnd=2026-12-17，锁定字段齐备 (0.621458ms)
+ℹ tests 5
+ℹ suites 0
+ℹ pass 5
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 133.315084

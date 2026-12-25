@@ -1,0 +1,13 @@
+# T08 破坏矩阵 M-FIX——W2.6 fixture 回归锁（2026-12-25）
+注入点：docs/quant/fixtures/w2.6-runs.json 消费字节（临时副本上做 1 数值变异，真文件零触碰）
+预期：T08-FIX-0 hash 先验必红（sha256 不一致→停下上报），T08-FIX-2 连锁红（同一先验门）
+
+--- 实际输出（变异副本运行） ---
+✖ T08-FIX-0：W2.6 fixture 冻结 hash 先验——只读 docs/quant/fixtures/w2.6-runs.json，sha256 逐字一致 (0.807042ms)
+✖ T08-FIX-0b：fixture 冻结坐标登记——文件在 git 内且 tests/ 无副本 (9.63575ms)
+✖ T08-FIX-2：W2.6 十组回归锁——平台 runBacktest 同快照复跑，finalEquity/收益/回撤/胜率/回合/笔数/buyDates 全 Δ=0.00pp (0.2995ms)
+✖ T08-FIX-3：fixture 结构——10 组主键唯一（5 只 × 2 策略），windowEnd=2026-12-17，锁定字段齐备 (0.160958ms)
+✖ failing tests:
+✖ T08-FIX-0：W2.6 fixture 冻结 hash 先验——只读 docs/quant/fixtures/w2.6-runs.json，sha256 逐字一致 (0.807042ms)
+  AssertionError [ERR_ASSERTION]: 开工先验失败：/private/var/folders/s0/mcc9h91d7dg4cl7cbttxy9gm0000gn/T/tmp.dqh2UJ6AfU/docs/quant/fixtures/w2.6-runs.json sha256=eb1b21cdc29a7f64b160f0a6bb9e96a3b5c754fd9c14925385382fe3006ce726 ≠ 冻结 3c83bbeffad0b1ff1f5584d8bb3e657aa59b761acecaf8b9347702281d65934c——停下上报，不得替换或另找副本
+✖ T08-FIX-0b：fixture 冻结坐标登记——文件在 git 内且 tests/ 无副本 (9.63575ms)
