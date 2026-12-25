@@ -30,6 +30,39 @@ import { DEFAULT_SLIPPAGE_RATE, EXEC_MAX_MONTHLY_ROUNDS, EXEC_LOT_SIZE, round2 }
 
 export const ENGINE_ID = "execution-v1";
 
+/**
+ * D08 月频双检固定契约值（加急修复令 B2）：买入回合 ≤8/月 且 总笔数 ≤16/月。
+ * W3 执行口径不再消费 rules_version.max_monthly_trades.params.limit（risk_rules 种子 limit=20
+ * 不得作为买入回合上限），仅保留「快照 enabled=false → 双口径一并放开」的回读守护同源语义。
+ */
+export const EXEC_MONTHLY_ROUND_CAP = EXEC_MAX_MONTHLY_ROUNDS;
+export const EXEC_MONTHLY_TOTAL_CAP = EXEC_MAX_MONTHLY_ROUNDS * 2;
+
+/** B4 preloaded 行：qfq 口径必填（qfqPrice>0）——缺口径行拒绝进引擎（禁回退原始价） */
+export interface PreloadedKlineRow {
+  date: string;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  /** qfq 复权价（>0 必填）——前复权口径的唯一依据 */
+  qfqPrice: number;
+  /** 可选对账字段（不进撮合） */
+  adjFactor?: number | null;
+}
+
+/** B3 交易日历（可注入、可冻结）：休市日不进主循环、不生成 SUSPENDED 零股拒单 */
+export interface TradingCalendar {
+  /** 日历来源（如 "clone-db kline_day 全表日期并集"） */
+  source: string;
+  windowStart: string;
+  windowEnd: string;
+  /** 交易日全集（升序） */
+  dates: string[];
+  /** canonical digest（source+window+dates 的 SHA-256）——主跑逐组记录 */
+  digest: string;
+}
+
 export type RejectReason =
   | "LIMIT_UP_BUY_REJECTED"
   | "LIMIT_DOWN_SELL_REJECTED"
@@ -58,6 +91,19 @@ export interface ExecutionInput {
   paramsJsonLocked?: string;
   /** 窗口根数（缺省 250；读 kline_day 本地行） */
   count?: number;
+  /**
+   * B4 显式 preloaded 行输入（加急修复令）：唯一非空时优先消费（跳过冻结/活表读数），
+   * 行序 date 升序、价格口径=qfq（qfqPrice>0 必填）。W3 主跑必须走此路径把
+   * data.klines(qfq) 行直接喂进引擎；缺行/无序/口径缺失 → fail-closed 报错，禁回退原始价。
+   */
+  preloadedRows?: PreloadedKlineRow[];
+  /** B4 preloaded 行的 as_of（行情可见唯一边界；缺省读 snapshot.as_of） */
+  asOf?: string;
+  /**
+   * B3 交易日历（可注入）：休市日不进主循环/不产生任何 fill；交易日但无 K 线行才 SUSPENDED。
+   * preloaded 路径必须提供（fail-closed）；缺省（冻结/活表路径）不参与判定（兼容既有语义）。
+   */
+  tradingCalendar?: TradingCalendar;
 }
 
 export interface FillRow {
@@ -91,6 +137,9 @@ export interface ExecutionResult {
   fills: FillRow[];
   rejects: FillRow[];
   equity: EquityRow[];
+  /** B5（加急修复令）：实际成交 fills 子集（rejectReason 空 且 shares>0）——兼容审计流 fills 之外的对账口径；
+   * 28 组一致性/覆盖矩阵/成交笔数/canonical 对账/buyDates 生成一律改用本字段；rejects 单独比对 */
+  executedFills: FillRow[];
   /** P1 run 复现性（PM 复检）：本次执行实际所用 canonical 参数快照（落库 run.params_json） */
   paramsJson: string;
   /** P1 run 复现性：快照 digest=SHA-256(canonical params_json)，run 行可独立复验 */
@@ -101,7 +150,18 @@ export interface ExecutionResult {
    * ingested/published ≤ decision_at 且 event_at 市场日 ≤ as_of）；
    * "live"=快照无该标的冻结清单 → 显式降级读活表 kline_day（date ≤ as_of，degraded=true）。
    */
-  dataSource: "frozen" | "live";
+  dataSource: "frozen" | "live" | "preloaded";
+  /** B4 价格口径（preloaded 路径=qfq；冻结/活表路径=raw） */
+  priceBasis: "qfq" | "raw";
+  /** B4 preloaded provenance：rows canonical SHA-256（逐组对账依据）；非 preloaded=null */
+  inputRowsDigest: string | null;
+  /** B4 preloaded 实际消费行数；非 preloaded=null */
+  rowCount: number | null;
+  /** B4 preloaded 行 as_of；非 preloaded=null */
+  asOf: string | null;
+  /** B3 交易日历 provenance（preloaded 必填；否则 null） */
+  calendarSource: string | null;
+  calendarDigest: string | null;
   /** P0 显式降级标记：dataSource="live"（活表兜底）时 true——不静默吞（PM：仅作显式降级兜底） */
   degraded: boolean;
   /** P0 降级审计（PM 三轮复检阻塞 3）：降级原因（落库 run.degraded_reason；冻结路径 null） */
@@ -294,15 +354,13 @@ export function executeRun(input: ExecutionInput): ExecutionResult {
     canonical_rules_json: string;
   };
   const rules = JSON.parse(rulesRow.canonical_rules_json) as Record<string, { enabled?: boolean; params?: Record<string, number> }>;
-  const monthlyRoundCap = (() => {
-    // D08 买入回合 ≤8/月（主口径 MAX_MONTHLY_TRADES=8）；被引用快照显式改写 limit 时用快照值
-    //（快照驱动不回读当前 risk_rules——§5-3 回读守护）；快照禁用该规则时双口径一并放开。
-    if (rules.max_monthly_trades?.enabled === false) return Number.POSITIVE_INFINITY;
-    const snapLimit = Number(rules.max_monthly_trades?.params?.limit);
-    return Number.isFinite(snapLimit) && snapLimit > 0 ? snapLimit : EXEC_MAX_MONTHLY_ROUNDS;
-  })();
-  // D08 双检第二口径：总笔数 ≤16/月（固定契约值，不随快照 limit 缩放）；规则被快照禁用时一并放开
-  const monthlyTotalCap = rules.max_monthly_trades?.enabled === false ? Number.POSITIVE_INFINITY : EXEC_MAX_MONTHLY_ROUNDS * 2;
+  // B2（加急修复令）：月频双检固定契约 8/16——rules_version.max_monthly_trades.params.limit
+  // （risk_rules 种子 limit=20）不再作为买入回合上限/不覆盖 W3 双检；仅保留快照
+  // enabled=false → 双口径一并放开的回读守护同源语义（既有回归锁）。
+  const monthlyRulesDisabled = rules.max_monthly_trades?.enabled === false;
+  const monthlyRoundCap = monthlyRulesDisabled ? Number.POSITIVE_INFINITY : EXEC_MONTHLY_ROUND_CAP;
+  // D08 双检第二口径：总笔数 ≤16/月（固定契约值，不随快照 limit 缩放）
+  const monthlyTotalCap = monthlyRulesDisabled ? Number.POSITIVE_INFINITY : EXEC_MONTHLY_TOTAL_CAP;
 
   // ---- K 线（P0 快照时点隔离，PM 二轮复检深化+三轮复检阻塞 1/2）：严格冻结消费 ----
   // 1) 严格主路径：pointInTimeQuery 读 snapshot_item（domain=daily-kline，instrument=code）→
@@ -316,8 +374,134 @@ export function executeRun(input: ExecutionInput): ExecutionResult {
   // 3) 降级路径：快照无该标的冻结清单（历史夹具/未冻结域）→ 显式降级读活表 kline_day
   //    （date ≤ as_of），dataSource="live" + degraded=true（不静默）。
   let allRows: KlineDayRow[] = [];
-  let dataSource: "frozen" | "live" = "live";
+  let dataSource: "frozen" | "live" | "preloaded" = "live";
   let degradedReason: string | null = null;
+  // B4 价格口径/provenance（preloaded 路径专属；冻结/活表路径为 raw/null）
+  let priceBasis: "qfq" | "raw" = "raw";
+  let inputRowsDigest: string | null = null;
+  let rowCount: number | null = null;
+  let asOfUsed: string | null = null;
+  let calendarSource: string | null = null;
+  let calendarDigest: string | null = null;
+  // B4（加急修复令）：preloaded 显式行输入优先——W3 主跑唯一合法路径。fail-closed：
+  // 行数不足/无序/缺 qfq 口径 → 报错拒跑，绝不回退冻结/活表读原始价。
+  if (input.preloadedRows != null) {
+    const rowsIn = input.preloadedRows;
+    if (rowsIn.length === 0) {
+      const e = new Error("PRELOADED_ROWS_EMPTY：preloadedRows 为空——fail-closed 拒绝执行（W3 不回退原始价）") as Error & {
+        code: string;
+        status: number;
+      };
+      e.code = "PRELOADED_ROWS_EMPTY";
+      e.status = 422;
+      throw e;
+    }
+    for (let i = 0; i < rowsIn.length; i++) {
+      const r = rowsIn[i]!;
+      if (!(r.qfqPrice > 0) || !Number.isFinite(r.qfqPrice)) {
+        const e = new Error(
+          `PRELOADED_PRICE_BASIS_MISSING：preloaded 行 ${i}（${r.date}）缺有效 qfqPrice——口径不明 fail-closed（禁回退原始价）`,
+        ) as Error & { code: string; status: number };
+        e.code = "PRELOADED_PRICE_BASIS_MISSING";
+        e.status = 422;
+        throw e;
+      }
+      if (i > 0 && !(rowsIn[i - 1]!.date < r.date)) {
+        const e = new Error(
+          `PRELOADED_ROWS_UNORDERED：preloaded 行序非严格升序（${rowsIn[i - 1]!.date} → ${r.date}）——fail-closed`,
+        ) as Error & { code: string; status: number };
+        e.code = "PRELOADED_ROWS_UNORDERED";
+        e.status = 422;
+        throw e;
+      }
+      if (!Number.isFinite(r.open) || !Number.isFinite(r.high) || !Number.isFinite(r.low) || !Number.isFinite(r.close)) {
+        const e = new Error(
+          `PRELOADED_ROW_INVALID：preloaded 行 ${i}（${r.date}）OHLC 非有限数——fail-closed`,
+        ) as Error & { code: string; status: number };
+        e.code = "PRELOADED_ROW_INVALID";
+        e.status = 422;
+        throw e;
+      }
+    }
+    const need = input.count ?? 250;
+    if (rowsIn.length < need) {
+      const e = new Error(
+        `PRELOADED_ROWS_SHORT：preloaded 行数 ${rowsIn.length} < count ${need}——fail-closed 拒绝执行（W3 窗口不足不降级）`,
+      ) as Error & { code: string; status: number };
+      e.code = "PRELOADED_ROWS_SHORT";
+      e.status = 422;
+      throw e;
+    }
+    asOfUsed = input.asOf ?? asOf;
+    if (asOfUsed != null) {
+      const beyond = rowsIn.filter((r) => r.date > asOfUsed!);
+      if (beyond.length > 0) {
+        const e = new Error(
+          `PRELOADED_ROWS_BEYOND_AS_OF：preloaded 含 as_of=${asOfUsed} 之后行（首行 ${beyond[0]!.date}）——未来数据 fail-closed`,
+        ) as Error & { code: string; status: number };
+        e.code = "PRELOADED_ROWS_BEYOND_AS_OF";
+        e.status = 422;
+        throw e;
+      }
+    }
+    allRows = rowsIn.slice(-need).map((r) => {
+      // qfq 全字段消费（B4）：data.klines(qfq) 的 KlineRow 已整体同比缩放 OHLC（scaleRow），
+      // 引擎按 qfqPrice=close 对齐整行口径；开高低收分别取传入值（同尺度），不回退原始价。
+      const ratio = r.close > 0 ? r.qfqPrice / r.close : 1;
+      const scale = (v: number): number => Math.round(v * ratio * 10000) / 10000;
+      return {
+        code: input.code,
+        date: r.date,
+        open: scale(r.open),
+        high: scale(r.high),
+        low: scale(r.low),
+        close: Math.round(r.qfqPrice * 10000) / 10000,
+      };
+    });
+    dataSource = "preloaded";
+    priceBasis = "qfq";
+    inputRowsDigest = createHash("sha256").update(canonicalJson(rowsIn)).digest("hex");
+    rowCount = allRows.length;
+    // B3：preloaded 路径必须注入交易日历（fail-closed）
+    if (input.tradingCalendar == null) {
+      const e = new Error(
+        "CALENDAR_REQUIRED：preloaded 路径必须注入 tradingCalendar（B3 fail-closed，禁工作日近似）",
+      ) as Error & { code: string; status: number };
+      e.code = "CALENDAR_REQUIRED";
+      e.status = 422;
+      throw e;
+    }
+    const cal = input.tradingCalendar;
+    if (!Array.isArray(cal.dates) || cal.dates.length === 0) {
+      const e = new Error("CALENDAR_EMPTY：tradingCalendar.dates 为空——fail-closed") as Error & {
+        code: string;
+        status: number;
+      };
+      e.code = "CALENDAR_EMPTY";
+      e.status = 422;
+      throw e;
+    }
+    const recomputedCal = createHash("sha256")
+      .update(
+        canonicalJson({
+          source: cal.source,
+          windowStart: cal.windowStart,
+          windowEnd: cal.windowEnd,
+          dates: cal.dates,
+        }),
+      )
+      .digest("hex");
+    if (recomputedCal !== cal.digest) {
+      const e = new Error(
+        `CALENDAR_DIGEST_MISMATCH：tradingCalendar.digest 与复算不符——不可冻结日历拒绝执行`,
+      ) as Error & { code: string; status: number };
+      e.code = "CALENDAR_DIGEST_MISMATCH";
+      e.status = 422;
+      throw e;
+    }
+    calendarSource = cal.source;
+    calendarDigest = cal.digest;
+  } else {
   const frozenItems = pointInTimeQuery({ snapshotId: input.snapshotId, db, domain: "daily-kline", instrumentId: input.code });
   // PM 阻塞 1：rebuilt 清单拒绝执行（严格主路径只认 actual）
   const rebuiltItem = frozenItems.find((it) => it.reconstruction === "rebuilt");
@@ -469,7 +653,8 @@ export function executeRun(input: ExecutionInput): ExecutionResult {
     dataSource = "live";
     degradedReason = `行情来自活表降级（快照无该标的冻结清单）：${input.code}`;
   }
-  // 冻结行按 date 排序去重（多 payload 段拼接时同日以先见为准；date ASC 引擎主循环依赖）
+  }
+  // 冻结/preloaded 行按 date 排序去重（多段拼接时同日以先见为准；date ASC 引擎主循环依赖）
   if (dataSource === "frozen") {
     const seen = new Set<string>();
     allRows = allRows.filter((r) => {
@@ -490,7 +675,7 @@ export function executeRun(input: ExecutionInput): ExecutionResult {
     throw e;
   }
   const byDate = new Map(allRows.map((r) => [r.date, r]));
-  const dates = allRows.map((r) => r.date);
+  let dates: string[] = allRows.map((r) => r.date);
   const klineDateSet = new Set(dates); // 停牌顺延检测：有行日期全集
   void degradedReason; // 结果面引用（函数尾 return）
 
@@ -510,6 +695,8 @@ export function executeRun(input: ExecutionInput): ExecutionResult {
   let seq = 0;
   const fills: FillRow[] = [];
   const equity: EquityRow[] = [];
+  /** B5：实际成交 fills（rejectReason 空且 shares>0）；buyDates 只从这里生成 */
+  const executedFills: FillRow[] = [];
   const monthlyRounds = new Map<string, number>(); // 月 → 买入回合数（D08 第一口径）
   const monthlyFills = new Map<string, number>(); // 月 → 总笔数（D08 第二口径）
   /** 待执行动作（T 收盘 → T+1 开盘）：离场义务被拒后保留重试（离场保留 §2.2-5） */
@@ -522,6 +709,7 @@ export function executeRun(input: ExecutionInput): ExecutionResult {
   const pushFill = (f: Omit<FillRow, "seq">): FillRow => {
     const row = { ...f, seq: seq++ };
     fills.push(row);
+    if (row.rejectReason == null && row.shares > 0) executedFills.push(row); // B5 分栏
     return row;
   };
 
@@ -555,7 +743,9 @@ export function executeRun(input: ExecutionInput): ExecutionResult {
       pushFill({ tradeDate: date, action: "buy", shares: 0, price, fee: 0, cashAfter: round2(cash), rejectReason: "INSUFFICIENT_CASH", reason });
       return;
     }
-    // 仓位口径：25% 权益（契约 SINGLE_POSITION_PCT），按首手步进取整；首手为下限
+    // 仓位口径（B6 加急修复令）：目标 25% 权益（契约 SINGLE_POSITION_PCT）按首手步进取整、
+    // 受现金约束；首笔锁定「至少 firstLot（200）股」——25% 预算不足首手但现金可承受时仍买
+    // 首手，不再要求恰好 200 股（firstLot 为下限而非等值）。
     const totalEquity = cash + shares * price;
     const budget = totalEquity * 0.25;
     let buyShares = Math.max(firstLot, Math.floor(budget / price / EXEC_LOT_SIZE) * EXEC_LOT_SIZE);
@@ -626,8 +816,35 @@ export function executeRun(input: ExecutionInput): ExecutionResult {
     pendingExit = null;
   };
 
+  // B3 交易日历（可注入）：休市日不进主循环/不产生任何 fill（不判停牌、不生成 SUSPENDED）；
+  // 交易日但无 K 线行才走停牌语义（现行为保留）。仅 preloaded 路径强制（fail-closed）；
+  // 冻结/活表路径不注入日历时保持既有语义（兼容历史夹具与回归锁）。
+  const cal = input.tradingCalendar;
+  const tradingDaySet = cal != null ? new Set(cal.dates) : null;
+  // B3+B5：停牌日（交易日历在案但无 K 线行）必须进主循环（SUSPENDED 留痕义务）——
+  // 把日历窗口内、窗口内的缺失交易日插回主循环日期轴（零 K 线行=tryBuy/trySell 拒单路径）。
+  // 日历未注入时保持旧行为（仅按有行日期推进；停牌日不出现在 dates 中，不留痕——既有语义）。
+  if (tradingDaySet != null) {
+    const firstDate = dates[0];
+    const lastDate = dates[dates.length - 1];
+    if (firstDate != null && lastDate != null) {
+      const missing: string[] = [];
+      for (const d of tradingDaySet) {
+        if (d > firstDate && d < lastDate && !klineDateSet.has(d)) missing.push(d);
+      }
+      if (missing.length > 0) {
+        dates = [...dates, ...missing].sort((a, b) => a.localeCompare(b));
+        // 评估器索引与 dates 对齐（evaluator 闭包吃 allRows——停牌日无行不产生信号，不破坏 idx 语义）
+      }
+    }
+  }
+
   for (let i = 0; i < dates.length; i++) {
     const date = dates[i]!;
+    // B3：休市日（日历上非交易日）跳过主循环体前，先消费该日脚本信号（休市日收盘不产生信号——
+    // 信号评估只发生在交易日收盘；脚本信号在休市日出现属夹具错误，跳过即不挂义务）。
+    // 交易日但无 K 线行才走停牌语义（现行为保留）。
+    if (tradingDaySet != null && !tradingDaySet.has(date)) continue;
     // ---- 开盘：执行昨日产生的待执行动作（离场优先于买入） ----
     if (pendingExit) {
       const reason = pendingExit;
@@ -705,11 +922,18 @@ export function executeRun(input: ExecutionInput): ExecutionResult {
     initialCapital: input.initialCapital,
     finalEquity,
     fills,
+    executedFills,
     rejects: fills.filter((f) => f.rejectReason != null),
     equity,
     paramsJson,
     paramsDigest,
     dataSource,
+    priceBasis,
+    inputRowsDigest,
+    rowCount,
+    asOf: asOfUsed,
+    calendarSource,
+    calendarDigest,
     degraded: dataSource === "live",
     degradedReason,
   };
