@@ -148,7 +148,22 @@ async function main() {
       },
       { timeout: 45000 },
     );
-    await page.waitForTimeout(2500); // give kline fetch a moment
+    // K 线渲染显式等待（PM 退回修 1：固定 2500ms 睡眠存在时序竞态——两次 fresh 复跑
+    // 曾出现 #kline-chart svg 计数 0 假失败。改为等「元素可见且 SVG 已挂载且子节点数>0」。
+    await page
+      .waitForFunction(
+        () => {
+          const chart = document.querySelector("#kline-chart");
+          if (!chart) return false;
+          const svg = chart.querySelector("svg");
+          return svg !== null && svg.childNodes.length > 0;
+        },
+        { timeout: 30000 },
+      )
+      .catch(() => {
+        // 拉不到数据时显式降级路径：SVG 不渲染属环境事实，此处不判败；
+        // 下方断言按当前 DOM 实际计数判定（fail on evidence, not on sleep）。
+      });
 
     // ---- Assertions ----
     const bodyText = (await page.locator("body").innerText()).trim();
@@ -574,7 +589,20 @@ closeDb();
         },
         { timeout: 45000 },
       );
-      await page.waitForTimeout(2500); // give kline fetch a moment
+      // K 线渲染显式等待（同上，PM 退回修 1）：等 SVG 挂载而非固定睡眠
+      await page
+        .waitForFunction(
+          () => {
+            const chart = document.querySelector("#kline-chart");
+            if (!chart) return false;
+            const svg = chart.querySelector("svg");
+            return svg !== null && svg.childNodes.length > 0;
+          },
+          { timeout: 30000 },
+        )
+        .catch(() => {
+          // 降级路径同上：SVG 不渲染属环境事实，由下方断言按实际 DOM 判定
+        });
       console.log("[verify] spot/anomaly checks done, main server restored + homepage reloaded");
     }
 
@@ -1072,7 +1100,21 @@ if (leftT.n !== 0) { console.error('cleanup incomplete:', leftT.n); process.exit
     } catch (e) {
       failures.push(`HK00700 K线切换超时（既有 flake）：${(e as Error).message.slice(0, 80)}`);
     }
-    await page.waitForTimeout(1500);
+    // 截图前显式等待 SVG（PM 退回修 1）：HK00700 切换已 waitForFunction 标题，
+    // 再等 SVG 挂载且有子节点，消除固定 1500ms 睡眠的时序假设
+    await page
+      .waitForFunction(
+        () => {
+          const chart = document.querySelector("#kline-chart");
+          if (!chart) return false;
+          const svg = chart.querySelector("svg");
+          return svg !== null && svg.childNodes.length > 0;
+        },
+        { timeout: 30000 },
+      )
+      .catch(() => {
+        // 降级路径同上
+      });
     await page.screenshot({ path: path.join(SHOT_DIR, "kline-hk00700.png"), fullPage: false });
     console.log("[verify] screenshot saved: scratch/shots/kline-hk00700.png");
 
@@ -1121,7 +1163,10 @@ if (leftT.n !== 0) { console.error('cleanup incomplete:', leftT.n); process.exit
         }
         // 密度切换：cozy → compact（PATCH /api/v2/preferences 持久化）→ GET 回读一致
         await wpage.selectOption("#density-select", "compact");
-        await wpage.waitForTimeout(400);
+        // 显式等待（PM 退回修 1 同型点）：body class 应用后再读，不依赖固定睡眠
+        await wpage
+          .waitForFunction(() => document.body.className.includes("density-compact"), { timeout: 10000 })
+          .catch(() => {});
         const bodyClass = await wpage.evaluate(() => document.body.className);
         if (!bodyClass.includes("density-compact")) failures.push("密度切换未应用 body class");
         const pref = await (await fetch(`${BASE}/api/v2/preferences`)).json();
@@ -1133,7 +1178,13 @@ if (leftT.n !== 0) { console.error('cleanup incomplete:', leftT.n); process.exit
 
         // 窄屏 360px（C11）：无横向滚动 + 焦点可见（focus-visible outline）
         await wpage.setViewportSize({ width: 360, height: 800 });
-        await wpage.waitForTimeout(400);
+        // 显式等待（同型点）：视口变更后的重排不依赖固定睡眠；rAF 两帧即重排完成
+        await wpage.evaluate(
+          () =>
+            new Promise<void>((resolve) =>
+              requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+            ),
+        );
         const scrollW = await wpage.evaluate(() => document.documentElement.scrollWidth);
         if (scrollW > 360) failures.push(`360px 窄屏横向溢出（scrollWidth=${scrollW} > 360）`);
         await wpage.keyboard.press("Tab");
@@ -1146,9 +1197,11 @@ if (leftT.n !== 0) { console.error('cleanup incomplete:', leftT.n); process.exit
         if (!focused) failures.push("键盘 Tab 后焦点样式不可见（focus-visible 缺失）");
         await wpage.screenshot({ path: path.join(SHOT_DIR, "workspace-360.png"), fullPage: false });
         console.log("[verify] screenshot saved: scratch/shots/workspace-360.png");
-        // 密度恢复 cozy（不污染后续验证）
+        // 密度恢复 cozy（不污染后续验证）；显式等待 class 应用后再关页
         await wpage.selectOption("#density-select", "cozy");
-        await wpage.waitForTimeout(300);
+        await wpage
+          .waitForFunction(() => document.body.className.includes("density-cozy"), { timeout: 10000 })
+          .catch(() => {});
         await wpage.close();
       } finally {
         // 页面已关闭；失败已记入 failures
