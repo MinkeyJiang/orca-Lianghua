@@ -29,6 +29,9 @@ import { createHash } from "node:crypto";
 import Database from "better-sqlite3";
 import { data } from "../../src/server/quant/data.ts";
 import { executeRun, canonicalJson, ENGINE_ID, type ExecutionInput, type ExecutionResult, type TradingCalendar, type PreloadedKlineRow } from "../../src/server/execution/engine.ts";
+// F1b（PM handoff msg_edbc6bd3f85a）三方同调：主跑落库改调平台正式导出 persistRun，
+// 与 production POST（execution/routes.ts）、tests（recheck-f1）同一实现——删除本地重复 INSERT。
+import { persistRun } from "../../src/server/execution/persistence.ts";
 import { openDb, closeDb, getDb } from "../../src/server/db.ts";
 import type { KlineRow } from "../../src/shared/types.js";
 
@@ -66,50 +69,6 @@ function loadUniverseFromGit(): { codes: string[]; protocolId: string; windowEnd
     throw new Error(`datasetWindow 不符：${JSON.stringify(u.datasetWindow)}`);
   }
   return { codes: u.universe.map((c) => c.code), protocolId: u.protocolId, windowEnd: u.datasetWindow.windowEnd, bars: u.datasetWindow.bars, raw };
-}
-
-/** run/fill_event/equity 落库（与 routes.ts persistRun 同语义：append-only 账本；隔离 run 库=副本库） */
-function persistRun(db: Database.Database, result: ExecutionResult, code: string, strategy: string, initialCapital: number, createdAt: string): number {
-  const tx = db.transaction(() => {
-    const head = db
-      .prepare(
-        `INSERT INTO run (snapshot_id, revision_id, cost_id, rules_id, engine_id, status, code, strategy, params_json, params_digest, data_source, degraded_reason, initial_capital, final_equity, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      )
-      .run(
-        result.snapshotId,
-        result.revisionId,
-        result.costId,
-        result.rulesId,
-        result.engineId,
-        result.status === "done" ? "done" : "failed",
-        code,
-        strategy,
-        result.paramsJson,
-        result.paramsDigest,
-        // F1（PM handoff msg_afa5df46791c）：v17 run provenance 契约已放宽容 'preloaded'——
-        // 删除旧 NULL+degraded_reason 绕过，正式落 data_source='preloaded'（可写可回读）。
-        result.dataSource,
-        result.degradedReason,
-        initialCapital,
-        result.finalEquity,
-        createdAt,
-      );
-    const runId = Number(head.lastInsertRowid);
-    const insFill = db.prepare(
-      `INSERT INTO fill_event (run_id, seq, trade_date, action, shares, price, fee, cash_after, reject_reason, reason, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    );
-    for (const f of result.fills) {
-      insFill.run(runId, f.seq, f.tradeDate, f.action, f.shares, f.price, f.fee, f.cashAfter, f.rejectReason, f.reason, createdAt);
-    }
-    const insEq = db.prepare(`INSERT INTO equity (run_id, day, equity) VALUES (?, ?, ?)`);
-    for (const e of result.equity) {
-      insEq.run(runId, e.day, e.equity);
-    }
-    return runId;
-  });
-  return tx();
 }
 
 /** canonical digest（单跑，B5 口径）：executedFills+rejects+equity+finalEquity+params canonical SHA-256 */

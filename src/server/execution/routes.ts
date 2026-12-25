@@ -18,6 +18,7 @@ import { Router } from "express";
 import type Database from "better-sqlite3";
 import { createHash } from "node:crypto";
 import { executeRun, canonicalJson, ENGINE_ID, type ExecutionInput } from "./engine.js";
+import { persistRun } from "./persistence.js";
 import { HttpError } from "../../shared/codes.js";
 
 export interface BacktestV2RouterDeps {
@@ -303,57 +304,4 @@ export function createBacktestV2Router(deps: BacktestV2RouterDeps): Router {
 });
 
   return router;
-}
-
-/** 执行结果落库（run 头 + fill_event + equity；事务内原子写入） */
-function persistRun(
-  db: Database.Database,
-  result: ReturnType<typeof executeRun>,
-  code: string,
-  strategy: string,
-  initialCapital: number,
-  createdAt: string,
-): number {
-  const tx = db.transaction(() => {
-    const head = db
-      .prepare(
-        `INSERT INTO run (snapshot_id, revision_id, cost_id, rules_id, engine_id, status, code, strategy, params_json, params_digest, data_source, degraded_reason, initial_capital, final_equity, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      )
-      .run(
-        result.snapshotId,
-        result.revisionId,
-        result.costId,
-        result.rulesId,
-        result.engineId,
-        result.status === "done" ? "done" : "failed",
-        code,
-        strategy,
-        // P1 run 复现性（PM 复检）：canonical 参数快照持久化（不再写 NULL）——
-        // 后续读取/重放只认 run 内快照，不回读 registry（strategy_revision 行无 append-only 保障）
-        result.paramsJson,
-        // v16 一次到位（PM 三轮复检阻塞 4）：digest 同落库——run 行可独立复验，重放前置校验依据
-        result.paramsDigest,
-        // P0 provenance（PM 三轮复检阻塞 3）：数据源/降级原因持久化——GET/replay 与 POST 一致的依据
-        result.dataSource,
-        result.degradedReason,
-        initialCapital,
-        result.finalEquity,
-        createdAt,
-      );
-    const runId = Number(head.lastInsertRowid);
-    const insFill = db.prepare(
-      `INSERT INTO fill_event (run_id, seq, trade_date, action, shares, price, fee, cash_after, reject_reason, reason, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    );
-    for (const f of result.fills) {
-      insFill.run(runId, f.seq, f.tradeDate, f.action, f.shares, f.price, f.fee, f.cashAfter, f.rejectReason, f.reason, createdAt);
-    }
-    const insEq = db.prepare(`INSERT INTO equity (run_id, day, equity) VALUES (?, ?, ?)`);
-    for (const e of result.equity) {
-      insEq.run(runId, e.day, e.equity);
-    }
-    return runId;
-  });
-  return tx();
 }

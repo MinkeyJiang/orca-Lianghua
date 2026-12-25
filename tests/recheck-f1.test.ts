@@ -21,6 +21,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import Database from "better-sqlite3";
 import {
   executeRun,
@@ -31,6 +34,7 @@ import {
   type TradingCalendar,
 } from "../src/server/execution/engine.ts";
 import { runMigrations, TARGET_SCHEMA_VERSION } from "../src/server/migrations.ts";
+import { persistRun } from "../src/server/execution/persistence.ts";
 import {
   FIXED_NOW,
   freshMigratedDb,
@@ -58,6 +62,15 @@ function makeCalendar(dates: string[]): TradingCalendar {
 
 function sha256Hex(v: string): string {
   return crypto.createHash("sha256").update(v).digest("hex");
+}
+
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+
+/** 简洁依赖存在断言（复用三方检查逻辑） */
+function assertDepsFor(source: string, deps: string[], label: string): void {
+  for (const d of deps) {
+    assert.ok(source.includes(d), `${label} 必须依赖 ${d}（调用链断言）`);
+  }
 }
 
 
@@ -88,54 +101,7 @@ function baseInput(db: Db, o: Partial<ExecutionInput>): ExecutionInput {
   };
 }
 
-/** 与 routes.persistRun 完全同语义的正式落库（F1 修复面回归锁用；逐字同 SQL） */
-function persistRunLikeRoutes(
-  db: Db,
-  result: ReturnType<typeof executeRun>,
-  code: string,
-  strategy: string,
-  initialCapital: number,
-  createdAt: string,
-): number {
-  const tx = db.transaction(() => {
-    const head = db
-      .prepare(
-        `INSERT INTO run (snapshot_id, revision_id, cost_id, rules_id, engine_id, status, code, strategy, params_json, params_digest, data_source, degraded_reason, initial_capital, final_equity, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      )
-      .run(
-        result.snapshotId,
-        result.revisionId,
-        result.costId,
-        result.rulesId,
-        result.engineId,
-        result.status === "done" ? "done" : "failed",
-        code,
-        strategy,
-        result.paramsJson,
-        result.paramsDigest,
-        result.dataSource,
-        result.degradedReason,
-        initialCapital,
-        result.finalEquity,
-        createdAt,
-      );
-    const runId = Number(head.lastInsertRowid);
-    const insFill = db.prepare(
-      `INSERT INTO fill_event (run_id, seq, trade_date, action, shares, price, fee, cash_after, reject_reason, reason, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    );
-    for (const f of result.fills) {
-      insFill.run(runId, f.seq, f.tradeDate, f.action, f.shares, f.price, f.fee, f.cashAfter, f.rejectReason, f.reason, createdAt);
-    }
-    const insEq = db.prepare(`INSERT INTO equity (run_id, day, equity) VALUES (?, ?, ?)`);
-    for (const e of result.equity) {
-      insEq.run(runId, e.day, e.equity);
-    }
-    return runId;
-  });
-  return tx();
-}
+// F1-R2 落库直调平台正式导出 persistRun（F1b 三方同调；persistRunLikeRoutes 复制件已删除）
 
 // ---------------------------------------------------------------------------
 // F1-R1：fresh v17 库——preloaded 直 INSERT 现状被 CHECK 拒（修复后必须可写）
@@ -186,7 +152,7 @@ test("F1-R2 persistRun 语义：preloaded 执行结果正式落库并回读 prel
     assert.equal(res.dataSource, "preloaded");
     assert.equal(res.priceBasis, "qfq");
     // 平台正式持久化语义（routes.persistRun 同 SQL）：修复前这里 CHECK 拒 → 红
-    const runId = persistRunLikeRoutes(d, res, "SH510300", "ma_cross", 10000, FIXED_NOW);
+    const runId = persistRun(d, res, "SH510300", "ma_cross", 10000, FIXED_NOW);
     const row = d.prepare(`SELECT data_source, degraded_reason, engine_id, final_equity FROM run WHERE id = ?`).get(runId) as {
       data_source: string | null;
       degraded_reason: string | null;
@@ -424,4 +390,36 @@ test("F1-R5 存量 v17 库升级：v17（旧 CHECK）→v18 放宽送达 + 既�
     d.close();
     removeTempDb(t);
   }
+});
+
+// ---------------------------------------------------------------------------
+// F1-R6（F1b，PM handoff msg_edbc6bd3f85a）：三方持久化调用链同源断言——
+// production POST（execution/routes.ts）、tests（本文件）、平台主跑
+// （scratch/mainrun/w3-mainrun.ts）必须调用同一导出函数
+// src/server/execution/persistence.ts 的 persistRun；禁止私有/复制 INSERT 实现。
+// 修复前红点：routes.ts 仍是私有 function persistRun + 复制件未被删 → 断言失败。
+// ---------------------------------------------------------------------------
+
+test("F1-R6 三方同调：routes/tests/主跑持久化必须指向同一导出 persistRun（无复制实现）", () => {
+  const persistencePath = path.join(REPO_ROOT, "src", "server", "execution", "persistence.ts");
+  assert.ok(fs.existsSync(persistencePath), "execution 层必须存在正式导出 persistence.ts");
+  const persistenceSrc = fs.readFileSync(persistencePath, "utf8");
+  assert.ok(/export function persistRun\(/.test(persistenceSrc), "persistence.ts 必须导出 persistRun");
+
+  // ① production POST 路径：routes.ts 必须 import 同一导出，且不再保留私有 persistRun 定义
+  const routesSrc = fs.readFileSync(path.join(REPO_ROOT, "src", "server", "execution", "routes.ts"), "utf8");
+  assertDepsFor(routesSrc, ['from "./persistence.js"'], "routes.ts");
+  assert.ok(!/function persistRun\(/.test(routesSrc), "routes.ts 不得再保留私有 persistRun 实现");
+
+  // ② tests：本文件必须 import 同一导出（persistRunLikeRoutes 复制件已删除）
+  assertDepsFor(
+    fs.readFileSync(path.join(REPO_ROOT, "tests", "recheck-f1.test.ts"), "utf8"),
+    ['from "../src/server/execution/persistence.ts"'],
+    "tests/recheck-f1.test.ts",
+  );
+
+  // ③ 平台主跑：w3-mainrun.ts 必须 import 同一导出，且不再保留本地重复 INSERT 实现
+  const mainrunSrc = fs.readFileSync(path.join(REPO_ROOT, "scratch", "mainrun", "w3-mainrun.ts"), "utf8");
+  assertDepsFor(mainrunSrc, ["persistence.ts"], "scratch/mainrun/w3-mainrun.ts");
+  assert.ok(!/function persistRun\(/.test(mainrunSrc), "主跑不得再保留本地 persistRun 重复实现");
 });
