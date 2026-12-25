@@ -42,6 +42,41 @@ const UNIVERSE_SHA = "47a28d591f82eda1953002985e87e6b9c5ac85feca46261b95e72731cb
 const WINDOW_END = "2026-12-17";
 const BARS = 1600;
 
+/** F2-4 已登记缺口 manifest（首席官 W3 判定五个真实缺行日；未来未登记缺行不得静默全绿） */
+const REGISTERED_GAPS: Record<string, string[]> = {
+  SZ159901: ["2021-03-10"],
+  SH512690: ["2021-05-14"],
+  SH512480: ["2021-03-26"],
+  SH512170: ["2021-02-24"],
+  SH512760: ["2020-09-09"],
+};
+
+/**
+ * F2-4 数据门补强：按冻结交易日历生成「交易日但缺 K 线」缺口 manifest。
+ * 门语义：1600 根+止于 windowEnd 不再静默判全绿——窗口内缺口必须全部命中已登记清单
+ * （REGISTERED_GAPS），未登记缺口 → fail-closed（停下上报，禁止降级）；
+ * 登记缺口逐只记录进 manifest 证据（degraded 留痕，不阻断）。
+ */
+function assertDataGateGaps(
+  code: string,
+  rows: { date: string }[],
+  calendar: TradingCalendar,
+  windowEnd: string,
+): { code: string; spanStart: string; spanEnd: string; gapDates: string[]; allRegistered: boolean } {
+  const rowSet = new Set(rows.map((r) => r.date));
+  const first = rows[0]!.date;
+  const last = rows[rows.length - 1]!.date;
+  const gaps = calendar.dates.filter((d) => d >= first && d <= last && !rowSet.has(d));
+  const registered = new Set(REGISTERED_GAPS[code] ?? []);
+  const unknown = gaps.filter((g) => !registered.has(g));
+  if (unknown.length > 0) {
+    throw new Error(
+      `UNREGISTERED_KLINE_GAP：${code} 窗口内交易日缺 K 线且未登记（${unknown.join(",")}）——数据门 fail-closed，停下上报（禁静默判全绿）`,
+    );
+  }
+  return { code, spanStart: first, spanEnd: last, gapDates: gaps, allRegistered: true };
+}
+
 function sha256File(file: string): string {
   return createHash("sha256").update(fs.readFileSync(file)).digest("hex");
 }
@@ -158,7 +193,7 @@ async function main(): Promise<void> {
   const calendar = await buildAuthorityCalendar();
   log(`[mainrun] authority calendar: ${calendar.dates.length} trading days [${calendar.windowStart}..${calendar.windowEnd}] digest=${calendar.digest.slice(0, 12)}…（已冻结）`);
   fs.writeFileSync(
-    path.join(EVIDENCE_DIR, "w3-mainrun4-calendar.json"),
+    path.join(EVIDENCE_DIR, "w3-mainrun5-calendar.json"),
     JSON.stringify({ source: calendar.source, windowStart: calendar.windowStart, windowEnd: calendar.windowEnd, dayCount: calendar.dates.length, digest: calendar.digest, dates: calendar.dates }, null, 2) + "\n",
     "utf8",
   );
@@ -171,6 +206,7 @@ async function main(): Promise<void> {
     consistent: boolean;
     windowAssert: "ok" | string;
     inputRowsDigest: string;
+    gapDates: string[];
   }[] = [];
 
   for (const code of uni.codes) {
@@ -183,6 +219,14 @@ async function main(): Promise<void> {
       const windowAssert = afterWindow.length === 0 ? "ok" : `窗口内出现 ${WINDOW_END} 之后行 ${afterWindow.length} 根（max=${afterWindow[0]?.date}）`;
       if (windowAssert !== "ok") throw new Error(`冻结窗断言失败：${code} ${windowAssert}——停下上报`);
       if (kr.rows.length < BARS) throw new Error(`${code} 行数不足：${kr.rows.length} < ${BARS}`);
+
+      // ---- F2-4 数据门补强：窗口内「交易日但缺 K 线」缺口必须全部命中已登记清单 ----
+      // （≥1600根+止于 windowEnd 不再静默判全绿；未登记缺口 fail-closed 停下上报；
+      //   登记缺口进 manifest 证据，degraded 留痕不阻断）
+      const gapRecord = assertDataGateGaps(code, kr.rows, calendar, WINDOW_END);
+      if (gapRecord.gapDates.length > 0) {
+        log(`[mainrun] F2-4 gap manifest: ${code} 窗口内缺口 ${gapRecord.gapDates.join(",")}（已登记，equity 标记=最后已知 close）`);
+      }
 
       // ---- B4：同一批 data.klines(qfq) 行 preloaded 注入引擎（引擎实际消费 qfq 价）----
       // data.klines(qfq) 的 KlineRow 已整体同比缩放 OHLC（applyAdjust→scaleRow），
@@ -240,7 +284,7 @@ async function main(): Promise<void> {
       }
       const digests = new Set(runRecs.map((r) => r.digest));
       const consistent = digests.size === 1;
-      runsMatrix.push({ code, strategy, runs: runRecs, consistent, windowAssert, inputRowsDigest });
+      runsMatrix.push({ code, strategy, runs: runRecs, consistent, windowAssert, inputRowsDigest, gapDates: gapRecord.gapDates });
       log(`[mainrun] ${code}×${strategy}: 3 runs digests=${digests.size === 1 ? "IDENTICAL" : "MISMATCH"} finalEquity=${runRecs[0]!.finalEquity} buyDates=${runRecs[0]!.buyDates.length} executedFills=${runRecs[0]!.executedFills} rejects=${runRecs[0]!.rejects} rowsDigest=${inputRowsDigest.slice(0, 12)}… runIds=${runRecs.map((r) => r.runId).join(",")}`);
     }
   }
@@ -250,7 +294,7 @@ async function main(): Promise<void> {
   log(`[mainrun] end ${new Date().toISOString()}`);
 
   const evidence = {
-    task: "W3 平台主跑 84 次隔离复跑（14 只×2 策略×3 跑）—— F1 窄修后重跑（data_source='preloaded' 正式落库；权威交易日历+preloaded qfq）",
+    task: "W3 平台主跑 84 次隔离复跑（14 只×2 策略×3 跑）—— F2 窄修后重跑（停牌日 equity 标记=最后已知 close；item 63）",
     generatedAt: new Date().toISOString(),
     cloneDbSha256: sha256File(CLONE_DB),
     universeSource: "git show w3/w3-universe:docs/quant/w3-universe.json（@71a5f6f，只读）",
@@ -279,16 +323,18 @@ async function main(): Promise<void> {
       totalRuns: runsMatrix.length * 3,
       allConsistent: consistentGroups === runsMatrix.length,
     },
-    notes: "窗口断言：每次 data.klines 后断言 14 只窗口内无 2026-12-17 之后行（非冻结池存量行不在此断言域）。",
+    notes: "窗口断言：每次 data.klines 后断言 14 只窗口内无 2026-12-17 之后行（非冻结池存量行不在此断言域）。F2-4 数据门补强：窗口内「交易日但缺 K 线」缺口必须全部命中已登记清单（五缺行日 manifest）；未登记缺口 fail-closed 停下上报（≥1600根+止于windowEnd 不再静默判全绿）。F2 修复语义：缺行日 equity=cash+shares×该标的最后已知 close（修复前=前日总权益虚增）；成交/buyDates/finalEquity 不受修复影响（逐位不变对账见 w3-mainrun5-*.txt）。",
+    dataGate: "F2-4：assertDataGateGaps——冻结日历×窗口内逐日比对，未登记缺行 fail-closed（UNREGISTERED_KLINE_GAP）；已登记缺口进 gapDates manifest（degraded 留痕）",
+    markingFix: "F2 item 63：停牌/缺行日持仓按该标的最后已知 close 标记；无已知价 fail-closed NO_MARK_PRICE（禁虚造）",
   };
   fs.mkdirSync(EVIDENCE_DIR, { recursive: true });
-  fs.writeFileSync(path.join(EVIDENCE_DIR, "w3-mainrun4-84-runs.json"), JSON.stringify(evidence, null, 2), "utf8");
-  fs.writeFileSync(path.join(EVIDENCE_DIR, "w3-mainrun4-84-runs.log"), lines.join("\n") + "\n", "utf8");
+  fs.writeFileSync(path.join(EVIDENCE_DIR, "w3-mainrun5-84-runs.json"), JSON.stringify(evidence, null, 2), "utf8");
+  fs.writeFileSync(path.join(EVIDENCE_DIR, "w3-mainrun5-84-runs.log"), lines.join("\n") + "\n", "utf8");
   const groupsTxt = runsMatrix
     .map((g) => `${g.code}\t${g.strategy}\tconsistent=${g.consistent}\tfinalEquity=${g.runs[0]!.finalEquity}\texecutedFills=${g.runs[0]!.executedFills}\trejects=${g.runs[0]!.rejects}\tbuyDates=${g.runs[0]!.buyDates.length}\trunIds=${g.runs.map((r) => r.runId).join(",")}\trowsDigest=${g.inputRowsDigest}`)
     .join("\n") + "\n";
-  fs.writeFileSync(path.join(EVIDENCE_DIR, "w3-mainrun4-28-groups.txt"), groupsTxt, "utf8");
-  log(`[mainrun] evidence written: w3-mainrun4-84-runs.json / w3-mainrun4-84-runs.log / w3-mainrun4-28-groups.txt / w3-mainrun4-calendar.json`);
+  fs.writeFileSync(path.join(EVIDENCE_DIR, "w3-mainrun5-28-groups.txt"), groupsTxt, "utf8");
+  log(`[mainrun] evidence written: w3-mainrun5-84-runs.json / w3-mainrun5-84-runs.log / w3-mainrun5-28-groups.txt / w3-mainrun5-calendar.json`);
 }
 
 try {

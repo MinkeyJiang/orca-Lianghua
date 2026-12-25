@@ -709,6 +709,8 @@ export function executeRun(input: ExecutionInput): ExecutionResult {
   let pendingBuy: string | null = null;
   let pendingExit: string | null = null;
   let pendingExitSince: string | null = null; // 离场义务基准日（创建日/最近处理日；停牌顺延判定基准）
+  /** F2：该标的最后已知标记价（缺行日持仓按它标记）；只由真实 K 线行刷新 */
+  let lastMarkClose: number | null = null;
 
   const firstLot = etf ? cost.etf_first_lot : cost.stock_first_lot; // §5-2 显式路由
 
@@ -912,9 +914,24 @@ export function executeRun(input: ExecutionInput): ExecutionResult {
     // 买入信号重评（涨停/停牌拒单次日重试）：买入义务被拒后当日收盘若信号源仍看多则重挂——
     // 简化口径：拒单日收盘不自动重挂（信号只消费一次），重试义务由任务书 §2.2-5 界定为
     // 离场专用；买入重试依赖新信号（与信号判定器 T+1 开盘执行的既有语义一致）。
-    // ---- 逐日净值（停牌日按最后已知标记价，不虚造） ----
+    // ---- 逐日净值（停牌日按该标的最后已知 close 标记，不虚造；F2 窄修 item 63） ----
+    // 缺陷（首席官 W3 判定）：旧实现缺行日用 equity[last].equity 当持仓标记价——
+    // 带仓跨缺行日 equity = cash + shares × 前日总权益 ≈ 3300 倍虚增（次日自愈），
+    // 污染 equity/maxDD（如 512690@2021-05-14、512170@2021-02-24）。修复：标记价只取
+    // 「该标的缺行日之前最近一根 K 线的 close」（与当日 equity 同口径；allRows 按日期
+    // 升序且主循环日期轴只插窗口内洞，markBase 恒有值——无已知价 fail-closed NO_MARK_PRICE）。
     const row = byDate.get(date);
-    const mark = row ? row.close : (equity[equity.length - 1]?.equity ?? cash);
+    if (!row && lastMarkClose == null) {
+      // 防御性 fail-closed：无任何已知价（缺行日早于该标的首根 K 线）禁静默编造净值
+      const e = new Error(
+        `NO_MARK_PRICE：${date} 交易日无 K 线行且无该标的在先 K 线——无最后已知标记价，fail-closed（禁虚造净值）`,
+      ) as Error & { code: string; status: number };
+      e.code = "NO_MARK_PRICE";
+      e.status = 422;
+      throw e;
+    }
+    const mark = row ? row.close : lastMarkClose!;
+    if (row) lastMarkClose = row.close; // 只有真实 K 线行刷新最后已知标记价
     equity.push({ day: date, equity: round2(cash + shares * mark) });
   }
 
