@@ -1,0 +1,20 @@
+F2 生产三件 pre 基线（主管 2026-12-25 16:36 记录，F2 派工 16:17 之后、worker 开工初期；worker 照录）
+================================================================
+- main: sha256=a3f24a3bc7ba01e371fbd7df23f506211f6e4ff82a2ce92969fa83d0421d61cd size=10047488 mtime=2026-12-25 10:11:50
+- WAL:  sha256=b31701e7012816b41c7cb62adace56190bfe6b8938d2ae8bb7a1f97aea9247cd size=4569112  mtime=2026-12-25 15:59:38
+- SHM:  sha256=4868f72849a2afb44eda9eb59bdd2bced9373384dd70eaa397324e3a06265da7 size=32768    mtime=2026-12-24 21:59:37
+================================================================
+与原 W3 冻结坐标关系：
+- main 逐字等于原冻结值 a3f24a3b…（mtime 10:11:50 不变）。
+- WAL/SHM 已漂移（原冻结 7f453fc1…/26a1d5fe… → 现 b31701e7…/4868f728…）；
+  漂移 mtime=15:59:38 早于 F2 派工 16:17，责任不在 F2（PM 判定：按并发生产库处理）。
+只读逻辑快照旁证（/tmp/f2-pre-snap/，副本上应用 WAL；生产原件未写未 checkpoint）：
+- uv=17；kline_day=25728（19 码）；run=0；validation=0；
+- signal_event=32178（原基线 21452 → 32178，F2 前外部服务业务写入，非 F2 产物）；
+- kline_day canonical digest（date|code|close|adj_factor 排序，WAL 应用后）=
+  96c39045af3a06d1fd7429de2453b4aeb22a39acff35f0ff8b8abe5d856c5602
+收口纪律：
+- 收工时再记 post 三件 SHA+size+mtime：main 必须仍逐字等于 a3f24a3b…；
+  WAL/SHM 若变化，以 mtime/进程归属（生产 tsx dev server PID 1962 自 2026-12-24 21:59 持有）说明为外部业务写入，非 F2 产物。
+- 绝不为对齐旧 WAL/SHM 做 checkpoint/restore/reset/DDL；生产零写入边界不变。
+- F2 84 跑只消费 kline_day/qfq + 冻结日历 digest eb2dc62d…f975；signal_event 漂移不进入回测输入。

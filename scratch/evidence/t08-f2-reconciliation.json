@@ -1,0 +1,124 @@
+{
+  "task": "F2 增量验收对账：mainrun4（修复前）vs mainrun5（修复后）",
+  "calendarDigest": "eb2dc62d53e9fbb1632eddb3303ab33d3a75477670650f4c8ff0dceaefa8f975",
+  "universeSha256": "47a28d591f82eda1953002985e87e6b9c5ac85feca46261b95e72731cbb8118e",
+  "expectedChangedRuns": [
+    289,
+    290,
+    291,
+    307,
+    308,
+    309
+  ],
+  "summary": {
+    "digestUnchanged": 78,
+    "digestChanged": 6,
+    "changedRuns": [
+      {
+        "oldRunId": 289,
+        "newRunId": 373,
+        "code": "SH512690",
+        "strategy": "ma_cross",
+        "oldDigest": "b38455b7251e692771f3487709af388a6a180cf72d631a57d3fc73950a51692a",
+        "newDigest": "2c8bdc1e21840e104a7ed46509ba881f6f6745855f394bc15c475644346c9d0f"
+      },
+      {
+        "oldRunId": 290,
+        "newRunId": 374,
+        "code": "SH512690",
+        "strategy": "ma_cross",
+        "oldDigest": "b38455b7251e692771f3487709af388a6a180cf72d631a57d3fc73950a51692a",
+        "newDigest": "2c8bdc1e21840e104a7ed46509ba881f6f6745855f394bc15c475644346c9d0f"
+      },
+      {
+        "oldRunId": 291,
+        "newRunId": 375,
+        "code": "SH512690",
+        "strategy": "ma_cross",
+        "oldDigest": "b38455b7251e692771f3487709af388a6a180cf72d631a57d3fc73950a51692a",
+        "newDigest": "2c8bdc1e21840e104a7ed46509ba881f6f6745855f394bc15c475644346c9d0f"
+      },
+      {
+        "oldRunId": 307,
+        "newRunId": 391,
+        "code": "SH512170",
+        "strategy": "ma_cross",
+        "oldDigest": "087d1e48765856132c0ba89ad8dc71233691cc3199ec4cf29e092b3305165bb7",
+        "newDigest": "3e99c8e25959f5a96cde58e4d30b002061f3c7c0a358359b1f7077cea789d880"
+      },
+      {
+        "oldRunId": 308,
+        "newRunId": 392,
+        "code": "SH512170",
+        "strategy": "ma_cross",
+        "oldDigest": "087d1e48765856132c0ba89ad8dc71233691cc3199ec4cf29e092b3305165bb7",
+        "newDigest": "3e99c8e25959f5a96cde58e4d30b002061f3c7c0a358359b1f7077cea789d880"
+      },
+      {
+        "oldRunId": 309,
+        "newRunId": 393,
+        "code": "SH512170",
+        "strategy": "ma_cross",
+        "oldDigest": "087d1e48765856132c0ba89ad8dc71233691cc3199ec4cf29e092b3305165bb7",
+        "newDigest": "3e99c8e25959f5a96cde58e4d30b002061f3c7c0a358359b1f7077cea789d880"
+      }
+    ],
+    "problems": []
+  },
+  "equityDiffs": [
+    {
+      "oldRunId": 289,
+      "newRunId": 373,
+      "code": "SH512690",
+      "strategy": "ma_cross",
+      "day": "2021-05-14",
+      "before": 33786103,
+      "after": 10896.2
+    },
+    {
+      "oldRunId": 290,
+      "newRunId": 374,
+      "code": "SH512690",
+      "strategy": "ma_cross",
+      "day": "2021-05-14",
+      "before": 33786103,
+      "after": 10896.2
+    },
+    {
+      "oldRunId": 291,
+      "newRunId": 375,
+      "code": "SH512690",
+      "strategy": "ma_cross",
+      "day": "2021-05-14",
+      "before": 33786103,
+      "after": 10896.2
+    },
+    {
+      "oldRunId": 307,
+      "newRunId": 391,
+      "code": "SH512170",
+      "strategy": "ma_cross",
+      "day": "2021-02-24",
+      "before": 33715243,
+      "after": 10214.5
+    },
+    {
+      "oldRunId": 308,
+      "newRunId": 392,
+      "code": "SH512170",
+      "strategy": "ma_cross",
+      "day": "2021-02-24",
+      "before": 33715243,
+      "after": 10214.5
+    },
+    {
+      "oldRunId": 309,
+      "newRunId": 393,
+      "code": "SH512170",
+      "strategy": "ma_cross",
+      "day": "2021-02-24",
+      "before": 33715243,
+      "after": 10214.5
+    }
+  ]
+}
