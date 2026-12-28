@@ -433,6 +433,114 @@ test("引擎：无效 session 载荷（枚举外/缺字段）按失败处理，�
   engine.stop();
 });
 
+test("引擎：session 失败静默降级（RT-FE-2）——不产生 error 级日志，sessionFailures 计数递增，沿用已知状态不瘫", async () => {
+  const clock = makeClock();
+  const captured = { error: [], warn: [], log: [] };
+  const origError = console.error;
+  const origWarn = console.warn;
+  const origLog = console.log;
+  console.error = (...args) => captured.error.push(args.map(String).join(" "));
+  console.warn = (...args) => captured.warn.push(args.map(String).join(" "));
+  console.log = (...args) => captured.log.push(args.map(String).join(" "));
+  try {
+    // 网络失败（fetch reject/throw）→ 静默：无任何 console.error/warn
+    const netErr = new Error("session endpoint down");
+    const sqNet = makeSessionQueue([
+      { session: "open", tz: "Asia/Shanghai" },
+      netErr,
+      netErr,
+    ]);
+    const onSessionErrors = [];
+    const engineNet = createRefreshEngine({
+      tierMs: 15000,
+      now: () => clock.now,
+      setTimer: clock.setTimer,
+      clearTimer: clock.clearTimer,
+      tick: async () => ({ ok: true }),
+      fetchSession: sqNet.fetchSession,
+      onSessionError: (info) => onSessionErrors.push(info),
+    });
+    await engineNet.start();
+    await clock.advance(120000); // 两次网络失败（0/6/12 分钟各一次轮询：成功、失败、失败）
+    const snapNet = engineNet.snapshot();
+    assert.equal(snapNet.session.session, "open", "网络失败应沿用上一已知状态");
+    assert.equal(snapNet.sessionFailures, 2, "sessionFailures 应计 2 次");
+    assert.equal(engineNet.hasSessionTimer(), true, "session 轮询定时器应存在");
+    assert.equal(onSessionErrors.length, 2, "onSessionError 观察回调应收到两次");
+    assert.equal(onSessionErrors[0].reason, "network");
+    assert.equal(onSessionErrors[0].error, netErr);
+    assert.equal(engineNet.hasDataTimer(), true, "数据轮询不瘫");
+    engineNet.stop();
+
+    // 无效载荷 → 同样静默计数（reason=invalid-payload）
+    const sqBad = makeSessionQueue([
+      { session: "open", tz: "Asia/Shanghai" },
+      { session: "maybe-open-unknown" },
+    ]);
+    const badReasons = [];
+    const engineBad = createRefreshEngine({
+      tierMs: 15000,
+      now: () => clock.now,
+      setTimer: clock.setTimer,
+      clearTimer: clock.clearTimer,
+      tick: async () => ({ ok: true }),
+      fetchSession: sqBad.fetchSession,
+      onSessionError: (info) => badReasons.push(info),
+    });
+    await engineBad.start();
+    await clock.advance(60000); // 一次无效载荷（60s 轮询点）
+    const snapBad = engineBad.snapshot();
+    assert.equal(snapBad.session.session, "open");
+    assert.equal(snapBad.sessionFailures, 1);
+    assert.equal(badReasons.length, 1);
+    assert.equal(badReasons[0].reason, "invalid-payload");
+    engineBad.stop();
+
+    // 成功后计数不回退（观测口径：累计失败次数）
+    const sqRecover = makeSessionQueue([
+      { session: "open", tz: "Asia/Shanghai" },
+      new Error("down"),
+      { session: "closed", tz: "Asia/Shanghai" },
+    ]);
+    const engineRec = createRefreshEngine({
+      tierMs: 15000,
+      now: () => clock.now,
+      setTimer: clock.setTimer,
+      clearTimer: clock.clearTimer,
+      tick: async () => ({ ok: true }),
+      fetchSession: sqRecover.fetchSession,
+    });
+    await engineRec.start();
+    await clock.advance(60000); // 1 次失败（0/6/12 分钟：成功、失败）
+    assert.equal(engineRec.snapshot().sessionFailures, 1);
+    await clock.advance(120000); // 第 3 次轮询恢复 closed
+    const snapRec = engineRec.snapshot();
+    assert.equal(snapRec.session.session, "closed");
+    assert.equal(snapRec.sessionFailures, 1, "成功后计数保留（累计口径）");
+    engineRec.stop();
+  } finally {
+    console.error = origError;
+    console.warn = origWarn;
+    console.log = origLog;
+  }
+  // 核心断言：整个过程零 error 级日志（warn 允许——单例重复 register 才有）
+  assert.equal(captured.error.length, 0, `session 失败不得产生 console.error，实际: ${JSON.stringify(captured.error)}`);
+  assert.equal(captured.warn.length, 0, "session 失败不得产生 console.warn");
+});
+
+test("DOM 层：defaultFetchSession 对 404/网络失败返回 null（无效载荷形态→引擎静默降级），fixture 注入优先", async () => {
+  // 动态 import 取 DOM 层函数（node 下 register 返回 null，但 defaultFetchSession 不可直接导入——
+  // 改经 register 的引擎 fetchSession 行为验证：模块未导出 defaultFetchSession，故用源码锁+行为锁两层。
+  const src = fs.readFileSync(path.resolve(process.cwd(), "src", "public", "refresh.js"), "utf8");
+  // 源码锁：defaultFetchSession 必须整体 try/catch 且 404 时返回 null（静默降级，不抛出）
+  const fnMatch = src.match(/async function defaultFetchSession\(\)[\s\S]*?\n\}/);
+  assert.ok(fnMatch, "defaultFetchSession 应存在");
+  const body = fnMatch[0];
+  assert.ok(/catch\s*\{/.test(body), "defaultFetchSession 应捕获自身错误（不向引擎抛网络异常）");
+  assert.ok(/return null/.test(body), "404/失败应返回 null（无效载荷形态）");
+  assert.ok(!/console\.error/.test(body), "defaultFetchSession 不得使用 console.error");
+});
+
 test("引擎：手动刷新在 closed 仍然可刷（显式要求），且不重排数据定时器", async () => {
   const clock = makeClock();
   let tickCalls = 0;

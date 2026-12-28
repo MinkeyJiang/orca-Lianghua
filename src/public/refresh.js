@@ -5,6 +5,8 @@
  *  - 分档频率：index/行情面 15s；strategy/signals 30s；recommend/workspace 60s
  *  - 时段联动（/api/realtime/session）：open→按档位轮询；pre/lunch/break→60s；
  *    closed→停轮询+冻结标注；session 接口失败→沿用上一已知状态继续，不瘫
+ *    且静默（不产生任何 error 级日志；端点契约上可选，fe-only 部署态 404 属
+ *    预期，配合 verify-playwright.ts 的窄过滤保证 verify:playwright 全绿）
  *    （首启尚无服务端状态时，用 computeSession 本地启发式（与后端 §1 口径一致，
  *    节假日会误判 open——前端冻结机制兜底，局限与后端同源披露））
  *  - 旧数据冻结：数据 ageMs 超阈值（3×档位）或接口 degraded/failed →
@@ -15,6 +17,9 @@
  * 契约（§1）：GET /api/realtime/quotes、GET /api/realtime/session。
  * 行情取数封装 fetchRealtimeQuotes()：优先新契约端点，404/失败自动回退既有
  * /api/quotes（旧 Stock 形态），保证后端 feat/rt-be-1 合并前后页面都可用。
+ * session 取数同理为契约上的可选端点：fe-only 部署态（后端无 /api/realtime/*）
+ * 404/网络失败一律静默降级（沿用上一已知状态/本地启发式，不瘫、不产生任何
+ * error 级日志），轮询持续重试直至后端合并后自动接入。
  *
  * 页面接入：
  *   import { register } from "/refresh.js";
@@ -239,6 +244,7 @@ export function createRefreshEngine(opts = {}) {
   const tierMs = Number(opts.tierMs) || DEFAULT_TIER_MS;
   const tick = opts.tick || (async () => ({ ok: true }));
   const fetchSession = opts.fetchSession || (async () => ({ session: "open" }));
+  const onSessionError = opts.onSessionError || null; // session 失败观察回调（静默降级用；引擎自身不产生任何 error 级日志）
   const now = opts.now || (() => Date.now());
   const setTimer = opts.setTimer || ((fn, ms) => setTimeout(fn, ms));
   const clearTimer = opts.clearTimer || ((h) => clearTimeout(h));
@@ -257,6 +263,7 @@ export function createRefreshEngine(opts = {}) {
   let sessionTimer = null;
   let session = opts.initialSession || null; // { session, isTradingDay?, tz? } | null
   let sessionEverOk = false; // 是否收到过服务端 session（false=本地启发式兜底中）
+  let sessionFailures = 0; // session 静默失败计数（网络失败+无效载荷；仅供 snapshot 观测）
   let lastSuccessAt = null;
   let lastResult = null;
   let tickCount = 0;
@@ -280,6 +287,7 @@ export function createRefreshEngine(opts = {}) {
       stale: isStaleResult(lastResult, tierMs, nowMs, lastSuccessAt),
       intervalMs: dataIntervalMs(tierMs, currentSessionName()),
       tickCount,
+      sessionFailures,
       pendingTimersMs: peekTimers(),
     };
   }
@@ -330,10 +338,27 @@ export function createRefreshEngine(opts = {}) {
         if (!inflight) scheduleNextDataTick();
         if (prev !== resp.session) emit();
         else emit();
+      } else {
+        // 无效载荷（缺 session/枚举外）：按失败处理，沿用上一已知状态
+        sessionFailures += 1;
+        if (onSessionError) {
+          try {
+            onSessionError({ reason: "invalid-payload", payload: resp });
+          } catch {
+            /* 观察者异常不反噬引擎 */
+          }
+        }
       }
-      // 无效载荷（缺 session/枚举外）：按失败处理，沿用上一已知状态
-    } catch {
-      /* session 接口失败：按上一已知状态继续，不瘫 */
+    } catch (e) {
+      /* session 接口失败：按上一已知状态继续，不瘫且静默（无 error 级日志） */
+      sessionFailures += 1;
+      if (onSessionError) {
+        try {
+          onSessionError({ reason: "network", error: e });
+        } catch {
+          /* 观察者异常不反噬引擎 */
+        }
+      }
     } finally {
       sessionInflight = false;
       if (!stopped) scheduleSessionPoll(sessionPollMs);
@@ -483,9 +508,17 @@ function fixtureOverrides() {
 async function defaultFetchSession() {
   const fx = fixtureOverrides();
   if (fx && fx.session) return fx.session;
-  const res = await fetch("/api/realtime/session");
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  return res.json();
+  try {
+    const res = await fetch("/api/realtime/session");
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return await res.json();
+  } catch {
+    // /api/realtime/session 为契约上的可选端点：fe-only 部署态 404/网络失败属
+    // 预期，静默降级（沿用上一已知状态/本地启发式，不瘫）。引擎层持续重试。
+    // 注意：fetch 404 仍会在浏览器网络层留一条 error 级资源日志（页面 JS 无法
+    // 抑制），verify:playwright 侧对此做窄过滤（见 scripts/verify-playwright.ts）。
+    return null; // 无效载荷形态 → 引擎按失败处理：沿用上一已知状态
+  }
 }
 
 function ensureBadge() {
