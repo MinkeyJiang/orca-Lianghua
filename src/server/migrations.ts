@@ -14,7 +14,7 @@ import type Database from "better-sqlite3";
  */
 
 /** 当前 schema 目标版本（新增迁移时递增，并在 MIGRATIONS 追加对应步骤） */
-export const TARGET_SCHEMA_VERSION = 18;
+export const TARGET_SCHEMA_VERSION = 21;
 
 type MigrationStep = {
   version: number;
@@ -1420,8 +1420,200 @@ const v18: MigrationStep = {
   },
 };
 
+/**
+ * v19：同花顺 iFind 来源登记（期1A · hithink-source-1a，纯数据迁移，不接运行时）。
+ * 任务范围：只登记不取数——3 行 source_registry（provider=ifind/upstream_family=ifind），
+ * entitlement_status=unknown（不虚造授权）、purpose=explore、status=active，
+ * adapter_version 前缀 v1-api；domain 三域：quote / daily-kline（stock） / daily-kline（etf）。
+ * 约束：不修改任何既有表 DDL（无 ALTER/重建）；NOT EXISTS 守卫幂等（崩溃重试不重复插入）；
+ * adapter_version 三行各不同（v1-api / v1-api-stock / v1-api-etf）以满足
+ * UNIQUE (provider, domain, adapter_version) 且共享 v1-api 前缀。
+ * daily-kline 数值载荷域 unit_mapping 非空（T05-D D-1a 口径）：价元/量股/额万元
+ * （iFind 常规口径成交额万元，×10000→元显式换算，与 v11 ifind limit-pool 行登记一致）。
+ * 与 v11 ifind limit-pool 行（v0-unauthorized/candidate/paused）并存不冲突：
+ * domain 与 adapter_version 均不同，UNIQUE 键不相交（v19 是 v1-api 探索接入口径）。
+ * 事务：本步骤由 runMigrations 统一包在事务内，最后推进 user_version 18→19；
+ * 中途失败整体回滚且不推进版本。
+ */
+
+/** v19 ifind 登记种子（唯一来源：期1A 任务书条款 1） */
+const V19_IFIND_SEED: {
+  domain: string;
+  adapterVersion: string;
+  assetClass: string | null;
+  unitMapping: Record<string, string>;
+  notes: string;
+}[] = [
+  {
+    domain: "quote",
+    adapterVersion: "v1-api",
+    assetClass: "stock",
+    unitMapping: { price: "元", pct: "pct-乘百" },
+    notes: "同花顺 iFind 行情快照（期1A 仅登记，不接运行时不发请求）；量纲：价格元/涨跌幅已乘百（按行业惯例登记，接前须以实样本核对）",
+  },
+  {
+    domain: "daily-kline",
+    adapterVersion: "v1-api-stock",
+    assetClass: "stock",
+    unitMapping: { price: "元", volume: "股", amount: "万元" },
+    notes: "同花顺 iFind 股票日线（期1A 仅登记，不接运行时不发请求）；量纲：价格元/量股（A股一手=100股换算基线）/成交额万元（×10000→元显式换算，接前须以实样本核对）",
+  },
+  {
+    domain: "daily-kline",
+    adapterVersion: "v1-api-etf",
+    assetClass: "etf",
+    unitMapping: { price: "元", volume: "股", amount: "万元" },
+    notes: "同花顺 iFind ETF 日线（期1A 仅登记，不接运行时不发请求）；量纲：价格元/量股（A股一手=100股换算基线）/成交额万元（×10000→元显式换算，接前须以实样本核对）",
+  },
+];
+
+const v19: MigrationStep = {
+  version: 19,
+  name: "hithink-ifind-registry-v19",
+  up: (d) => {
+    // ---- 种子三行（幂等：NOT EXISTS 守卫，已存在行不插不覆盖；崩溃重试不重复插入） ----
+    const already = d.prepare(
+      `SELECT 1 AS x FROM source_registry
+       WHERE provider = ? AND domain = ? AND adapter_version = ? LIMIT 1`,
+    );
+    const insertSeed = d.prepare(
+      `INSERT INTO source_registry
+         (provider, upstream_family, domain, asset_class, region, adapter_version,
+          unit_mapping, timezone, expected_update_at, budget_ms, entitlement_id,
+          entitlement_status, purpose, status, notes, created_at, updated_at)
+       VALUES (?, 'ifind', ?, ?, 'CN', ?,
+               ?, 'Asia/Shanghai', NULL, NULL, NULL,
+               'unknown', 'explore', 'active', ?, ?, ?)`,
+    );
+    const seededAt = new Date().toISOString();
+    const seedTx = d.transaction(() => {
+      for (const s of V19_IFIND_SEED) {
+        if (already.get("ifind", s.domain, s.adapterVersion)) continue;
+        insertSeed.run(
+          "ifind",
+          s.domain,
+          s.assetClass,
+          s.adapterVersion,
+          JSON.stringify(s.unitMapping),
+          s.notes,
+          seededAt,
+          seededAt,
+        );
+      }
+    });
+    seedTx();
+  },
+};
+
+/**
+ * v20：期1A 收口——ifind 三行成交额口径修正（纯数据迁移，不接运行时）。
+ * 背景：期1B 实测 CLI 0.2.12（market history / snapshot）成交额字段 turnover
+ * 返回原始货币元（600519 单日 2.88e9 元 ≈ 28.8 亿元，与实际相符）——v19 登记的
+ * 「万元（×10000→元）」与实测不符（×10000 会把 28.8 亿虚化成 2.88 万亿）。
+ * 修正口径（任务书：只修成交额口径，不动 entitlement/status/purpose/provider/
+ * domain/adapter_version）：
+ * - daily-kline 两行（v1-api-stock / v1-api-etf）unit_mapping amount 万元→元；
+ * - quote 行登记无 amount 字段，unit_mapping 不动；
+ * - 三行 notes 追加 0.2.12 实测口径注明（元，实测于期1B 600519 样本）。
+ * 幂等：仅 UPDATE 命中「仍为万元口径」的行（unit_mapping LIKE '%万元%'），
+ * 已修正库零变化；重跑不重复追加 notes（LIKE 判定后不再命中）。
+ * 事务：本步骤由 runMigrations 统一包在事务内，最后推进 user_version 19→20。
+ */
+const v20: MigrationStep = {
+  version: 20,
+  name: "hithink-ifind-unit-fix-v20",
+  up: (d) => {
+    const fixedAt = new Date().toISOString();
+    // daily-kline 两行：amount 万元→元 + notes 追加实测口径（幂等：仅万元口径行命中）
+    const rows = d
+      .prepare(
+        `SELECT id, unit_mapping, notes FROM source_registry
+         WHERE provider = 'ifind' AND domain = 'daily-kline' AND adapter_version IN ('v1-api-stock', 'v1-api-etf')
+           AND unit_mapping LIKE '%万元%'`,
+      )
+      .all() as { id: number; unit_mapping: string; notes: string | null }[];
+    const upd = d.prepare(
+      `UPDATE source_registry SET unit_mapping = ?, notes = ?, updated_at = ? WHERE id = ?`,
+    );
+    for (const r of rows) {
+      const mapping = JSON.parse(r.unit_mapping) as Record<string, string>;
+      mapping.amount = "元";
+      const measured = "；期1B 实测（CLI 0.2.12）：成交额字段 turnover 返回原始货币元（600519 单日样本 2.88e9 元≈28.8 亿元），登记口径万元→元修正（×10000 换算已废弃，不虚算）";
+      const notes = r.notes ? `${r.notes}${measured}` : measured;
+      upd.run(JSON.stringify(mapping), notes, fixedAt, r.id);
+    }
+    // quote 行（v1-api）：登记无 amount 字段，unit_mapping 不动；notes 追加快照实测口径
+    const quoteRow = d
+      .prepare(
+        `SELECT id, notes FROM source_registry
+         WHERE provider = 'ifind' AND domain = 'quote' AND adapter_version = 'v1-api'
+           AND notes NOT LIKE '%期1B 实测%'`,
+      )
+      .get() as { id: number; notes: string | null } | undefined;
+    if (quoteRow) {
+      const measured = "；期1B 实测（CLI 0.2.12）：快照价格元/pct 已乘百/成交量股/成交额元（600519 样本 turnover 4.14e9 元），量纲与登记一致无修正";
+      d.prepare(`UPDATE source_registry SET notes = ?, updated_at = ? WHERE id = ?`).run(
+        quoteRow.notes ? `${quoteRow.notes}${measured}` : measured,
+        fixedAt,
+        quoteRow.id,
+      );
+    }
+  },
+};
+
+/**
+ * v21：期2——ifind 专用数据池两表（隔离测试环境写入；不碰 kline_day/既有表）。
+ * - ifind_pool_kline_day：专用池表（独立于 kline_day，无外键无关联）；行内 source='ifind'
+ *   来源标注；PRIMARY KEY (code, date) 是「只插缺失日期」的存储键（同日重复 INSERT OR
+ *   IGNORE 由写入器前置 Set 过滤 + PK 双保险）；CHECK 约束锁定 source 恒 ifind。
+ * - ifind_pool_provenance：行级溯源映射表（池行 → raw_revision/clean_revision/
+ *   source_registry 五元组 + request_id/adapter_version/ingested_at 冗余列便于审计）。
+ * - 既有表 DDL 零改动（纯新增两表）；旧行零迁移（全新空表）。
+ * - 事务：本步骤由 runMigrations 统一包在事务内，最后推进 user_version 20→21。
+ */
+const v21: MigrationStep = {
+  version: 21,
+  name: "hithink-ifind-pool-tables-v21",
+  up: (d) => {
+    d.exec(`
+      -- ifind 专用数据池：期2（隔离测试环境；不写 kline_day、不接主源；
+      -- 写入器 ifindPoolWriter 只接收明确传入的测试库路径，拒绝生产库路径）
+      CREATE TABLE IF NOT EXISTS ifind_pool_kline_day (
+        id         INTEGER PRIMARY KEY AUTOINCREMENT,
+        code       TEXT    NOT NULL,
+        date       TEXT    NOT NULL,
+        open       REAL    NOT NULL,
+        high       REAL    NOT NULL,
+        low        REAL    NOT NULL,
+        close      REAL    NOT NULL,
+        volume     REAL,
+        amount     REAL,
+        source     TEXT    NOT NULL DEFAULT 'ifind' CHECK (source = 'ifind'),
+        ingested_at TEXT   NOT NULL,
+        UNIQUE (code, date)
+      );
+      CREATE INDEX IF NOT EXISTS idx_ifind_pool_kline_date ON ifind_pool_kline_day (code, date DESC);
+
+      -- 行级溯源映射：池行 → 证据链三表（raw_revision/clean_revision/source_registry）
+      CREATE TABLE IF NOT EXISTS ifind_pool_provenance (
+        id                 INTEGER PRIMARY KEY AUTOINCREMENT,
+        pool_kline_id      INTEGER NOT NULL REFERENCES ifind_pool_kline_day(id),
+        source_registry_id INTEGER NOT NULL REFERENCES source_registry(id),
+        raw_revision_id    INTEGER NOT NULL REFERENCES raw_revision(id),
+        clean_revision_id  INTEGER NOT NULL REFERENCES clean_revision(id),
+        request_id         TEXT,
+        adapter_version    TEXT    NOT NULL,
+        ingested_at        TEXT    NOT NULL,
+        UNIQUE (pool_kline_id)
+      );
+      CREATE INDEX IF NOT EXISTS idx_ifind_pool_prov_raw ON ifind_pool_provenance (raw_revision_id);
+      CREATE INDEX IF NOT EXISTS idx_ifind_pool_prov_clean ON ifind_pool_provenance (clean_revision_id);
+    `);
+  },
+};
+
 /** 按版本号升序排列的迁移步骤 */
-const MIGRATIONS: MigrationStep[] = [v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17, v18];
+const MIGRATIONS: MigrationStep[] = [v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17, v18, v19, v20, v21];
 
 /**
  * 执行迁移：从 user_version 逐级推进到 TARGET_SCHEMA_VERSION。

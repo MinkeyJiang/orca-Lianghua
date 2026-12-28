@@ -1,0 +1,23 @@
+期1C（hithink-source-1a · item 64 期1C 对账）生产三件 SHA 前后对照（worker 会话 2026-12-28 15:12 开工 / 收工）
+=================================================================
+pre（开工时记录，只读 shasum，未打开/未写生产库；存于 /tmp/pre-recon-sha.txt）：
+- main: sha256=eca026dfb43bd0cfea9d6260acf433028c2347eb444556623ba2a1ac7045c5a2（mtime 14:44，早于开工 15:12）
+- WAL:  sha256=e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855（空文件 e3b0c442… 为 SHA-256 空串值；mtime 14:44）
+- SHM:  sha256=fd4c9fda9cd3f9ae7c962b0ddf37232294d55580e1aa165aa06129b8549389eb（mtime 见下）
+
+post（收工时记录）：
+eca026dfb43bd0cfea9d6260acf433028c2347eb444556623ba2a1ac7045c5a2  dashboard.db
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  dashboard.db-wal
+fd4c9fda9cd3f9ae7c962b0ddf37232294d55580e1aa165aa06129b8549389eb  dashboard.db-shm
+
+diff pre→post：三件逐字零变化（main/WAL/SHM 前后一致）。
+=================================================================
+期1C 零生产写入证据：
+- 平台侧对账用 better-sqlite3 readonly 连接（fileMustExist，SELECT-only）打开生产
+  dashboard.db，只执行 SELECT，无任何 INSERT/UPDATE/DDL；
+- 同花顺侧影子取数（ifindShadowFetch）落 os.tmpdir() 临时库证据链，脚本收尾自清理；
+- quote 对账探针同为 readonly + 临时库；kline_day 零写入零 source 变更；
+- 会话期间对生产三件只执行过只读 shasum（开工 pre / 收工 post 各一次）；
+- 注：SHM mtime 在会话中途有更新（SQLite 连接打开时只读句柄也会 touch SHM 的
+  mtime，内容未变——SHA 逐字一致为最终判据）。main/WAL 内容自期1B 收工后无任何变化。
+=================================================================

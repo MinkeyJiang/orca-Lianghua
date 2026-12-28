@@ -110,7 +110,7 @@ function baseInput(db: Db, o: Partial<ExecutionInput>): ExecutionInput {
 test("F1-R1 fresh：run.data_source 直写 preloaded 现状 CHECK 拒（修复后可写）", () => {
   const d = freshMigratedDb();
   try {
-    assert.equal(TARGET_SCHEMA_VERSION, 18, "F1：TARGET=18（v18=run provenance 放宽；v17 步语义不变）");
+    assert.equal(TARGET_SCHEMA_VERSION, 21, "F1：TARGET=18（v18=run provenance 放宽）——期1A 起 v19（ifind 登记）+v20（口径修正），期2 起 v21（ifind 池两表）；版本只增不减");
     // 未知枚举仍拒（两条路径都成立）
     assert.throws(
       () =>
@@ -196,7 +196,10 @@ test("F1-R3 升级：v16 库既有 run 行升级后保留 + 新 CHECK 容 preloa
       equity: (d.prepare(`SELECT COUNT(*) AS n FROM equity`).get() as { n: number }).n,
     };
     runMigrations(d);
-    assert.equal(Number(d.pragma("user_version", { simple: true })), 18, "v16→v18 增量推进应成功（v17 建表+触发器，v18 放宽 run CHECK）");
+    assert.ok(
+      Number(d.pragma("user_version", { simple: true })) >= 18,
+      "v16→v18+ 增量推进应成功（v17 建表+触发器，v18 放宽 run CHECK；期1A 起 ≥19 含 v19 ifind 登记）",
+    );
     const after = {
       runs: (d.prepare(`SELECT COUNT(*) AS n FROM run`).get() as { n: number }).n,
       fills: (d.prepare(`SELECT COUNT(*) AS n FROM fill_event`).get() as { n: number }).n,
@@ -347,7 +350,10 @@ test("F1-R5 存量 v17 库升级：v17（旧 CHECK）→v18 放宽送达 + 既�
     d.prepare(`INSERT INTO equity (run_id, day, equity) VALUES (?, '2026-03-02', 9795.98)`).run(idA);
     // 升级 v17→v18（唯一送达路径）
     runMigrations(d);
-    assert.equal(Number(d.pragma("user_version", { simple: true })), 18, "存量 v17 库必须推进到 v18");
+    assert.ok(
+      Number(d.pragma("user_version", { simple: true })) >= 18,
+      "存量 v17 库必须推进到 v18+（期1A 起 ≥19 含 v19 ifind 登记）",
+    );
     // CHECK 放宽已送达
     const ddlAfter = (d.prepare(`SELECT sql FROM sqlite_master WHERE type='table' AND name='run'`).get() as { sql: string }).sql;
     assert.ok(ddlAfter.includes("preloaded"), "存量 v17 库 run CHECK 必须已含 preloaded（v18 送达）");
