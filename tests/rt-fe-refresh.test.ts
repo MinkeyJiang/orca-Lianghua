@@ -35,6 +35,7 @@ import {
   normalizeRealtimeQuotesPayload,
   fetchRealtimeQuotes,
   createRefreshEngine,
+  statusCopyFor,
 } from "../src/public/refresh.js";
 
 const FIXTURE_DIR = path.resolve(process.cwd(), "scratch", "evidence", "rt-fe-fixtures");
@@ -726,4 +727,101 @@ test("fetchRealtimeQuotes：契约端点优先；404/异常回退既有 /api/quo
   // 5) 空 codes：不发请求
   const none = await fetchRealtimeQuotes([], { fetchImpl: legacyImpl.fetch });
   assert.equal(none.via, "none");
+});
+
+test("RT-FE-3 回归锁：statusCopyFor 纯函数——closed 态不产生抢占文案，#status-text 归数据层", () => {
+  // (a) closed 首载未 tick（app.js 已写「已更新」但引擎 lastSuccessAt=null）→ null=不覆盖页面现状
+  assert.equal(
+    statusCopyFor({ session: { session: "closed", tz: "Asia/Shanghai" }, lastResult: null, lastSuccessAt: null, inflight: false }),
+    null,
+    "closed+无数据必须返回 null（否则 register start() emit 会覆盖首载已写文案——merged main verify 两连挂根因）",
+  );
+
+  // (b) closed + 曾成功 tick → 保留「已更新」数据层文案（闭市语义只进 badge）
+  const copyB = statusCopyFor({ session: { session: "closed", tz: "Asia/Shanghai" }, lastResult: { ok: true }, lastSuccessAt: bjMs("2026-12-28", "15:00:00"), inflight: false });
+  assert.match(copyB, /^已更新 \d{2}:\d{2}:\d{2}$/);
+
+  // (c) 数据层失败语义不受 closed 影响：ok=false → 「刷新失败」
+  assert.equal(
+    statusCopyFor({ session: { session: "closed", tz: "Asia/Shanghai" }, lastResult: { ok: false }, lastSuccessAt: null, inflight: false }),
+    "刷新失败",
+  );
+
+  // (d) in-flight → null（页面自写「刷新行情中…」，引擎不抢）
+  assert.equal(statusCopyFor({ session: { session: "open", tz: "Asia/Shanghai" }, lastResult: { ok: true }, lastSuccessAt: bjMs("2026-12-28", "15:00:00"), inflight: true }), null);
+
+  // (e) open 态正常成功 → 「已更新 HH:MM:SS」（正向路径不回归）
+  assert.match(
+    statusCopyFor({ session: { session: "open", tz: "Asia/Shanghai" }, lastResult: { ok: true }, lastSuccessAt: bjMs("2026-12-28", "14:30:00"), inflight: false }),
+    /^已更新 \d{2}:\d{2}:\d{2}$/,
+  );
+
+  // (f) 无 snapshot 输入（防御）→ null
+  assert.equal(statusCopyFor(null), null);
+  assert.equal(statusCopyFor(undefined), null);
+});
+
+test("RT-FE-3 回归锁：引擎级行为——外部先写「已更新」→ register(autoStart) 在 closed 态 emit 后 status-text 仍为「已更新」", async () => {
+  // 复刻 app.js init 时序：await loadPositions() 写 #status-text → register({statusEl, autoStart})
+  // 引擎 start()→pollSession(closed)→emit→renderState。修复前：status-text 被覆盖为「休市中，暂停自动刷新」。
+  const savedDocument = globalThis.document;
+  const savedWindow = globalThis.window;
+  const savedLocation = globalThis.location;
+  const savedFetch = globalThis.fetch;
+  const savedSingleton = globalThis.window && globalThis.window.__RT_REFRESH_SINGLETON__;
+
+  const elements = new Map();
+  const makeEl = (id) => ({
+    id,
+    textContent: "",
+    hidden: true,
+    style: {},
+    attrs: new Map(),
+    children: [],
+    appendChild() {},
+    addEventListener() {},
+    setAttribute(k, v) {
+      this.attrs.set(k, v);
+    },
+  });
+  const statusEl = makeEl("status-text");
+  const badgeEl = makeEl("rt-stale-badge");
+  const topbarEl = { appendChild() {}, addEventListener() {} };
+  elements.set("status-text", statusEl);
+  elements.set("rt-stale-badge", badgeEl);
+  const documentStub = {
+    querySelector: (sel) =>
+      sel === "#status-text" ? statusEl : sel === "#rt-stale-badge" ? badgeEl : sel === "header.topbar" ? topbarEl : null,
+    getElementById: (id) => elements.get(id) || null,
+    createElement: () => makeEl("rt-stale-badge"),
+    addEventListener() {},
+  };
+  globalThis.document = documentStub;
+  globalThis.window = { addEventListener() {}, location: { pathname: "/" }, __RT_REFRESH_SINGLETON__: undefined };
+  globalThis.location = { pathname: "/" };
+  globalThis.fetch = async () => ({ ok: true, json: async () => ({ session: "closed", tz: "Asia/Shanghai" }) });
+
+  try {
+    statusEl.textContent = "已更新 20:34:00"; // 模拟 app.js loadPositions 首载写入
+    const { register } = await import("../src/public/refresh.js");
+    const api = register({ id: "index", tick: async () => ({ ok: true }), statusEl: "#status-text", initialSession: { session: "open", tz: "Asia/Shanghai" }, autoStart: true });
+    assert.ok(api && api.engine, "register 应返回 api（DOM stub 生效）");
+    await new Promise((resolve) => setImmediate(resolve));
+    await new Promise((resolve) => setTimeout(resolve, 20)); // start→pollSession→emit 链路落地
+
+    const finalText = statusEl.textContent;
+    assert.match(finalText, /^已更新/, `closed 态 emit 后 #status-text 必须保留数据层「已更新」，实际: ${JSON.stringify(finalText)}`);
+    assert.ok(!finalText.includes("休市中"), "闭市文案不得抢占 #status-text（只进角标 badge）");
+    assert.equal(badgeEl.hidden, false, "闭市语义由滞后角标承载");
+    assert.ok(badgeEl.textContent.includes("休市中"), `badge 应含闭市文案，实际: ${JSON.stringify(badgeEl.textContent)}`);
+
+    // 清理：停引擎（清 session/数据定时器，避免真实定时器挂住 node 测试进程）+ 释放单例引用
+    api.engine.stop();
+    globalThis.window.__RT_REFRESH_SINGLETON__ = undefined;
+  } finally {
+    globalThis.document = savedDocument;
+    globalThis.window = savedWindow;
+    globalThis.location = savedLocation;
+    globalThis.fetch = savedFetch;
+  }
 });
