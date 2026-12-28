@@ -558,16 +558,29 @@ function ensureManualButton(selector) {
   return btn;
 }
 
+/**
+ * #status-text 文案决策（纯函数，导出供单测锁定；renderState 每次 emit 调用）。
+ * 所有权划分（RT-FE-3 首载覆盖竞态修复）：#status-text 归数据层（已更新/刷新失败，
+ * 含 app.js init 首载 loadPositions 的写入）；闭市「暂停自动刷新」语义只进滞后角标
+ * （休市中 · 已停自动刷新 · 最后更新 …），不抢 #status-text —— 否则 register 的
+ * start() 在 closed 态 emit 会覆盖首载已写的「已更新」，首页等待谓词
+ * /已更新|刷新失败/ 永不满足（merged main verify:playwright 两连挂根因）。
+ * 返回 null = 不改动现状（保留页面既有文案）。
+ */
+export function statusCopyFor(s) {
+  if (!s || s.inflight) return null; // in-flight：页面自写「刷新行情中…」，不抢
+  if (s.lastResult && s.lastResult.ok === false) return "刷新失败";
+  if (s.lastSuccessAt != null) return `已更新 ${fmtClock(s.lastSuccessAt)}`;
+  return null; // 无数据状态（含 closed 首载未 tick）：保持页面现状，闭市文案由角标承载
+}
+
 function renderState(api) {
   const s = api.engine.snapshot();
   const st = s.session ? s.session.session : null;
   if (api.statusEl) {
     const el = document.querySelector(api.statusEl);
-    if (el && !s.inflight) {
-      if (st === "closed") el.textContent = "休市中，暂停自动刷新";
-      else if (s.lastResult && s.lastResult.ok === false) el.textContent = "刷新失败";
-      else if (s.lastSuccessAt != null) el.textContent = `已更新 ${fmtClock(s.lastSuccessAt)}`;
-    }
+    const copy = statusCopyFor(s);
+    if (el && copy != null) el.textContent = copy;
   }
   const badge = api.badge;
   if (!badge) return;
