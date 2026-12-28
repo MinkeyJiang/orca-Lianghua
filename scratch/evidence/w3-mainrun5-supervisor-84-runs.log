@@ -1,0 +1,45 @@
+[mainrun] start 2026-12-25T09:03:39.379Z
+[mainrun] clone db: /Users/minkey/orca/workspaces/orca-Lianghua/t08-framework/scratch/mainrun/dashboard-clone.db sha256=06667ed8c0acf3a9257a50b826ebc88c5ba56353f6cd996288961857e61a3b23
+[mainrun] universe@71a5f6f: 14 codes (buckets 11, excluded 4), protocolId=w3-research-protocol-v1.0, windowEnd=2026-12-17, bars=1600
+[mainrun] refs: costId=1 rulesId=1 revisionId=2 snapshotId=w3-mainrun
+[mainrun] authority calendar: 1601 trading days [2020-05-15..2026-12-17] digest=eb2dc62d53e9…（已冻结）
+[mainrun] SH510300×ma_cross: 3 runs digests=IDENTICAL finalEquity=9343 buyDates=55 executedFills=110 rejects=0 rowsDigest=d80e37514ac5… runIds=421,422,423
+[mainrun] SH510300×breakout: 3 runs digests=IDENTICAL finalEquity=10219 buyDates=29 executedFills=58 rejects=0 rowsDigest=d80e37514ac5… runIds=424,425,426
+[mainrun] SH510050×ma_cross: 3 runs digests=IDENTICAL finalEquity=9125 buyDates=56 executedFills=112 rejects=0 rowsDigest=3e76633be864… runIds=427,428,429
+[mainrun] SH510050×breakout: 3 runs digests=IDENTICAL finalEquity=9820 buyDates=29 executedFills=58 rejects=0 rowsDigest=3e76633be864… runIds=430,431,432
+[mainrun] SH510310×ma_cross: 3 runs digests=IDENTICAL finalEquity=9397 buyDates=55 executedFills=110 rejects=0 rowsDigest=5296a5488fe4… runIds=433,434,435
+[mainrun] SH510310×breakout: 3 runs digests=IDENTICAL finalEquity=10209 buyDates=29 executedFills=58 rejects=0 rowsDigest=5296a5488fe4… runIds=436,437,438
+[mainrun] F2-4 gap manifest: SZ159901 窗口内缺口 2021-03-10（已登记，equity 标记=最后已知 close）
+[mainrun] SZ159901×ma_cross: 3 runs digests=IDENTICAL finalEquity=10948 buyDates=53 executedFills=106 rejects=0 rowsDigest=9073d66173d8… runIds=439,440,441
+[mainrun] F2-4 gap manifest: SZ159901 窗口内缺口 2021-03-10（已登记，equity 标记=最后已知 close）
+[mainrun] SZ159901×breakout: 3 runs digests=IDENTICAL finalEquity=12779 buyDates=30 executedFills=60 rejects=0 rowsDigest=9073d66173d8… runIds=442,443,444
+[mainrun] SZ159919×ma_cross: 3 runs digests=IDENTICAL finalEquity=9333 buyDates=54 executedFills=108 rejects=0 rowsDigest=db903a537275… runIds=445,446,447
+[mainrun] SZ159919×breakout: 3 runs digests=IDENTICAL finalEquity=10136 buyDates=28 executedFills=56 rejects=0 rowsDigest=db903a537275… runIds=448,449,450
+[mainrun] SZ159922×ma_cross: 3 runs digests=IDENTICAL finalEquity=10397.9 buyDates=45 executedFills=89 rejects=0 rowsDigest=0a346973dcb2… runIds=451,452,453
+[mainrun] SZ159922×breakout: 3 runs digests=IDENTICAL finalEquity=10605 buyDates=29 executedFills=58 rejects=0 rowsDigest=0a346973dcb2… runIds=454,455,456
+[mainrun] F2-4 gap manifest: SH512690 窗口内缺口 2021-05-14（已登记，equity 标记=最后已知 close）
+[mainrun] SH512690×ma_cross: 3 runs digests=IDENTICAL finalEquity=11377 buyDates=45 executedFills=89 rejects=0 rowsDigest=6cc15ba445cc… runIds=457,458,459
+[mainrun] F2-4 gap manifest: SH512690 窗口内缺口 2021-05-14（已登记，equity 标记=最后已知 close）
+[mainrun] SH512690×breakout: 3 runs digests=IDENTICAL finalEquity=14941 buyDates=25 executedFills=49 rejects=0 rowsDigest=6cc15ba445cc… runIds=460,461,462
+[mainrun] SH512800×ma_cross: 3 runs digests=IDENTICAL finalEquity=10410 buyDates=48 executedFills=96 rejects=0 rowsDigest=44ae317ebd1d… runIds=463,464,465
+[mainrun] SH512800×breakout: 3 runs digests=IDENTICAL finalEquity=9409 buyDates=36 executedFills=72 rejects=0 rowsDigest=44ae317ebd1d… runIds=466,467,468
+[mainrun] F2-4 gap manifest: SH512480 窗口内缺口 2021-03-26（已登记，equity 标记=最后已知 close）
+[mainrun] SH512480×ma_cross: 3 runs digests=IDENTICAL finalEquity=13316.3 buyDates=47 executedFills=93 rejects=0 rowsDigest=163337bfe72c… runIds=469,470,471
+[mainrun] F2-4 gap manifest: SH512480 窗口内缺口 2021-03-26（已登记，equity 标记=最后已知 close）
+[mainrun] SH512480×breakout: 3 runs digests=IDENTICAL finalEquity=18015 buyDates=25 executedFills=50 rejects=0 rowsDigest=163337bfe72c… runIds=472,473,474
+[mainrun] F2-4 gap manifest: SH512170 窗口内缺口 2021-02-24（已登记，equity 标记=最后已知 close）
+[mainrun] SH512170×ma_cross: 3 runs digests=IDENTICAL finalEquity=11404.4 buyDates=41 executedFills=81 rejects=0 rowsDigest=854d155fcf59… runIds=475,476,477
+[mainrun] F2-4 gap manifest: SH512170 窗口内缺口 2021-02-24（已登记，equity 标记=最后已知 close）
+[mainrun] SH512170×breakout: 3 runs digests=IDENTICAL finalEquity=13223 buyDates=24 executedFills=48 rejects=0 rowsDigest=854d155fcf59… runIds=478,479,480
+[mainrun] F2-4 gap manifest: SH512760 窗口内缺口 2020-09-09（已登记，equity 标记=最后已知 close）
+[mainrun] SH512760×ma_cross: 3 runs digests=IDENTICAL finalEquity=14557 buyDates=46 executedFills=91 rejects=0 rowsDigest=e29a73096e05… runIds=481,482,483
+[mainrun] F2-4 gap manifest: SH512760 窗口内缺口 2020-09-09（已登记，equity 标记=最后已知 close）
+[mainrun] SH512760×breakout: 3 runs digests=IDENTICAL finalEquity=17467 buyDates=24 executedFills=48 rejects=0 rowsDigest=e29a73096e05… runIds=484,485,486
+[mainrun] SH512000×ma_cross: 3 runs digests=IDENTICAL finalEquity=9754 buyDates=47 executedFills=94 rejects=0 rowsDigest=4d21b818a50a… runIds=487,488,489
+[mainrun] SH512000×breakout: 3 runs digests=IDENTICAL finalEquity=10649 buyDates=21 executedFills=42 rejects=0 rowsDigest=4d21b818a50a… runIds=490,491,492
+[mainrun] SZ159928×ma_cross: 3 runs digests=IDENTICAL finalEquity=8877 buyDates=46 executedFills=91 rejects=0 rowsDigest=f02e565be2bf… runIds=493,494,495
+[mainrun] SZ159928×breakout: 3 runs digests=IDENTICAL finalEquity=9854 buyDates=27 executedFills=53 rejects=0 rowsDigest=f02e565be2bf… runIds=496,497,498
+[mainrun] SZ159995×ma_cross: 3 runs digests=IDENTICAL finalEquity=10379.8 buyDates=49 executedFills=97 rejects=0 rowsDigest=6b074e1d5f81… runIds=499,500,501
+[mainrun] SZ159995×breakout: 3 runs digests=IDENTICAL finalEquity=12073 buyDates=24 executedFills=48 rejects=0 rowsDigest=6b074e1d5f81… runIds=502,503,504
+[mainrun] total groups=28 consistent=28 runs=84
+[mainrun] end 2026-12-25T09:03:40.018Z
