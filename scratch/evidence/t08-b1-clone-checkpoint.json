@@ -1,0 +1,404 @@
+{
+  "purpose": "B1 哈希链证据（二轮重做）：生产三件快照哈希 + 副本只读复制 + checkpoint 前后哈希链 + kline_day canonical digest（隔离副本，生产库零写入零 checkpoint）",
+  "generatedAt": "2026-12-25T05:40:00.881Z",
+  "productionDb": {
+    "path": "/Users/minkey/智能体工作空间/orca-Lianghua/data",
+    "opened": false,
+    "main": {
+      "sha256": "a3f24a3bc7ba01e371fbd7df23f506211f6e4ff82a2ce92969fa83d0421d61cd",
+      "sizeBytes": 10047488
+    },
+    "wal": {
+      "sha256": "7f453fc128dd098d3f3b1e8f2f6f939800b8cd470c0ada7ca337d9c27681472c",
+      "sizeBytes": 4569112
+    },
+    "shm": {
+      "sha256": "26a1d5fede42eaa37cbef8534abe013ba991072d08ca7bf9e3679914988d8467",
+      "sizeBytes": 32768
+    }
+  },
+  "clone": {
+    "path": "scratch/mainrun/dashboard-clone.db",
+    "mainBeforeCheckpoint": {
+      "sha256": "2c590dd2189670fa8bdb43be595758f7b4aabd1b335d3c50f1736c95edcb1245",
+      "sizeBytes": 45412352
+    },
+    "walBeforeCheckpoint": null,
+    "preCheckpointMainSha": "2c590dd2189670fa8bdb43be595758f7b4aabd1b335d3c50f1736c95edcb1245",
+    "preCheckpointWal": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "sizeBytes": 0
+    },
+    "postCheckpointMainSha": "2c590dd2189670fa8bdb43be595758f7b4aabd1b335d3c50f1736c95edcb1245",
+    "postCheckpointWal": null,
+    "checkpointMode": "wal_checkpoint(TRUNCATE)",
+    "checkpointResult": [
+      {
+        "busy": 0,
+        "log": 0,
+        "checkpointed": 0
+      }
+    ]
+  },
+  "logicalTables": {
+    "before": [
+      {
+        "table": "clean_revision",
+        "rows": 0,
+        "digest": "e3b0c44298fc1c14"
+      },
+      {
+        "table": "conflict",
+        "rows": 0,
+        "digest": "e3b0c44298fc1c14"
+      },
+      {
+        "table": "cost_rule",
+        "rows": 2,
+        "digest": "3bea0d3ebb2108e0"
+      },
+      {
+        "table": "decision",
+        "rows": 0,
+        "digest": "e3b0c44298fc1c14"
+      },
+      {
+        "table": "equity",
+        "rows": 403680,
+        "digest": "a399298f86513f85"
+      },
+      {
+        "table": "event_ledger",
+        "rows": 0,
+        "digest": "e3b0c44298fc1c14"
+      },
+      {
+        "table": "exit_obligation",
+        "rows": 0,
+        "digest": "e3b0c44298fc1c14"
+      },
+      {
+        "table": "fill_event",
+        "rows": 19191,
+        "digest": "9019740f8e75d279"
+      },
+      {
+        "table": "job",
+        "rows": 4,
+        "digest": "13bffdeb27bd0515"
+      },
+      {
+        "table": "kline_day",
+        "rows": 25728,
+        "digest": "3691edb6082c9439"
+      },
+      {
+        "table": "observation",
+        "rows": 0,
+        "digest": "e3b0c44298fc1c14"
+      },
+      {
+        "table": "outbox",
+        "rows": 0,
+        "digest": "e3b0c44298fc1c14"
+      },
+      {
+        "table": "positions",
+        "rows": 3,
+        "digest": "103dd7d70bfc1aca"
+      },
+      {
+        "table": "preferences",
+        "rows": 0,
+        "digest": "e3b0c44298fc1c14"
+      },
+      {
+        "table": "protocol",
+        "rows": 0,
+        "digest": "e3b0c44298fc1c14"
+      },
+      {
+        "table": "protocol_freeze_guard",
+        "rows": 0,
+        "digest": "e3b0c44298fc1c14"
+      },
+      {
+        "table": "push_messages",
+        "rows": 5,
+        "digest": "70298f8e82a84185"
+      },
+      {
+        "table": "raw_revision",
+        "rows": 0,
+        "digest": "e3b0c44298fc1c14"
+      },
+      {
+        "table": "risk_rules",
+        "rows": 6,
+        "digest": "1a497c790812baf8"
+      },
+      {
+        "table": "rules_version",
+        "rows": 1,
+        "digest": "ed8a7815d6fe91cc"
+      },
+      {
+        "table": "run",
+        "rows": 252,
+        "digest": "b936f20c6e893fdd"
+      },
+      {
+        "table": "scan_results",
+        "rows": 12,
+        "digest": "e8e809debe8a274f"
+      },
+      {
+        "table": "signal_event",
+        "rows": 21452,
+        "digest": "4f0a2324538840bc"
+      },
+      {
+        "table": "signal_tracker",
+        "rows": 0,
+        "digest": "e3b0c44298fc1c14"
+      },
+      {
+        "table": "snapshot",
+        "rows": 4,
+        "digest": "24d2726125ee04e2"
+      },
+      {
+        "table": "snapshot_gap",
+        "rows": 4,
+        "digest": "92340e35384f93b9"
+      },
+      {
+        "table": "snapshot_item",
+        "rows": 0,
+        "digest": "e3b0c44298fc1c14"
+      },
+      {
+        "table": "source_check_log",
+        "rows": 0,
+        "digest": "e3b0c44298fc1c14"
+      },
+      {
+        "table": "source_registry",
+        "rows": 12,
+        "digest": "de7d33d1a5f38a0a"
+      },
+      {
+        "table": "stock_meta",
+        "rows": 5599,
+        "digest": "328e7e8803af00a6"
+      },
+      {
+        "table": "strategies",
+        "rows": 2,
+        "digest": "47337fec426004a5"
+      },
+      {
+        "table": "strategy_revision",
+        "rows": 2,
+        "digest": "016c4d3b861a8e30"
+      },
+      {
+        "table": "validation",
+        "rows": 0,
+        "digest": "e3b0c44298fc1c14"
+      },
+      {
+        "table": "watchlist",
+        "rows": 3,
+        "digest": "5899dfe24f294578"
+      }
+    ],
+    "after": [
+      {
+        "table": "clean_revision",
+        "rows": 0,
+        "digest": "e3b0c44298fc1c14"
+      },
+      {
+        "table": "conflict",
+        "rows": 0,
+        "digest": "e3b0c44298fc1c14"
+      },
+      {
+        "table": "cost_rule",
+        "rows": 2,
+        "digest": "3bea0d3ebb2108e0"
+      },
+      {
+        "table": "decision",
+        "rows": 0,
+        "digest": "e3b0c44298fc1c14"
+      },
+      {
+        "table": "equity",
+        "rows": 403680,
+        "digest": "a399298f86513f85"
+      },
+      {
+        "table": "event_ledger",
+        "rows": 0,
+        "digest": "e3b0c44298fc1c14"
+      },
+      {
+        "table": "exit_obligation",
+        "rows": 0,
+        "digest": "e3b0c44298fc1c14"
+      },
+      {
+        "table": "fill_event",
+        "rows": 19191,
+        "digest": "9019740f8e75d279"
+      },
+      {
+        "table": "job",
+        "rows": 4,
+        "digest": "13bffdeb27bd0515"
+      },
+      {
+        "table": "kline_day",
+        "rows": 25728,
+        "digest": "3691edb6082c9439"
+      },
+      {
+        "table": "observation",
+        "rows": 0,
+        "digest": "e3b0c44298fc1c14"
+      },
+      {
+        "table": "outbox",
+        "rows": 0,
+        "digest": "e3b0c44298fc1c14"
+      },
+      {
+        "table": "positions",
+        "rows": 3,
+        "digest": "103dd7d70bfc1aca"
+      },
+      {
+        "table": "preferences",
+        "rows": 0,
+        "digest": "e3b0c44298fc1c14"
+      },
+      {
+        "table": "protocol",
+        "rows": 0,
+        "digest": "e3b0c44298fc1c14"
+      },
+      {
+        "table": "protocol_freeze_guard",
+        "rows": 0,
+        "digest": "e3b0c44298fc1c14"
+      },
+      {
+        "table": "push_messages",
+        "rows": 5,
+        "digest": "70298f8e82a84185"
+      },
+      {
+        "table": "raw_revision",
+        "rows": 0,
+        "digest": "e3b0c44298fc1c14"
+      },
+      {
+        "table": "risk_rules",
+        "rows": 6,
+        "digest": "1a497c790812baf8"
+      },
+      {
+        "table": "rules_version",
+        "rows": 1,
+        "digest": "ed8a7815d6fe91cc"
+      },
+      {
+        "table": "run",
+        "rows": 252,
+        "digest": "b936f20c6e893fdd"
+      },
+      {
+        "table": "scan_results",
+        "rows": 12,
+        "digest": "e8e809debe8a274f"
+      },
+      {
+        "table": "signal_event",
+        "rows": 21452,
+        "digest": "4f0a2324538840bc"
+      },
+      {
+        "table": "signal_tracker",
+        "rows": 0,
+        "digest": "e3b0c44298fc1c14"
+      },
+      {
+        "table": "snapshot",
+        "rows": 4,
+        "digest": "24d2726125ee04e2"
+      },
+      {
+        "table": "snapshot_gap",
+        "rows": 4,
+        "digest": "92340e35384f93b9"
+      },
+      {
+        "table": "snapshot_item",
+        "rows": 0,
+        "digest": "e3b0c44298fc1c14"
+      },
+      {
+        "table": "source_check_log",
+        "rows": 0,
+        "digest": "e3b0c44298fc1c14"
+      },
+      {
+        "table": "source_registry",
+        "rows": 12,
+        "digest": "de7d33d1a5f38a0a"
+      },
+      {
+        "table": "stock_meta",
+        "rows": 5599,
+        "digest": "328e7e8803af00a6"
+      },
+      {
+        "table": "strategies",
+        "rows": 2,
+        "digest": "47337fec426004a5"
+      },
+      {
+        "table": "strategy_revision",
+        "rows": 2,
+        "digest": "016c4d3b861a8e30"
+      },
+      {
+        "table": "validation",
+        "rows": 0,
+        "digest": "e3b0c44298fc1c14"
+      },
+      {
+        "table": "watchlist",
+        "rows": 3,
+        "digest": "5899dfe24f294578"
+      }
+    ],
+    "tableDiff": [],
+    "consistent": true
+  },
+  "klineDayCanonicalDigest": {
+    "algorithm": "SHA-256(canonicalJson(SELECT code, date, open, high, low, close, adj_factor, qfq_price FROM kline_day ORDER BY code, date))——回测员 harness dataTableDigest 同口径",
+    "expected": "fe55b1b1fd122820c4d001c68bba6e16ba346d18c35c842be7751a377121a9b0",
+    "beforeCheckpoint": {
+      "digest": "fe55b1b1fd122820c4d001c68bba6e16ba346d18c35c842be7751a377121a9b0",
+      "rows": 25728
+    },
+    "afterCheckpoint": {
+      "digest": "fe55b1b1fd122820c4d001c68bba6e16ba346d18c35c842be7751a377121a9b0",
+      "rows": 25728
+    },
+    "matchesExpected": true
+  }
+}

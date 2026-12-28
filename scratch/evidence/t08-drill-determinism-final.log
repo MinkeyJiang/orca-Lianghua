@@ -1,0 +1,15 @@
+=== 修3终验收（提交后重跑） ===
+--- drill #1 ---
+drill#1 exit=0 (RESULT=PASS)
+git status --porcelain:
+（空）
+--- drill #2 ---
+drill#2 exit=0 (RESULT=PASS)
+git status --porcelain（第二次跑后）:
+（空）
+--- git diff 该文件（第二次跑后）---
+0
+行 diff 输出（0=逐字不变）
+--- 两跑 RESULT 确认 ---
+/tmp/t08-fin-drill1.log:[rollback-v17] RESULT=PASS
+/tmp/t08-fin-drill2.log:[rollback-v17] RESULT=PASS

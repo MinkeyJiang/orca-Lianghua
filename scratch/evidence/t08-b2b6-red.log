@@ -1,0 +1,24 @@
+/Users/minkey/orca/workspaces/orca-Lianghua/t08-framework/tests/recheck-b2-b6.test.ts:16
+  EXEC_MONTHLY_ROUND_CAP,
+  ^
+SyntaxError: The requested module '../src/server/execution/engine.ts' does not provide an export named 'EXEC_MONTHLY_ROUND_CAP'
+    at ModuleJobSync.instantiateSync (node:internal/modules/esm/module_job:635:19)
+    at ModuleJobSync.run (node:internal/modules/esm/module_job:663:12)
+    at node:internal/modules/esm/loader:698:42
+
+Node.js v26.15.0
+✖ tests/recheck-b2-b6.test.ts (47.054584ms)
+ℹ tests 1
+ℹ suites 0
+ℹ pass 0
+ℹ fail 1
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 49.489792
+
+✖ failing tests:
+
+test at tests/recheck-b2-b6.test.ts:1:1
+✖ tests/recheck-b2-b6.test.ts (47.054584ms)
+  'test failed'

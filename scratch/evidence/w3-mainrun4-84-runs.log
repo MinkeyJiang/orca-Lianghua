@@ -1,0 +1,35 @@
+[mainrun] start 2026-12-25T07:23:03.298Z
+[mainrun] clone db: /Users/minkey/orca/workspaces/orca-Lianghua/t08-framework/scratch/mainrun/dashboard-clone.db sha256=2c590dd2189670fa8bdb43be595758f7b4aabd1b335d3c50f1736c95edcb1245
+[mainrun] universe@71a5f6f: 14 codes (buckets 11, excluded 4), protocolId=w3-research-protocol-v1.0, windowEnd=2026-12-17, bars=1600
+[mainrun] refs: costId=1 rulesId=1 revisionId=2 snapshotId=w3-mainrun
+[mainrun] authority calendar: 1601 trading days [2020-05-15..2026-12-17] digest=eb2dc62d53e9…（已冻结）
+[mainrun] SH510300×ma_cross: 3 runs digests=IDENTICAL finalEquity=9343 buyDates=55 executedFills=110 rejects=0 rowsDigest=d80e37514ac5… runIds=253,254,255
+[mainrun] SH510300×breakout: 3 runs digests=IDENTICAL finalEquity=10219 buyDates=29 executedFills=58 rejects=0 rowsDigest=d80e37514ac5… runIds=256,257,258
+[mainrun] SH510050×ma_cross: 3 runs digests=IDENTICAL finalEquity=9125 buyDates=56 executedFills=112 rejects=0 rowsDigest=3e76633be864… runIds=259,260,261
+[mainrun] SH510050×breakout: 3 runs digests=IDENTICAL finalEquity=9820 buyDates=29 executedFills=58 rejects=0 rowsDigest=3e76633be864… runIds=262,263,264
+[mainrun] SH510310×ma_cross: 3 runs digests=IDENTICAL finalEquity=9397 buyDates=55 executedFills=110 rejects=0 rowsDigest=5296a5488fe4… runIds=265,266,267
+[mainrun] SH510310×breakout: 3 runs digests=IDENTICAL finalEquity=10209 buyDates=29 executedFills=58 rejects=0 rowsDigest=5296a5488fe4… runIds=268,269,270
+[mainrun] SZ159901×ma_cross: 3 runs digests=IDENTICAL finalEquity=10948 buyDates=53 executedFills=106 rejects=0 rowsDigest=9073d66173d8… runIds=271,272,273
+[mainrun] SZ159901×breakout: 3 runs digests=IDENTICAL finalEquity=12779 buyDates=30 executedFills=60 rejects=0 rowsDigest=9073d66173d8… runIds=274,275,276
+[mainrun] SZ159919×ma_cross: 3 runs digests=IDENTICAL finalEquity=9333 buyDates=54 executedFills=108 rejects=0 rowsDigest=db903a537275… runIds=277,278,279
+[mainrun] SZ159919×breakout: 3 runs digests=IDENTICAL finalEquity=10136 buyDates=28 executedFills=56 rejects=0 rowsDigest=db903a537275… runIds=280,281,282
+[mainrun] SZ159922×ma_cross: 3 runs digests=IDENTICAL finalEquity=10397.9 buyDates=45 executedFills=89 rejects=0 rowsDigest=0a346973dcb2… runIds=283,284,285
+[mainrun] SZ159922×breakout: 3 runs digests=IDENTICAL finalEquity=10605 buyDates=29 executedFills=58 rejects=0 rowsDigest=0a346973dcb2… runIds=286,287,288
+[mainrun] SH512690×ma_cross: 3 runs digests=IDENTICAL finalEquity=11377 buyDates=45 executedFills=89 rejects=0 rowsDigest=6cc15ba445cc… runIds=289,290,291
+[mainrun] SH512690×breakout: 3 runs digests=IDENTICAL finalEquity=14941 buyDates=25 executedFills=49 rejects=0 rowsDigest=6cc15ba445cc… runIds=292,293,294
+[mainrun] SH512800×ma_cross: 3 runs digests=IDENTICAL finalEquity=10410 buyDates=48 executedFills=96 rejects=0 rowsDigest=44ae317ebd1d… runIds=295,296,297
+[mainrun] SH512800×breakout: 3 runs digests=IDENTICAL finalEquity=9409 buyDates=36 executedFills=72 rejects=0 rowsDigest=44ae317ebd1d… runIds=298,299,300
+[mainrun] SH512480×ma_cross: 3 runs digests=IDENTICAL finalEquity=13316.3 buyDates=47 executedFills=93 rejects=0 rowsDigest=163337bfe72c… runIds=301,302,303
+[mainrun] SH512480×breakout: 3 runs digests=IDENTICAL finalEquity=18015 buyDates=25 executedFills=50 rejects=0 rowsDigest=163337bfe72c… runIds=304,305,306
+[mainrun] SH512170×ma_cross: 3 runs digests=IDENTICAL finalEquity=11404.4 buyDates=41 executedFills=81 rejects=0 rowsDigest=854d155fcf59… runIds=307,308,309
+[mainrun] SH512170×breakout: 3 runs digests=IDENTICAL finalEquity=13223 buyDates=24 executedFills=48 rejects=0 rowsDigest=854d155fcf59… runIds=310,311,312
+[mainrun] SH512760×ma_cross: 3 runs digests=IDENTICAL finalEquity=14557 buyDates=46 executedFills=91 rejects=0 rowsDigest=e29a73096e05… runIds=313,314,315
+[mainrun] SH512760×breakout: 3 runs digests=IDENTICAL finalEquity=17467 buyDates=24 executedFills=48 rejects=0 rowsDigest=e29a73096e05… runIds=316,317,318
+[mainrun] SH512000×ma_cross: 3 runs digests=IDENTICAL finalEquity=9754 buyDates=47 executedFills=94 rejects=0 rowsDigest=4d21b818a50a… runIds=319,320,321
+[mainrun] SH512000×breakout: 3 runs digests=IDENTICAL finalEquity=10649 buyDates=21 executedFills=42 rejects=0 rowsDigest=4d21b818a50a… runIds=322,323,324
+[mainrun] SZ159928×ma_cross: 3 runs digests=IDENTICAL finalEquity=8877 buyDates=46 executedFills=91 rejects=0 rowsDigest=f02e565be2bf… runIds=325,326,327
+[mainrun] SZ159928×breakout: 3 runs digests=IDENTICAL finalEquity=9854 buyDates=27 executedFills=53 rejects=0 rowsDigest=f02e565be2bf… runIds=328,329,330
+[mainrun] SZ159995×ma_cross: 3 runs digests=IDENTICAL finalEquity=10379.8 buyDates=49 executedFills=97 rejects=0 rowsDigest=6b074e1d5f81… runIds=331,332,333
+[mainrun] SZ159995×breakout: 3 runs digests=IDENTICAL finalEquity=12073 buyDates=24 executedFills=48 rejects=0 rowsDigest=6b074e1d5f81… runIds=334,335,336
+[mainrun] total groups=28 consistent=28 runs=84
+[mainrun] end 2026-12-25T07:23:03.959Z

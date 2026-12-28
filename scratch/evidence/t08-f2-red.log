@@ -1,0 +1,248 @@
+✖ F2-R1 先红：带仓跨缺行日——缺行日当日 equity 不得用前日总权益当标记价（修复前红） (9.575667ms)
+✖ F2-R2 SZ159901@2021-03-10 带仓跨真实缺行日——按最后已知 close 标记（五缺行日逐一锁定） (3.221084ms)
+✖ F2-R2 SH512690@2021-05-14 带仓跨真实缺行日——按最后已知 close 标记（五缺行日逐一锁定） (2.936792ms)
+✖ F2-R2 SH512480@2021-03-26 带仓跨真实缺行日——按最后已知 close 标记（五缺行日逐一锁定） (2.751583ms)
+✖ F2-R2 SH512170@2021-02-24 带仓跨真实缺行日——按最后已知 close 标记（五缺行日逐一锁定） (2.689666ms)
+✖ F2-R2 SH512760@2020-09-09 带仓跨真实缺行日——按最后已知 close 标记（五缺行日逐一锁定） (2.645375ms)
+✖ F2-R3 pendingExit 跨缺行日：SUSPENDED 留痕语义与条数不变（修复不改成交/留痕） (2.736875ms)
+✖ F2-R4 多缺行日：标记价=缺行日之前最近一根 K 线的 close（中间有行日刷新基准） (2.59525ms)
+✖ F2-R5 maxDD 回归锁：带仓跨缺行日 equity 序列无 >50% 异常跳升/人造回撤 (2.617917ms)
+✔ F2-R6 修复不改现金/成交/finalEquity：fills、cashAfter、finalEquity 口径分离守护 (5.250167ms)
+✖ F2-R7 qfq 口径分离：raw≠qfq 时缺行日标记价=qfq close（非 raw close） (2.7635ms)
+✖ F2-R8 静态契约：engine 无「前日总权益当标记价」路径 + NO_MARK_PRICE fail-closed 守护在位 (0.142042ms)
+ℹ tests 12
+ℹ suites 0
+ℹ pass 1
+ℹ fail 11
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 95.028416
+
+✖ failing tests:
+
+test at tests/recheck-f2.test.ts:113:1
+✖ F2-R1 先红：带仓跨缺行日——缺行日当日 equity 不得用前日总权益当标记价（修复前红） (9.575667ms)
+  AssertionError [ERR_ASSERTION]: 缺行日当日 equity=cash+shares×最后已知close=9996；修复前实际=前日总权益口径 2007196（红）
+  
+  2007196 !== 9996
+  
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/t08-framework/tests/recheck-f2.test.ts:127:12)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.start (node:internal/test_runner/test:1307:17)
+      at startSubtestAfterBootstrap (node:internal/test_runner/harness:358:17) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 2007196,
+    expected: 9996,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests/recheck-f2.test.ts:149:3
+✖ F2-R2 SZ159901@2021-03-10 带仓跨真实缺行日——按最后已知 close 标记（五缺行日逐一锁定） (3.221084ms)
+  AssertionError [ERR_ASSERTION]: SZ159901@2021-03-10 当日 equity=cash+200×最后已知close=9996（修复前=前日总权益口径 2007196）
+  
+  2007196 !== 9996
+  
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/t08-framework/tests/recheck-f2.test.ts:175:14)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19)
+      at Test.run (node:internal/test_runner/test:1512:12)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:358:3) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 2007196,
+    expected: 9996,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests/recheck-f2.test.ts:149:3
+✖ F2-R2 SH512690@2021-05-14 带仓跨真实缺行日——按最后已知 close 标记（五缺行日逐一锁定） (2.936792ms)
+  AssertionError [ERR_ASSERTION]: SH512690@2021-05-14 当日 equity=cash+200×最后已知close=9996（修复前=前日总权益口径 2007196）
+  
+  2007196 !== 9996
+  
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/t08-framework/tests/recheck-f2.test.ts:175:14)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19)
+      at Test.run (node:internal/test_runner/test:1512:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 2007196,
+    expected: 9996,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests/recheck-f2.test.ts:149:3
+✖ F2-R2 SH512480@2021-03-26 带仓跨真实缺行日——按最后已知 close 标记（五缺行日逐一锁定） (2.751583ms)
+  AssertionError [ERR_ASSERTION]: SH512480@2021-03-26 当日 equity=cash+200×最后已知close=9996（修复前=前日总权益口径 2007196）
+  
+  2007196 !== 9996
+  
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/t08-framework/tests/recheck-f2.test.ts:175:14)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19)
+      at Test.run (node:internal/test_runner/test:1512:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 2007196,
+    expected: 9996,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests/recheck-f2.test.ts:149:3
+✖ F2-R2 SH512170@2021-02-24 带仓跨真实缺行日——按最后已知 close 标记（五缺行日逐一锁定） (2.689666ms)
+  AssertionError [ERR_ASSERTION]: SH512170@2021-02-24 当日 equity=cash+200×最后已知close=9996（修复前=前日总权益口径 2007196）
+  
+  2007196 !== 9996
+  
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/t08-framework/tests/recheck-f2.test.ts:175:14)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19)
+      at Test.run (node:internal/test_runner/test:1512:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 2007196,
+    expected: 9996,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests/recheck-f2.test.ts:149:3
+✖ F2-R2 SH512760@2020-09-09 带仓跨真实缺行日——按最后已知 close 标记（五缺行日逐一锁定） (2.645375ms)
+  AssertionError [ERR_ASSERTION]: SH512760@2020-09-09 当日 equity=cash+200×最后已知close=9996（修复前=前日总权益口径 2007196）
+  
+  2007196 !== 9996
+  
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/t08-framework/tests/recheck-f2.test.ts:175:14)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19)
+      at Test.run (node:internal/test_runner/test:1512:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 2007196,
+    expected: 9996,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests/recheck-f2.test.ts:184:1
+✖ F2-R3 pendingExit 跨缺行日：SUSPENDED 留痕语义与条数不变（修复不改成交/留痕） (2.736875ms)
+  AssertionError [ERR_ASSERTION]: SUSPENDED 留痕落在缺行日 03-05
+  + actual - expected
+  
+  + '2026-03-06'
+  - '2026-03-05'
+              ^
+  
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/t08-framework/tests/recheck-f2.test.ts:198:12)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19)
+      at Test.run (node:internal/test_runner/test:1512:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: '2026-03-06',
+    expected: '2026-03-05',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests/recheck-f2.test.ts:207:1
+✖ F2-R4 多缺行日：标记价=缺行日之前最近一根 K 线的 close（中间有行日刷新基准） (2.59525ms)
+  AssertionError [ERR_ASSERTION]: H1 标记价=D1 close(10)：7996+2000=9996
+  
+  10000 !== 9996
+  
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/t08-framework/tests/recheck-f2.test.ts:217:12)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19)
+      at Test.run (node:internal/test_runner/test:1512:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 10000,
+    expected: 9996,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests/recheck-f2.test.ts:227:1
+✖ F2-R5 maxDD 回归锁：带仓跨缺行日 equity 序列无 >50% 异常跳升/人造回撤 (2.617917ms)
+  AssertionError [ERR_ASSERTION]: 带仓跨缺行日 maxDD=-99.50% 必须 >-50%（修复前虚增峰致 -99% 量级假回撤）
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/t08-framework/tests/recheck-f2.test.ts:238:12)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19)
+      at Test.run (node:internal/test_runner/test:1512:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }
+
+test at tests/recheck-f2.test.ts:276:1
+✖ F2-R7 qfq 口径分离：raw≠qfq 时缺行日标记价=qfq close（非 raw close） (2.7635ms)
+  AssertionError [ERR_ASSERTION]: 缺行日按 qfq close(5) 标记：8998+1000=9998（误用 raw close=10 则 10998）
+  
+  4006396 !== 9998
+  
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/t08-framework/tests/recheck-f2.test.ts:286:12)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19)
+      at Test.run (node:internal/test_runner/test:1512:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 4006396,
+    expected: 9998,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests/recheck-f2.test.ts:292:1
+✖ F2-R8 静态契约：engine 无「前日总权益当标记价」路径 + NO_MARK_PRICE fail-closed 守护在位 (0.142042ms)
+  AssertionError [ERR_ASSERTION]: engine 必须含 NO_MARK_PRICE fail-closed 守护（无已知价不虚造净值）
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/t08-framework/tests/recheck-f2.test.ts:296:10)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19)
+      at Test.run (node:internal/test_runner/test:1512:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }

@@ -1,0 +1,76 @@
+test at tests/recheck-f1.test.ts:140:1
+✖ F1-R1 fresh：run.data_source 直写 preloaded 现状 CHECK 拒（修复后可写） (5.766584ms)
+  Error [SqliteError]: CHECK constraint failed: data_source IS NULL OR data_source IN ('frozen', 'live')
+--
+test at tests/recheck-f1.test.ts:207:1
+✖ F1-R3 升级：v16 库既有 run 行升级后保留 + 新 CHECK 容 preloaded + foreign_key_check ok (5.225833ms)
+  Error [SqliteError]: CHECK constraint failed: data_source IS NULL OR data_source IN ('frozen', 'live')
+--
+test at tests/recheck-f1.test.ts:280:1
+✖ F1-R4 重建表迁移：run 索引齐全 + 子表外键引用有效 + 自增序延续 (5.075708ms)
+  Error [SqliteError]: CHECK constraint failed: data_source IS NULL OR data_source IN ('frozen', 'live')
+✖ F1-R1 fresh：run.data_source 直写 preloaded 现状 CHECK 拒（修复后可写） (5.662833ms)
+✖ F1-R2 persistRun 语义：preloaded 执行结果正式落库并回读 preloaded（不得 NULL 伪装） (2.742916ms)
+✖ F1-R3 升级：v16 库既有 run 行升级后保留 + 新 CHECK 容 preloaded + foreign_key_check ok (5.326041ms)
+✖ F1-R4 重建表迁移：run 索引齐全 + 子表外键引用有效 + 自增序延续 (4.716125ms)
+ℹ tests 4
+ℹ suites 0
+ℹ pass 0
+ℹ fail 4
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 74.277875
+
+✖ failing tests:
+
+test at tests/recheck-f1.test.ts:140:1
+✖ F1-R1 fresh：run.data_source 直写 preloaded 现状 CHECK 拒（修复后可写） (5.662833ms)
+  Error [SqliteError]: CHECK constraint failed: data_source IS NULL OR data_source IN ('frozen', 'live')
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/t08-framework/tests/recheck-f1.test.ts:158:7)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.start (node:internal/test_runner/test:1307:17)
+      at startSubtestAfterBootstrap (node:internal/test_runner/harness:358:17) {
+    code: 'SQLITE_CONSTRAINT_CHECK'
+  }
+
+test at tests/recheck-f1.test.ts:174:1
+✖ F1-R2 persistRun 语义：preloaded 执行结果正式落库并回读 preloaded（不得 NULL 伪装） (2.742916ms)
+  Error: Digest method not supported
+      at new Hash (node:internal/crypto/hash:136:21)
+      at createHash (node:crypto:151:10)
+      at makeCalendar (/Users/minkey/orca/workspaces/orca-Lianghua/t08-framework/tests/recheck-f1.test.ts:56:28)
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/t08-framework/tests/recheck-f1.test.ts:180:17)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19)
+      at Test.run (node:internal/test_runner/test:1512:12)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:358:3)
+
+test at tests/recheck-f1.test.ts:207:1
+✖ F1-R3 升级：v16 库既有 run 行升级后保留 + 新 CHECK 容 preloaded + foreign_key_check ok (5.326041ms)
+  Error [SqliteError]: CHECK constraint failed: data_source IS NULL OR data_source IN ('frozen', 'live')
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/t08-framework/tests/recheck-f1.test.ts:251:9)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19)
+      at Test.run (node:internal/test_runner/test:1512:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    code: 'SQLITE_CONSTRAINT_CHECK'
+  }
+
+test at tests/recheck-f1.test.ts:280:1
+✖ F1-R4 重建表迁移：run 索引齐全 + 子表外键引用有效 + 自增序延续 (4.716125ms)
+  Error [SqliteError]: CHECK constraint failed: data_source IS NULL OR data_source IN ('frozen', 'live')
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/t08-framework/tests/recheck-f1.test.ts:305:9)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19)
+      at Test.run (node:internal/test_runner/test:1512:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    code: 'SQLITE_CONSTRAINT_CHECK'
+  }

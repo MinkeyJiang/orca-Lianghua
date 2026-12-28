@@ -33,6 +33,7 @@ import { createQualityRouter } from "./quality/routes.js";
 import { createSnapshotRouter } from "./snapshot/routes.js";
 import { createObservationRouter } from "./observation/routes.js";
 import { createBacktestV2Router } from "./execution/routes.js";
+import { createValidationRouter } from "./validation/routes.js";
 import { buildWorkspace } from "./workspace.js";
 import { listTrackerRows, trackerSummary, trackingBatchQuery } from "./signal-tracker.js";
 import { latestPushMessage, listPushMessages, markPushRead, generateAndStorePush } from "./postclose.js";
@@ -86,6 +87,9 @@ export function createApp(
 
   // S2-T07（A07）：统一撮合回测 router 挂载——/api/v2/backtests 部署可达（T05-B 教训：不挂载 = 404）
   app.use(createBacktestV2Router({ db: getDb() }));
+
+  // S2-T08（A08）：验证框架 router 挂载——/api/v2/validations 部署可达（同上教训）
+  app.use(createValidationRouter({ db: getDb() }));
 
   const wrap =
     (fn: (req: Request, res: Response) => Promise<unknown>) =>

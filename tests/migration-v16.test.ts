@@ -48,8 +48,10 @@ function triggerNames(d: import("better-sqlite3").Database): string[] {
 test("v16 迁移：目标版本 16，五张新表字段齐全（run/fill_event/equity/cost_rule/rules_version，digest/provenance 一次到位）", () => {
   const d = freshMigratedDb();
   try {
-    assert.equal(TARGET_SCHEMA_VERSION, 16, "T07：v16 预分配（任务书 §1，禁撞号；三轮复检：digest/provenance 并入 v16，v17 留给 T08）");
-    assert.equal(Number(d.pragma("user_version", { simple: true })), 16);
+    // T08 起目标版本推进到 17（v17 留给 T08 的契约由 T08 兑现）——本断言改范围锁：
+    // TARGET 必须 ≥16（v16 表存在），且 freshMigratedDb 的 user_version=TARGET。
+    assert.ok(TARGET_SCHEMA_VERSION >= 16, "TARGET_SCHEMA_VERSION 必须 ≥16（v16 由 T07 兑现；T08 起允许 17）");
+    assert.equal(Number(d.pragma("user_version", { simple: true })), TARGET_SCHEMA_VERSION);
     const tables = tableNames(d);
     for (const t of V16_TABLES) assert.ok(tables.includes(t), `应有表 ${t}`);
 
@@ -209,7 +211,7 @@ test("v16 迁移：中途失败原子回滚（v14 断言模式：DDL+版本推�
     assert.equal(Number(d.pragma("user_version", { simple: true })), 15);
     // v15 中点库推进到 v16 应整体成功且推进版本
     runMigrations(d);
-    assert.equal(Number(d.pragma("user_version", { simple: true })), 16, "v15→v16 增量推进应成功");
+    assert.ok(Number(d.pragma("user_version", { simple: true })) >= 16, "v15→v16+ 增量推进应成功（至少到 16）");
     assert.ok(tableNames(d).includes("run"));
     d.close();
     removeTempDb(t);

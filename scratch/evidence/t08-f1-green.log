@@ -1,0 +1,12 @@
+✔ F1-R1 fresh：run.data_source 直写 preloaded 现状 CHECK 拒（修复后可写） (5.66825ms)
+✔ F1-R2 persistRun 语义：preloaded 执行结果正式落库并回读 preloaded（不得 NULL 伪装） (3.463917ms)
+✔ F1-R3 升级：v16 库既有 run 行升级后保留 + 新 CHECK 容 preloaded + foreign_key_check ok (6.082625ms)
+✔ F1-R4 重建表迁移：run 索引齐全 + 子表外键引用有效 + 自增序延续 (4.911375ms)
+ℹ tests 4
+ℹ suites 0
+ℹ pass 4
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 75.511792

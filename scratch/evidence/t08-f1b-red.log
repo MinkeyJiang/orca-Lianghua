@@ -1,0 +1,35 @@
+✔ F1-R1 fresh：run.data_source 直写 preloaded 现状 CHECK 拒（修复后可写） (16.280916ms)
+✔ F1-R2 persistRun 语义：preloaded 执行结果正式落库并回读 preloaded（不得 NULL 伪装） (3.735ms)
+✔ F1-R3 升级：v16 库既有 run 行升级后保留 + 新 CHECK 容 preloaded + foreign_key_check ok (6.165542ms)
+✔ F1-R4 重建表迁移：run 索引齐全 + 子表外键引用有效 + 自增序延续 (5.096ms)
+✔ F1-R5 存量 v17 库升级：v17（旧 CHECK）→v18 放宽送达 + 既有行保留 + 索引/自增序延续 (6.707958ms)
+✖ F1-R6 三方同调：routes/tests/主跑持久化必须指向同一导出 persistRun（无复制实现） (0.764667ms)
+ℹ tests 6
+ℹ suites 0
+ℹ pass 5
+ℹ fail 1
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 152.087584
+
+✖ failing tests:
+
+test at tests/recheck-f1.test.ts:449:1
+✖ F1-R6 三方同调：routes/tests/主跑持久化必须指向同一导出 persistRun（无复制实现） (0.764667ms)
+  AssertionError [ERR_ASSERTION]: routes.ts 必须依赖 from "./persistence.js"（调用链断言）
+      at assertDepsFor (/Users/minkey/orca/workspaces/orca-Lianghua/t08-framework/tests/recheck-f1.test.ts:71:12)
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/t08-framework/tests/recheck-f1.test.ts:457:3)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19)
+      at Test.run (node:internal/test_runner/test:1512:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }

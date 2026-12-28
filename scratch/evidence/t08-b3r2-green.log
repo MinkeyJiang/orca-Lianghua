@@ -1,0 +1,29 @@
+✔ B2：月频双检固定契约值=8/16（EXEC_MONTHLY_ROUND_CAP/EXEC_MONTHLY_TOTAL_CAP） (0.275041ms)
+✔ B2：rules_version 快照 limit=20 仍不得突破 8/16——单月第 9 回合买入必须 MONTHLY_CAP 拒单 (6.124417ms)
+✔ B2：快照 enabled=false → 双口径一并放开（回读守护同源语义保留） (2.944583ms)
+✔ B3：休市日不进主循环—— injected 日历剔除中间日后，该日零 fill（无 SUSPENDED、无净值点） (2.745792ms)
+✔ B3：交易日但无 K 线行 → 仍 SUSPENDED（停牌语义保留，不因日历放宽） (5.935375ms)
+✔ B3：preloaded 路径缺 tradingCalendar → fail-closed（CALENDAR_REQUIRED） (2.738125ms)
+✔ B3：calendar digest 篡改 → fail-closed（CALENDAR_DIGEST_MISMATCH） (2.64825ms)
+✔ B3 专项：2021-06-14 端午休市——注入日历后该日零 fill 零 SUSPENDED（休市≠停牌） (2.535125ms)
+✔ B4：preloaded qfq 行注入——引擎实际消费 qfq 价（结果 provenance 齐：priceBasis/rowCount/inputRowsDigest/asOf） (2.500541ms)
+✔ B4 qfq-vs-raw 破坏测试：adj_factor 极端值拉开 raw 与 qfq——结果只随 qfq 变，与 raw 无关 (2.64525ms)
+✔ B4 fail-closed：preloaded 行数不足 count → PRELOADED_ROWS_SHORT（禁降级读表） (3.076625ms)
+✔ B4 fail-closed：preloaded 缺 qfqPrice → PRELOADED_PRICE_BASIS_MISSING（口径不明不回退原始价） (2.457958ms)
+✔ B4 fail-closed：preloaded 行序乱 → PRELOADED_ROWS_UNORDERED；含 as_of 后行 → PRELOADED_ROWS_BEYOND_AS_OF (2.414917ms)
+✔ B4：不传 preloadedRows 时行为不变（冻结/活表路径回归兼容） (2.395834ms)
+✔ B5：executedFills=rejectReason 空且 shares>0 的子集；rejects 独立分栏；零股占位不混入 (2.396208ms)
+✔ B6：25% 权益预算不足 200 股、现金充裕 → 首笔仍成交 200 股（不拒单不缩为零） (2.415583ms)
+✔ B6 回归锁：25% 预算充足 → 按整手取整（1200 股@10 元=12000 预算 2500→200 股基准不变） (2.377125ms)
+✔ B3-R2a：pendingExit 跨端午（06-11 信号→06-15 成交）只成交、不 SUSPENDED（PM 复现锁） (2.379291ms)
+✔ B3-R2b：权威日历不含 2026-10-02..07（国庆）——单码 K 线不得污染日历（合成验证） (2.347042ms)
+✔ B3-R2c：真实交易日缺 K 线仍 SUSPENDED（2021-09-22 案例合成）+ 无日历不假留痕 (2.370209ms)
+✔ B3-R2d：missingTradingDaysBetween 传入日历 → 休市日不计（端午 missed=0）；无日历 → 旧工作日近似保持 (0.080125ms)
+ℹ tests 21
+ℹ suites 0
+ℹ pass 21
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 112.575333

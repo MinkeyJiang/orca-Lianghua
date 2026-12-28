@@ -1,0 +1,36 @@
+✔ T08-CTRL-1：(a) 卖出笔数 N55 组 ≤ MA20 降级组；回撤/收益登记事实不作错误信号 (4.32925ms)
+✔ T08-CTRL-2：(b) 同一买点逐回合离场日 N55 ≥ MA20（同一 buyDate 配对，N55 不早于 MA20） (0.265ms)
+✖ T08-CTRL-3：§8.2 门控坑抓取——N55 离场门控 i≥max(lookback,exitLookback)=55 必须生效 (0.816458ms)
+✔ T08-CTRL-4：(c) 量能开启组 buyDates ⊆ 关闭组（同引擎同数据仅开关不同） (0.157ms)
+✔ T08-CTRL-5：对照组 observational 零回归锁——比较结果不写入 validation/protocol 表（框架面） (4.857167ms)
+ℹ tests 5
+ℹ suites 0
+ℹ pass 4
+ℹ fail 1
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 79.398084
+
+✖ failing tests:
+
+test at tests/control-group.test.ts:126:1
+✖ T08-CTRL-3：§8.2 门控坑抓取——N55 离场门控 i≥max(lookback,exitLookback)=55 必须生效 (0.816458ms)
+  AssertionError [ERR_ASSERTION]: 离场日不在窗口内的不一致结果必须 gateOk=false（fail-closed）
+  
+  true !== false
+  
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/t08-framework/tests/control-group.test.ts:169:10)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19)
+      at Test.run (node:internal/test_runner/test:1512:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: true,
+    expected: false,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }

@@ -1,0 +1,51 @@
+✔ T08-CTRL-1：(a) 卖出笔数 N55 组 ≤ MA20 降级组；回撤/收益登记事实不作错误信号 (4.521ms)
+✖ T08-CTRL-2：(b) 同一买点逐回合离场日 N55 ≥ MA20（同回合 N55 不早于 MA20） (0.381084ms)
+✖ T08-CTRL-3：§8.2 门控坑抓取——N55 离场门控 i≥max(lookback,exitLookback)=55 必须生效 (0.285875ms)
+✔ T08-CTRL-4：(c) 量能开启组 buyDates ⊆ 关闭组（同引擎同数据仅开关不同） (0.159666ms)
+✔ T08-CTRL-5：对照组 observational 零回归锁——比较结果不写入 validation/protocol 表（框架面） (4.920792ms)
+ℹ tests 5
+ℹ suites 0
+ℹ pass 3
+ℹ fail 2
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 68.431417
+
+✖ failing tests:
+
+test at tests/control-group.test.ts:70:1
+✖ T08-CTRL-2：(b) 同一买点逐回合离场日 N55 ≥ MA20（同回合 N55 不早于 MA20） (0.381084ms)
+  AssertionError [ERR_ASSERTION]: 回合 1 离场日 N55(null) 须 ≥ MA20(2026-02-14)——方向反=实现错误信号
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/t08-framework/tests/control-group.test.ts:81:12)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19)
+      at Test.run (node:internal/test_runner/test:1512:12)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:358:3) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }
+
+test at tests/control-group.test.ts:89:1
+✖ T08-CTRL-3：§8.2 门控坑抓取——N55 离场门控 i≥max(lookback,exitLookback)=55 必须生效 (0.285875ms)
+  AssertionError [ERR_ASSERTION]: N55 门控生效但回落段（46..60）未产生任何离场（lastExitIdx=-1）——门控永久抑制=§8.2 坑，阻塞上报
+      at TestContext.<anonymous> (/Users/minkey/orca/workspaces/orca-Lianghua/t08-framework/tests/control-group.test.ts:103:10)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19)
+      at Test.run (node:internal/test_runner/test:1512:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }

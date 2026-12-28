@@ -1,0 +1,24 @@
+# F2 修复前后 84 跑对账（mainrun4=修复前 vs mainrun5=修复后）
+calendar digest: before=eb2dc62d53e9… after=eb2dc62d53e9… 一致=true
+universe: 47a28d591f82…（@71a5f6f 冻结）
+
+[结构] 28 组×3 跑：before 一致 28/28，after 一致 28/28
+digest：逐字不变 78/84；变化 6/84（预期=6：runs 289/290/291/307/308/309）
+  变化：run 289→373 (SH512690×ma_cross)
+  变化：run 290→374 (SH512690×ma_cross)
+  变化：run 291→375 (SH512690×ma_cross)
+  变化：run 307→391 (SH512170×ma_cross)
+  变化：run 308→392 (SH512170×ma_cross)
+  变化：run 309→393 (SH512170×ma_cross)
+finalEquity：84/84 逐位不变
+成交面（buyDates/executedFills/rejects）：84/84 逐位不变
+SUSPENDED 留痕（对账域 253..336 vs 337..420）：修复前 total=0（0 run）→ 修复后 total=0（0 run）——条数一致（留痕语义不变；登记缺口日无 pendingExit 跨洞）
+equity 逐日对照：6 处差异（预期=6 条 run 各 1 天）
+  run 289→373 (SH512690×ma_cross) 2021-05-14: 33786103 → 10896.2
+  run 290→374 (SH512690×ma_cross) 2021-05-14: 33786103 → 10896.2
+  run 291→375 (SH512690×ma_cross) 2021-05-14: 33786103 → 10896.2
+  run 307→391 (SH512170×ma_cross) 2021-02-24: 33715243 → 10214.5
+  run 308→392 (SH512170×ma_cross) 2021-02-24: 33715243 → 10214.5
+  run 309→393 (SH512170×ma_cross) 2021-02-24: 33715243 → 10214.5
+
+对账结论：PASS——78 条 digest 逐字不变+6 条预期变化+成交/finalEquity 逐位不变
