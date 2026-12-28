@@ -14,7 +14,7 @@ import type Database from "better-sqlite3";
  */
 
 /** 当前 schema 目标版本（新增迁移时递增，并在 MIGRATIONS 追加对应步骤） */
-export const TARGET_SCHEMA_VERSION = 19;
+export const TARGET_SCHEMA_VERSION = 20;
 
 type MigrationStep = {
   version: number;
@@ -1505,8 +1505,64 @@ const v19: MigrationStep = {
   },
 };
 
+/**
+ * v20：期1A 收口——ifind 三行成交额口径修正（纯数据迁移，不接运行时）。
+ * 背景：期1B 实测 CLI 0.2.12（market history / snapshot）成交额字段 turnover
+ * 返回原始货币元（600519 单日 2.88e9 元 ≈ 28.8 亿元，与实际相符）——v19 登记的
+ * 「万元（×10000→元）」与实测不符（×10000 会把 28.8 亿虚化成 2.88 万亿）。
+ * 修正口径（任务书：只修成交额口径，不动 entitlement/status/purpose/provider/
+ * domain/adapter_version）：
+ * - daily-kline 两行（v1-api-stock / v1-api-etf）unit_mapping amount 万元→元；
+ * - quote 行登记无 amount 字段，unit_mapping 不动；
+ * - 三行 notes 追加 0.2.12 实测口径注明（元，实测于期1B 600519 样本）。
+ * 幂等：仅 UPDATE 命中「仍为万元口径」的行（unit_mapping LIKE '%万元%'），
+ * 已修正库零变化；重跑不重复追加 notes（LIKE 判定后不再命中）。
+ * 事务：本步骤由 runMigrations 统一包在事务内，最后推进 user_version 19→20。
+ */
+const v20: MigrationStep = {
+  version: 20,
+  name: "hithink-ifind-unit-fix-v20",
+  up: (d) => {
+    const fixedAt = new Date().toISOString();
+    // daily-kline 两行：amount 万元→元 + notes 追加实测口径（幂等：仅万元口径行命中）
+    const rows = d
+      .prepare(
+        `SELECT id, unit_mapping, notes FROM source_registry
+         WHERE provider = 'ifind' AND domain = 'daily-kline' AND adapter_version IN ('v1-api-stock', 'v1-api-etf')
+           AND unit_mapping LIKE '%万元%'`,
+      )
+      .all() as { id: number; unit_mapping: string; notes: string | null }[];
+    const upd = d.prepare(
+      `UPDATE source_registry SET unit_mapping = ?, notes = ?, updated_at = ? WHERE id = ?`,
+    );
+    for (const r of rows) {
+      const mapping = JSON.parse(r.unit_mapping) as Record<string, string>;
+      mapping.amount = "元";
+      const measured = "；期1B 实测（CLI 0.2.12）：成交额字段 turnover 返回原始货币元（600519 单日样本 2.88e9 元≈28.8 亿元），登记口径万元→元修正（×10000 换算已废弃，不虚算）";
+      const notes = r.notes ? `${r.notes}${measured}` : measured;
+      upd.run(JSON.stringify(mapping), notes, fixedAt, r.id);
+    }
+    // quote 行（v1-api）：登记无 amount 字段，unit_mapping 不动；notes 追加快照实测口径
+    const quoteRow = d
+      .prepare(
+        `SELECT id, notes FROM source_registry
+         WHERE provider = 'ifind' AND domain = 'quote' AND adapter_version = 'v1-api'
+           AND notes NOT LIKE '%期1B 实测%'`,
+      )
+      .get() as { id: number; notes: string | null } | undefined;
+    if (quoteRow) {
+      const measured = "；期1B 实测（CLI 0.2.12）：快照价格元/pct 已乘百/成交量股/成交额元（600519 样本 turnover 4.14e9 元），量纲与登记一致无修正";
+      d.prepare(`UPDATE source_registry SET notes = ?, updated_at = ? WHERE id = ?`).run(
+        quoteRow.notes ? `${quoteRow.notes}${measured}` : measured,
+        fixedAt,
+        quoteRow.id,
+      );
+    }
+  },
+};
+
 /** 按版本号升序排列的迁移步骤 */
-const MIGRATIONS: MigrationStep[] = [v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17, v18, v19];
+const MIGRATIONS: MigrationStep[] = [v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17, v18, v19, v20];
 
 /**
  * 执行迁移：从 user_version 逐级推进到 TARGET_SCHEMA_VERSION。

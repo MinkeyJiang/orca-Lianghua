@@ -9,10 +9,11 @@
  * - purpose=explore / status=active（单源仅探索，权威单源白名单另行决策）；
  * - adapter_version 共享前缀 v1-api；三行 domain/asset_class 见 IFIND_REGISTRY_ROWS。
  *
- * 量纲（unit_mapping，与 v19 source_registry 登记逐字一致）：
+ * 量纲（unit_mapping，与 v19 登记 + v20 修正逐字一致；期1B 实测 CLI 0.2.12）：
  * - 价格 元（按最小跳动 tick 对账，tick 由证券主档注入）；
  * - 成交量 股（A股一手=100 股换算基线）；
- * - 成交额 万元（iFind 常规口径；×10000→元显式换算，接前须以实样本核对）；
+ * - 成交额 元（v19 曾登记万元×10000；期1B 实测 turnover 返回原始货币元——
+ *   600519 单日样本 2.88e9 元≈28.8 亿元，×10000 会虚化量级；v20 修正为元直通）；
  * - 涨跌幅 pct-乘百（已乘百口径，对账前 ÷100 归一）。
  */
 
@@ -41,17 +42,21 @@ export const IFIND_ENTITLEMENT_STATUS = "unknown" as const;
 export const IFIND_PURPOSE = "explore" as const;
 export const IFIND_STATUS = "active" as const;
 
-/** 量纲词表（与 T05-D D-1b 词表一致；万元=需显式换算基线的缩放单位） */
+/** 量纲词表（与 T05-D D-1b 词表一致；万元保留词表位，v20 起 ifind 无缩放单位） */
 export type IfindUnit = "元" | "股" | "pct-乘百" | "万元";
 
-/** unit_mapping（源单位→标准单位；与 v19 source_registry.unit_mapping 逐字一致） */
+/** unit_mapping（源单位→标准单位；与 v19+v20 修正后 source_registry.unit_mapping 逐字一致） */
 export const IFIND_UNIT_MAPPING = {
   quote: { price: "元", pct: "pct-乘百" },
-  dailyKline: { price: "元", volume: "股", amount: "万元" },
+  dailyKline: { price: "元", volume: "股", amount: "元" },
 } as const satisfies Record<string, Record<string, IfindUnit>>;
 
-/** 成交额源单位=万元（×10000→元显式换算；接前须以实样本核对） */
-export const IFIND_AMOUNT_WAN_TO_YUAN = 10000 as const;
+/**
+ * 成交额口径：元直通（v20 修正；期1B 实测 CLI 0.2.12 turnover=原始货币元）。
+ * v19 曾登记万元×10000——实测 600519 单日 2.88e9 元，×10000 会虚化成 2.88 万亿；
+ * 常量保留名称供历史引用，值改为 1（直通，不换算）。
+ */
+export const IFIND_AMOUNT_WAN_TO_YUAN = 1 as const;
 
 /** 涨跌幅已乘百口径（对账前 ÷100 归一） */
 export const IFIND_PCT_SCALED_BY_100 = 100 as const;
@@ -88,13 +93,13 @@ export const IFIND_REGISTRY_ROWS: readonly {
     domain: "daily-kline",
     asset_class: "stock",
     adapter_version: "v1-api-stock",
-    unit_mapping: { price: "元", volume: "股", amount: "万元" },
+    unit_mapping: { price: "元", volume: "股", amount: "元" },
   },
   {
     domain: "daily-kline",
     asset_class: "etf",
     adapter_version: "v1-api-etf",
-    unit_mapping: { price: "元", volume: "股", amount: "万元" },
+    unit_mapping: { price: "元", volume: "股", amount: "元" },
   },
 ] as const;
 
@@ -121,7 +126,7 @@ export interface IfindKlinePayload {
   low: number;
   close: number;
   volume: number;
-  /** 源原始单位（万元）——清洗层 ×10000→元 后落 std */
+  /** 源原始单位（元；v20 修正口径——直通不换算） */
   amount?: number;
 }
 

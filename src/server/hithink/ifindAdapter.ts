@@ -10,14 +10,13 @@
  * - 证据链：raw_revision（源原始载荷摘要）→ clean_revision（标准载荷+provenance）
  *   → source_check_log（accessible/parseable/quality 四级健康日志）。
  *
- * 单位换算（与 v19 source_registry 登记一致）：
+ * 单位换算（与 v20 修正后 source_registry 登记一致；期1B 实测 CLI 0.2.12）：
  * - 价格 元（CLI 返回原始货币 CNY，直通）；
  * - 成交量 股（CLI 返回股，直通）；
  * - 涨跌幅 pct-乘百（CLI price_change_ratio_pct 已乘百，登记为 pct-乘百口径，直通保留）；
- * - 成交额：v19 登记为「万元×10000→元」。实测 0.2.12 CLI market history/snapshot
- *   返回原始货币元（600519 单日 turnover≈2.88e9 元 ≈ 28.8 亿元，与实际相符）——
- *   登记口径与实测不符时以实测为准并在 notes 注明（adapter 按「元」直通，
- *   clean 层用 unitStd=元 + provenance 声明实测口径，不虚做 ×10000）。
+ * - 成交额 元直通：v19 曾登记「万元×10000→元」，期1B 实测 turnover 返回原始货币元
+ *   （600519 单日 2.88e9 元 ≈ 28.8 亿元，与实际相符）——v20 迁移已把登记口径修正为元，
+ *   本 adapter 直通与登记一致（不虚做 ×10000）。
  */
 
 import type Database from "better-sqlite3";
@@ -249,7 +248,7 @@ function snapshotToClean(r: ReturnType<typeof parseSnapshotEnvelope>[number]): C
       lastPrice, priceChange: r.priceChange, priceChangeRatioPct: r.priceChangeRatioPct,
       openPrice, highPrice, lowPrice, prevPrice, volume, turnover,
     },
-    unitStd: "元/股/pct-乘百（实测成交额口径=元；v19 登记万元与实测不符，以实测为准并在 provenance 注明）",
+    unitStd: "元/股/pct-乘百（成交额口径=元直通；v20 修正后与登记一致）",
     valid: problems.length === 0,
     invalidReason: problems.length ? problems.join("; ") : undefined,
   };
@@ -274,7 +273,7 @@ function klineToClean(r: ReturnType<typeof parseHistoryEnvelope>[number], input:
     eventAt: r.date, // daily-kline eventAt=业务日（05 条款 3 日终口径）
     instrumentId: input.instrumentId,
     std: { open, high, low, close, volume, turnover },
-    unitStd: "元/股（成交额实测口径=元，直通；v19 登记万元×10000 与实测不符，provenance 注明）",
+    unitStd: "元/股（成交额口径=元直通，与 v20 登记一致；不虚做 ×10000 换算）",
     valid: problems.length === 0,
     invalidReason: problems.length ? problems.join("; ") : undefined,
   };

@@ -210,7 +210,7 @@ describe("单位换算（元/股直通；登记差异显式）", () => {
     assert.equal(r.readyMs, 1798441200000);
   });
 
-  test("清洗层 unitStd 显式声明实测口径=元（与 v19 登记万元的差异注明，不虚算）", async () => {
+  test("清洗层 unitStd 显式声明元直通口径（与 v20 登记一致，不虚算 ×10000）", async () => {
     const db = freshDb();
     const { spawnImpl } = fakeSpawn(historyEnvelope());
     const result = await ifindShadowFetch(

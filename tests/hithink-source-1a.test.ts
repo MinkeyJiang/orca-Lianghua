@@ -2,7 +2,7 @@
  * 期1A · hithink-source-1a · v19 迁移（ifind 来源登记三行）—— 测试
  * ================================
  * 任务条款 3：迁移与契约测试全 hermetic（:memory: / os.tmpdir()），不触碰生产库。
- * - 从空库（v0）与 v18 存量库均可应用（user_version 0→19 / 18→19）；
+ * - 从空库（v0）与 v18 存量库均可应用（user_version 0→20 / 18→20）；
  * - 三行精确存在：provider=ifind / upstream_family=ifind / domain=quote、daily-kline(stock) /
  *   daily-kline(etf)，entitlement_status=unknown / purpose=explore / status=active；
  * - 字段符合口径：adapter_version 前缀 v1-api 且三行各不同；region=CN /
@@ -91,9 +91,9 @@ test("v19 迁移：空库（v0）可应用——user_version 0→19，三行 ifi
   const d = new Database(":memory:");
   d.pragma("foreign_keys = ON");
   try {
-    assert.equal(TARGET_SCHEMA_VERSION, 19, "期1A：TARGET_SCHEMA_VERSION 18→19（版本只增不减）");
+    assert.equal(TARGET_SCHEMA_VERSION, 20, "期1A：TARGET 18→19（登记）；收口 v20：成交额口径修正（万元→元）；版本只增不减");
     runMigrations(d);
-    assert.equal(Number(d.pragma("user_version", { simple: true })), 19);
+    assert.equal(Number(d.pragma("user_version", { simple: true })), 20);
 
     const rows = ifindV1ApiRows(d);
     assert.equal(rows.length, 3, "恰好三行 v1-api ifind 登记（quote / daily-kline stock / daily-kline etf）");
@@ -131,7 +131,7 @@ test("v19 迁移：v18 存量库可应用——user_version 18→19，既有数�
     };
 
     runMigrations(d);
-    assert.equal(Number(d.pragma("user_version", { simple: true })), 19, "v18→v19 增量推进应成功");
+    assert.ok(Number(d.pragma("user_version", { simple: true })) >= 19, "v18→v19+ 增量推进应成功（期1A 收口起含 v20）");
     assert.equal(
       (d.prepare(`SELECT COUNT(*) AS n FROM source_registry`).get() as { n: number }).n,
       preCounts.registryAll + 3,
@@ -193,7 +193,7 @@ test("v19 迁移：三行字段逐项符合口径（provider/family/entitlement/
       const mapping = JSON.parse(r.unit_mapping) as Record<string, string>;
       if (r.domain === "daily-kline") {
         assert.ok(Object.keys(mapping).length > 0, "daily-kline 数值域映射非空");
-        assert.deepEqual(mapping, { price: "元", volume: "股", amount: "万元" }, `${key} 量纲与契约一致`);
+        assert.deepEqual(mapping, { price: "元", volume: "股", amount: "元" }, `${key} 量纲与契约一致（v20 修正后口径）`);
       } else {
         assert.deepEqual(mapping, { price: "元", pct: "pct-乘百" }, `${key} 量纲与契约一致`);
       }
@@ -258,7 +258,7 @@ test("v19 迁移：幂等——重复 runMigrations 不重复插入；崩溃重�
     again.pragma("user_version = 18");
     runMigrations(again);
     assert.equal(ifindV1ApiRows(again).length, 3, "崩溃重试不重复插入（NOT EXISTS 守卫）");
-    assert.equal(Number(again.pragma("user_version", { simple: true })), 19);
+    assert.equal(Number(again.pragma("user_version", { simple: true })), 20);
     again.close();
   } finally {
     removeTempDb(t);
@@ -366,4 +366,86 @@ test("契约模块：纯描述无运行时副作用——不导入 db/gateway、
   assert.ok(!/fetch\s*\(|http\.request|axios|node:net/.test(src), "不得含网络请求路径");
   assert.ok(!/process\.env/.test(src), "不得读环境变量（API Key 不入代码/环境）");
   assert.ok(!/sk|token|secret|api[_-]?key/i.test(src.replace(/adapter_version|IFIND_ADAPTER/g, "")), "不含密钥字样字段");
+});
+
+// ---------------------------------------------------------------------------
+// 6. v20 收口迁移：成交额口径修正（万元→元）+ notes 实测注明（期1A 收口）
+// ---------------------------------------------------------------------------
+
+test("v20 迁移：daily-kline 两行 amount 万元→元 + notes 注明 0.2.12 实测口径；quote 行 mapping 不动", () => {
+  const d = new Database(":memory:");
+  d.pragma("foreign_keys = ON");
+  try {
+    runMigrations(d);
+    assert.equal(Number(d.pragma("user_version", { simple: true })), 20, "TARGET=v20");
+    // daily-kline 两行：amount=元 + notes 注明实测
+    for (const av of ["v1-api-stock", "v1-api-etf"]) {
+      const row = d
+        .prepare(`SELECT unit_mapping, notes FROM source_registry WHERE provider='ifind' AND adapter_version=?`)
+        .get(av) as { unit_mapping: string; notes: string };
+      const mapping = JSON.parse(row.unit_mapping) as Record<string, string>;
+      assert.equal(mapping.amount, "元", `${av} amount 修正为元`);
+      assert.equal(mapping.price, "元");
+      assert.equal(mapping.volume, "股");
+      assert.match(row.notes, /期1B 实测/, `${av} notes 注明实测口径`);
+      assert.match(row.notes, /0\.2\.12/, `${av} notes 注明 CLI 版本`);
+    }
+    // quote 行：unit_mapping 不动（登记无 amount 字段），notes 追加实测
+    const q = d
+      .prepare(`SELECT unit_mapping, notes FROM source_registry WHERE provider='ifind' AND domain='quote' AND adapter_version='v1-api'`)
+      .get() as { unit_mapping: string; notes: string };
+    assert.deepEqual(JSON.parse(q.unit_mapping), { price: "元", pct: "pct-乘百" }, "quote mapping 不动");
+    assert.match(q.notes, /期1B 实测/, "quote notes 注明实测口径");
+  } finally {
+    d.close();
+  }
+});
+
+test("v20 迁移：不改 entitlement/status/purpose/provider/domain/adapter_version；幂等复跑零变化", () => {
+  const t = makeTempDb("hithink-1a-v20-");
+  try {
+    const d = openDbFile(t.file);
+    runMigrations(d, { targetVersion: 19 });
+    // v19 时点冻结三行治理字段
+    const pre = d
+      .prepare(`SELECT provider, upstream_family, domain, asset_class, adapter_version, entitlement_status, purpose, status, entitlement_id, budget_ms, expected_update_at FROM source_registry WHERE provider='ifind' AND adapter_version LIKE 'v1-api%' ORDER BY adapter_version`)
+      .all();
+    runMigrations(d);
+    const post = d
+      .prepare(`SELECT provider, upstream_family, domain, asset_class, adapter_version, entitlement_status, purpose, status, entitlement_id, budget_ms, expected_update_at FROM source_registry WHERE provider='ifind' AND adapter_version LIKE 'v1-api%' ORDER BY adapter_version`)
+      .all();
+    assert.deepEqual(post, pre, "治理字段逐字不变（只修 unit_mapping+notes）");
+    // 幂等：复跑零变化（mapping 已是元，notes 已注明——不再命中）
+    const snapshot = () =>
+      (d.prepare(`SELECT provider, unit_mapping, notes, updated_at FROM source_registry WHERE provider='ifind' AND adapter_version LIKE 'v1-api%' ORDER BY adapter_version`).all() as unknown[]).map((r) => JSON.stringify(r)).join("\n");
+    const before = snapshot();
+    runMigrations(d);
+    assert.equal(snapshot(), before, "v20 幂等复跑零变化");
+    d.close();
+  } finally {
+    removeTempDb(t);
+  }
+});
+
+test("v20 迁移：已跑 v19 的存量库收敛到正确口径（v19 库 → v20 修正送达）", () => {
+  const t = makeTempDb("hithink-1a-v19stock-");
+  try {
+    const d = openDbFile(t.file);
+    // 造一个「v19 时点」库：跑 v19 后人为把 user_version 定在 19（已部署未升级形态）
+    runMigrations(d, { targetVersion: 19 });
+    assert.equal(Number(d.pragma("user_version", { simple: true })), 19);
+    const preMapping = d
+      .prepare(`SELECT unit_mapping FROM source_registry WHERE provider='ifind' AND adapter_version='v1-api-stock'`)
+      .get() as { unit_mapping: string };
+    assert.match(preMapping.unit_mapping, /万元/, "前置：v19 时点确为万元口径");
+    // 推进 v20 → 收敛
+    runMigrations(d);
+    const postMapping = d
+      .prepare(`SELECT unit_mapping FROM source_registry WHERE provider='ifind' AND adapter_version='v1-api-stock'`)
+      .get() as { unit_mapping: string };
+    assert.equal(JSON.parse(postMapping.unit_mapping).amount, "元", "存量 v19 库升级后收敛到元口径");
+    d.close();
+  } finally {
+    removeTempDb(t);
+  }
 });
