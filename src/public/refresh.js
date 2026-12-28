@@ -153,7 +153,10 @@ export function normalizeRealtimeQuote(q) {
     high: q.high,
     low: q.low,
     yesterday: q.prevClose, // 契约 prevClose → 既有字段 yesterday
-    percent: q.pctChg,      // 契约 pctChg → 既有字段 percent（单位对齐待后端合并后主管抽查，见报告）
+    percent:
+      q.pctChg == null
+        ? null
+        : q.pctChg / 100, // 契约 pctChg=已乘100的百分数（1.31 表示 +1.31%，见 src/shared/types.ts L111）→ 既有字段 percent 为小数口径（0.0131），app.js fmtPct 再 ×100 渲染
     volume: q.volume,
     amount: q.amount,
     source: q.source,

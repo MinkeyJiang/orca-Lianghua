@@ -9,7 +9,7 @@
  *  - 引擎：in-flight 防抖、手动刷新重置计时、隐藏暂停/回前台即刷、session
  *    失败沿用上一已知状态
  *  - fixture 契约字段锁（scratch/evidence/rt-fe-fixtures/，主管交叉抽查用）
- *  - 契约→legacy 适配（prevClose→yesterday、pctChg→percent）与旧端点回退
+ *  - 契约→legacy 适配（prevClose→yesterday、pctChg 百分数→percent 小数）与旧端点回退
  *
  * 测试不触网：引擎用注入时钟/定时器/fetch；fixture 直接读盘。
  */
@@ -531,14 +531,26 @@ test("fixture 契约锁：health-ok.json 字段集（§1 health，前端不消�
 
 /* ================================ 契约→legacy 适配与回退 ================================ */
 
-test("normalizeRealtimeQuote：prevClose→yesterday、pctChg→percent，source/ageMs 透传", () => {
+test("normalizeRealtimeQuote：prevClose→yesterday、pctChg(百分数)→percent(小数)，source/ageMs 透传", () => {
   const q = normalizeRealtimeQuote(readFixture("quotes-ok.json").quotes[0]);
   assert.equal(q.yesterday, 1.218);
-  assert.equal(q.percent, 0.0131);
+  assert.equal(q.percent, 0.0131); // 契约 pctChg=1.31（百分数）→ percent=0.0131（小数，app.js fmtPct 再×100）
   assert.equal(q.source, "hithink-ifind");
   assert.equal(q.ageMs, 1200);
   assert.equal(q.degraded, false);
   assert.equal(normalizeRealtimeQuote(null), null);
+});
+
+test("单位换算回归锁：契约 pctChg=已乘100的百分数（1.31 表示 +1.31%）→ percent=0.0131 小数（防 +131% 渲染回归）", () => {
+  // 与 src/shared/types.ts L111 口径一致（主管复核裁定 2026-12-28）
+  assert.equal(normalizeRealtimeQuote({ code: "SH512480", pctChg: 1.31 }).percent, 0.0131);
+  assert.equal(normalizeRealtimeQuote({ code: "SZ159915", pctChg: -2.5 }).percent, -0.025);
+  assert.equal(normalizeRealtimeQuote({ code: "SH510500", pctChg: 0 }).percent, 0);
+  assert.equal(normalizeRealtimeQuote({ code: "HK00700", pctChg: null }).percent, null);
+  assert.equal(normalizeRealtimeQuote({ code: "US.AAPL", pctChg: undefined }).percent, null);
+  // fixture 样例同步锁：quotes-ok / quotes-degraded 的 pctChg 保持契约百分数口径
+  assert.equal(readFixture("quotes-ok.json").quotes[0].pctChg, 1.31);
+  assert.equal(readFixture("quotes-degraded.json").quotes[0].pctChg, 1.31);
 });
 
 test("normalizeRealtimeQuotesPayload：混合源聚合 source=\"a+b\"，ageMs 取最大", () => {
