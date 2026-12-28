@@ -1,0 +1,23 @@
+# rt-docker-v1 · 构建上下文瘦身（体积纪律 §2）
+node_modules
+**/node_modules
+data/
+data
+dist/
+scratch/
+ui-mockups*
+.git
+.gitignore
+.playwright*
+playwright-report/
+test-results/
+*.log
+.DS_Store
+sidewinder/akshare-sidecar/.venv/
+**/__pycache__/
+**/*.pyc
+tests/
+docs/
+scripts/
+*.md
+!README.md

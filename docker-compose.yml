@@ -1,0 +1,53 @@
+# rt-docker-v1 · 本地默认运行（docker compose up -d 一条命令起全栈）
+# services: dashboard(宿主 3456)+sidecar（仅 compose 内网，不占宿主 3460）
+# volumes: ./data:/app/data（SQLite 外挂，容器可丢弃重建）
+# restart: unless-stopped（本地默认运行语义）
+# 红线：不动 :3000 NewAPI（独立容器共存）；sidecar 容器不映射宿主端口
+name: rt-dashboard
+
+services:
+  dashboard:
+    build:
+      context: .
+      dockerfile: docker/dashboard.Dockerfile
+    image: rt-dashboard:latest
+    container_name: rt-dashboard
+    restart: unless-stopped
+    ports:
+      - "3456:3456"
+    environment:
+      PORT: "3456"
+      AKSHARE_BASE_URL: http://sidecar:3460
+      DB_DIR: /app/data
+    volumes:
+      - ./data:/app/data
+    depends_on:
+      sidecar:
+        condition: service_healthy
+    networks:
+      - rt-net
+
+  sidecar:
+    build:
+      context: .
+      dockerfile: docker/sidecar.Dockerfile
+    image: rt-sidecar:latest
+    container_name: rt-sidecar
+    restart: unless-stopped
+    # 红线：不映射到宿主（仅 compose 内网，dashboard 走 sidecar:3460）
+    expose:
+      - "3460"
+    environment:
+      HOME: /tmp
+      XDG_CACHE_HOME: /tmp/.cache
+    volumes:
+      - sidecar-cache:/tmp/.cache
+    networks:
+      - rt-net
+
+networks:
+  rt-net:
+    driver: bridge
+
+volumes:
+  sidecar-cache:
