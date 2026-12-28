@@ -1,6 +1,9 @@
 /* eslint-disable */
 // 股票看板前端逻辑（原生 JS，无构建步骤）
 
+// rt-dashboard-v1 §3：统一自动刷新模块（分档 15s / 时段联动 / 冻结角标 / 手动防抖 / 隐藏暂停）
+import { register, fetchRealtimeQuotes } from "/refresh.js";
+
 const $ = (sel) => document.querySelector(sel);
 
 const state = {
@@ -14,8 +17,9 @@ const state = {
   riskRules: [],
   backtest: null,
   editingId: null,
-  autoTimer: null,
   searchTimer: null,
+  quotesUpdatedAt: null, // 最近一次行情成功刷新时刻（来源标注 / 冻结角标用）
+  lastQuotesMeta: null, // 最近一次行情取数元信息（source/degraded/failed/via）
 };
 
 const RANGE_COUNT = { 60: 60, 120: 120, 250: 250 };
@@ -60,18 +64,6 @@ function esc(s) {
 function today() {
   return new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10);
 }
-/** 简单判断 A股/港股/美股是否盘中（按本地时间估算，含周末判断） */
-function inTradingHours() {
-  const now = new Date();
-  const day = now.getDay();
-  if (day === 0 || day === 6) return false;
-  const h = now.getHours() + now.getMinutes() / 60;
-  // A股 9:30-15:00；港股重叠；美股夜间（北京时间 21:30-4:00 冬令时近似 22:30-5:00）
-  const aShare = h >= 9.4 && h < 15.1;
-  const usShare = h >= 21.5 || h < 5;
-  return aShare || usShare;
-}
-
 let toastTimer = null;
 function toast(msg, isError = false) {
   const el = $("#toast");
@@ -97,9 +89,11 @@ async function loadPositions() {
     state.summary = data.summary || null;
     renderPositions();
     setStatus(`已更新 ${new Date().toLocaleTimeString("zh-CN", { hour12: false })}`);
+    return { ok: true };
   } catch (e) {
     setStatus("刷新失败", false);
     toast("行情刷新失败：" + e.message, true);
+    return { ok: false };
   }
 }
 
@@ -202,25 +196,64 @@ async function loadWatchlist() {
   try {
     const res = await fetch("/api/watchlist");
     state.watchlist = await res.json();
-    await refreshWatchQuotes();
+    return await refreshWatchQuotes();
   } catch (e) {
     toast("自选加载失败：" + e.message, true);
+    return { ok: false };
   }
 }
 
+/**
+ * rt-dashboard-v1 §3：行情取数走统一模块 fetchRealtimeQuotes（优先 /api/realtime/quotes
+ * 契约，自动回退既有 /api/quotes）。冻结语义：ok:false/degraded/failed 时
+ * **不清空旧数据**（角标由 refresh.js 统一标注「数据可能滞后」）。
+ */
 async function refreshWatchQuotes() {
   const codes = state.watchlist.map((w) => w.code);
+  let result = { ok: true, degraded: false, failed: [], ageMs: null, source: null, via: "none" };
   if (codes.length > 0) {
     try {
-      const res = await fetch("/api/quotes?codes=" + encodeURIComponent(codes.join(",")));
-      const data = await res.json();
-      state.watchQuotes.clear();
-      for (const q of data.quotes || []) state.watchQuotes.set(q.code.toUpperCase(), q);
+      const r = await fetchRealtimeQuotes(codes);
+      result = {
+        ok: r.ok !== false && (r.quotes || []).length > 0,
+        degraded: !!r.degraded,
+        failed: r.failed || [],
+        ageMs: r.ageMs != null ? r.ageMs : null,
+        source: r.source != null ? r.source : null,
+        via: r.via,
+      };
+      // 干净成功才应用新数据；degraded/failed/空 → 保留旧 map（不清空旧数据）
+      if (result.ok && !result.degraded && result.failed.length === 0) {
+        state.watchQuotes.clear();
+        for (const q of r.quotes) state.watchQuotes.set(String(q.code).toUpperCase(), q);
+        state.quotesUpdatedAt = Date.now();
+      }
     } catch (e) {
+      result = { ok: false, degraded: false, failed: [], ageMs: null, source: null, reason: e.message };
       toast("行情获取失败：" + e.message, true);
     }
   }
+  state.lastQuotesMeta = result;
   renderWatchlist();
+  renderWatchUpdated(result);
+  return result;
+}
+
+/** §3.3 来源标注：自选卡标题旁显示 最后更新时间 + 来源（混合源为 "a+b"） */
+function renderWatchUpdated(r) {
+  const el = $("#watch-updated");
+  if (!el) return;
+  const meta = r || state.lastQuotesMeta;
+  if (meta && meta.ok === false) {
+    el.textContent = "行情获取失败 · 保留最近一次数据";
+    return;
+  }
+  if (!state.quotesUpdatedAt) {
+    el.textContent = "";
+    return;
+  }
+  const src = (meta && meta.source) || (state.lastQuotesMeta && state.lastQuotesMeta.source) || "";
+  el.textContent = `最后更新 ${new Date(state.quotesUpdatedAt).toLocaleTimeString("zh-CN", { hour12: false })}${src ? " · 来源 " + src : ""}`;
 }
 
 function renderWatchlist() {
@@ -964,28 +997,22 @@ async function saveRiskRule(name) {
   }
 }
 
-// ---------- 刷新 ----------
+// ---------- 刷新（rt-dashboard-v1 §3：轮询引擎统一走 refresh.js） ----------
 async function refreshAll() {
-  await Promise.all([loadPositions(), loadWatchlist(), loadRules(), loadExposuresStatus()]);
+  const [watchRes, posRes] = await Promise.all([loadWatchlist(), loadPositions(), loadRules(), loadExposuresStatus()]);
   // N3/N4（批2e）：自动刷新时同步轮询涨幅榜与异动流（Node 侧 30s 进程缓存控频）
   loadSpotRank();
   loadAnomaly();
   loadRiskRules();
   if (state.kline.code) await loadKline(state.kline.code);
-}
-
-function setupAutoRefresh() {
-  const cb = $("#auto-refresh");
-  clearInterval(state.autoTimer);
-  if (cb.checked) {
-    state.autoTimer = setInterval(() => {
-      if (inTradingHours()) {
-        refreshAll();
-      } else {
-        setStatus("休市中，暂停自动刷新");
-      }
-    }, 30000);
-  }
+  // 聚合 tick 结果供 refresh.js 冻结判定（行情健康为主；持仓/自选失败计入 ok）
+  return {
+    ok: (watchRes && watchRes.ok !== false && posRes && posRes.ok !== false) || false,
+    degraded: !!(watchRes && watchRes.degraded),
+    failedCount: (watchRes && Array.isArray(watchRes.failed) ? watchRes.failed.length : 0),
+    ageMs: watchRes && watchRes.ageMs != null ? watchRes.ageMs : null,
+    source: watchRes && watchRes.source != null ? watchRes.source : null,
+  };
 }
 
 // ---------- 事件绑定 ----------
@@ -1015,8 +1042,7 @@ function bindEvents() {
       .catch(() => {});
   });
 
-  $("#btn-refresh").addEventListener("click", refreshAll);
-  $("#auto-refresh").addEventListener("change", setupAutoRefresh);
+  // 手动刷新 + 自动刷新开关由 refresh.js 统一接管（register 时绑定）
   $("#btn-add-position").addEventListener("click", () => openPositionDialog());
   $("#btn-cancel-position").addEventListener("click", () => $("#position-dialog").close());
   $("#position-form").addEventListener("submit", savePosition);
@@ -1114,7 +1140,20 @@ async function init() {
   loadAnomaly();
   loadRiskRules();
   loadPush();
-  setupAutoRefresh();
+  // rt-dashboard-v1 §3：统一刷新引擎接管轮询（index 档位 15s；手动按钮 #btn-refresh；
+  // 状态文本 #status-text 维持「已更新/刷新失败」既有口径）
+  const rt = register({
+    id: "index",
+    tick: refreshAll,
+    manualButton: "#btn-refresh",
+    statusEl: "#status-text",
+  });
+  const autoCb = $("#auto-refresh");
+  if (autoCb) {
+    autoCb.addEventListener("change", () => {
+      if (rt && rt.engine) rt.engine.setEnabled(autoCb.checked);
+    });
+  }
   // 若两者都为空，默认展示 SH510500 的K线便于查看
   if (state.watchlist.length === 0 && state.positions.length === 0) {
     loadKline("SH510500");

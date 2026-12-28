@@ -1,0 +1,609 @@
+/**
+ * rt-dashboard-v1 §3 前端单测：refresh.js 统一刷新模块
+ * ================================
+ * 覆盖（与后端 §1 口径对照的纯函数 + 引擎行为 + fixture 契约锁）：
+ *  - 分档频率表（index 15s / strategy·signals 30s / recommend·workspace 60s）
+ *  - 时段联动：open→档位；pre/lunch/break→60s；closed→停；未知→档位（不瘫）
+ *  - session 边界（09:15/09:25/09:30/11:30/13:00/15:00、周末）与后端 §1 同口径
+ *  - 旧数据冻结：ageMs>3×档位、degraded、failed → 滞后；干净成功→恢复
+ *  - 引擎：in-flight 防抖、手动刷新重置计时、隐藏暂停/回前台即刷、session
+ *    失败沿用上一已知状态
+ *  - fixture 契约字段锁（scratch/evidence/rt-fe-fixtures/，主管交叉抽查用）
+ *  - 契约→legacy 适配（prevClose→yesterday、pctChg→percent）与旧端点回退
+ *
+ * 测试不触网：引擎用注入时钟/定时器/fetch；fixture 直接读盘。
+ */
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import {
+  TIER_MS,
+  DEFAULT_TIER_MS,
+  SESSION_FALLBACK_MS,
+  STALE_FACTOR,
+  dataIntervalMs,
+  computeSession,
+  effectiveAgeMs,
+  isStaleAge,
+  isStaleResult,
+  tierForPath,
+  defaultIdForPath,
+  REALTIME_SOURCE_SET,
+  normalizeRealtimeQuote,
+  normalizeRealtimeQuotesPayload,
+  fetchRealtimeQuotes,
+  createRefreshEngine,
+} from "../src/public/refresh.js";
+
+const FIXTURE_DIR = path.resolve(process.cwd(), "scratch", "evidence", "rt-fe-fixtures");
+const readFixture = (name) => JSON.parse(fs.readFileSync(path.join(FIXTURE_DIR, name), "utf8"));
+
+/** 北京时间墙上钟 → UTC ms（同日锚定 2026-12-23 周三 / 2026-12-26 周六） */
+function bjMs(dateStr, timeStr) {
+  return Date.parse(`${dateStr}T${timeStr}+08:00`);
+}
+
+/** 微任务冲洗（引擎 async 链路推进） */
+function flush() {
+  return new Promise((resolve) => setImmediate(resolve));
+}
+
+/** 可注入时钟 + 定时器（引擎行为测试用） */
+function makeClock() {
+  const timers = new Map(); // id -> { fn, at, ms }
+  let nextId = 1;
+  let nowMs = 0;
+  const clock = {
+    get now() {
+      return nowMs;
+    },
+    set now(v) {
+      nowMs = v;
+    },
+    setTimer(fn, ms) {
+      const id = nextId++;
+      timers.set(id, { fn, at: nowMs + ms, ms });
+      return id;
+    },
+    clearTimer(id) {
+      timers.delete(id);
+    },
+    pending() {
+      return [...timers.values()];
+    },
+    pendingMs() {
+      return [...timers.values()].map((t) => t.ms).sort((a, b) => a - b);
+    },
+    async advance(ms) {
+      const target = nowMs + ms;
+      for (;;) {
+        await flush(); // 让上一定时器回调里的 async 链路完成并重排
+        let minId = null;
+        let minAt = Infinity;
+        for (const [id, t] of timers) {
+          if (t.at <= target && t.at < minAt) {
+            minAt = t.at;
+            minId = id;
+          }
+        }
+        if (minId == null) break;
+        const t = timers.get(minId);
+        timers.delete(minId);
+        nowMs = minAt;
+        t.fn();
+      }
+      await flush();
+      nowMs = target;
+    },
+  };
+  return clock;
+}
+
+/** 可控 session 取数（依次返回/抛出队列里的值） */
+function makeSessionQueue(queue) {
+  let i = 0;
+  const calls = [];
+  const impl = {
+    calls,
+    fetchSession: async () => {
+      calls.push(i);
+      const item = queue[Math.min(i, queue.length - 1)];
+      i += 1;
+      if (item instanceof Error) throw item;
+      return item;
+    },
+  };
+  return impl;
+}
+
+/* ================================ 分档频率 ================================ */
+
+test("§3.1 分档频率表：index/行情面 15s，strategy/signals 30s，recommend/workspace 60s", () => {
+  assert.equal(TIER_MS.index, 15000);
+  assert.equal(TIER_MS.market, 15000);
+  assert.equal(TIER_MS.strategy, 30000);
+  assert.equal(TIER_MS.signals, 30000);
+  assert.equal(TIER_MS.recommend, 60000);
+  assert.equal(TIER_MS.workspace, 60000);
+});
+
+test("页面路径 → 档位：/ 与 index 15s；strategy.html 30s；workspace.html 60s；未知页保守 60s", () => {
+  assert.equal(tierForPath("/"), TIER_MS.index);
+  assert.equal(tierForPath("/index.html"), TIER_MS.index);
+  assert.equal(tierForPath("/strategy.html"), 30000);
+  assert.equal(tierForPath("/signals.html"), 30000);
+  assert.equal(tierForPath("/recommend.html"), 60000);
+  assert.equal(tierForPath("/workspace.html"), 60000);
+  assert.equal(tierForPath("/unknown-page.html"), DEFAULT_TIER_MS);
+  assert.equal(defaultIdForPath("/strategy.html"), "strategy");
+  assert.equal(defaultIdForPath("/"), "index");
+});
+
+/* ================================ 时段联动 ================================ */
+
+test("§3.1 时段联动：open→档位；pre/lunch/break→60s；closed→0（停轮询）；未知→档位（不瘫）", () => {
+  assert.equal(dataIntervalMs(15000, "open"), 15000);
+  assert.equal(dataIntervalMs(30000, "open"), 30000);
+  assert.equal(dataIntervalMs(60000, "open"), 60000);
+  for (const s of ["pre", "lunch", "break"]) {
+    assert.equal(dataIntervalMs(15000, s), SESSION_FALLBACK_MS);
+    assert.equal(dataIntervalMs(60000, s), SESSION_FALLBACK_MS);
+  }
+  assert.equal(dataIntervalMs(15000, "closed"), 0);
+  assert.equal(dataIntervalMs(30000, null), 30000); // 未知/缺失：按档位继续
+  assert.equal(dataIntervalMs(30000, "weird"), 30000);
+});
+
+test("§1 口径对照：session 边界（周三）09:15 pre / 09:25 间隙 closed / 09:30 open / 11:30 lunch / 13:00 open / 15:00 closed", () => {
+  const d = "2026-12-23"; // 周三
+  const cases = [
+    ["09:14:59", "closed"],
+    ["09:15:00", "pre"],
+    ["09:24:59", "pre"],
+    ["09:25:00", "closed"], // 集合竞价间隙（09:25-09:30 无盘中轮询，§1 其余 closed）
+    ["09:29:59", "closed"],
+    ["09:30:00", "open"],
+    ["11:29:59", "open"],
+    ["11:30:00", "lunch"],
+    ["12:59:59", "lunch"],
+    ["13:00:00", "open"],
+    ["14:59:59", "open"],
+    ["15:00:00", "closed"],
+    ["09:00:00", "closed"],
+    ["20:00:00", "closed"],
+  ];
+  for (const [time, expected] of cases) {
+    const s = computeSession(bjMs(d, time));
+    assert.equal(s.session, expected, `${d} ${time} 应为 ${expected}`);
+    assert.equal(s.isTradingDay, true, `${d} ${time} 工作日启发式应为交易日`);
+    assert.equal(s.tz, "Asia/Shanghai");
+  }
+});
+
+test("§1 口径对照：周末全天 closed（isTradingDay=false）", () => {
+  for (const [d, label] of [["2026-12-26", "周六"], ["2026-12-27", "周日"]]) {
+    for (const time of ["09:15:00", "10:00:00", "14:00:00", "16:00:00"]) {
+      const s = computeSession(bjMs(d, time));
+      assert.equal(s.session, "closed", `${label} ${time} 应为 closed`);
+      assert.equal(s.isTradingDay, false);
+    }
+  }
+});
+
+/* ================================ 冻结判定 ================================ */
+
+test("§3.1 冻结阈值：ageMs 恰好 3×档位不算滞后，超过即滞后", () => {
+  assert.equal(STALE_FACTOR, 3);
+  assert.equal(isStaleAge(45000, 15000), false); // 3×15s 边界内
+  assert.equal(isStaleAge(45001, 15000), true);
+  assert.equal(isStaleAge(90000, 30000), false);
+  assert.equal(isStaleAge(90001, 30000), true);
+});
+
+test("有效年龄 = max(距上次成功, 契约 ageMs)；无成功记录→Infinity", () => {
+  assert.equal(effectiveAgeMs(60000, 50000, 0), 10000);
+  assert.equal(effectiveAgeMs(60000, 55000, 30000), 30000); // payload ageMs 主导
+  assert.equal(effectiveAgeMs(60000, null, 0), Infinity);
+});
+
+test("degraded / failed / tick 异常 → 滞后；干净成功 → 不滞后", () => {
+  const nowMs = 100000;
+  assert.equal(isStaleResult({ ok: true }, 15000, nowMs, nowMs - 1000), false);
+  assert.equal(isStaleResult({ ok: true, degraded: true }, 15000, nowMs, nowMs - 1000), true);
+  assert.equal(isStaleResult({ ok: true, failedCount: 2 }, 15000, nowMs, nowMs - 1000), true);
+  assert.equal(isStaleResult({ ok: false }, 15000, nowMs, nowMs - 1000), true);
+  assert.equal(isStaleResult(null, 15000, nowMs, nowMs - 1000), true);
+  // 尚无成功刷新（lastSuccessAt=null）→ 滞后判定为真，但 DOM 层角标仅在有过数据后展示
+  assert.equal(isStaleResult({ ok: true }, 15000, nowMs, null), true);
+  // 年龄超阈值
+  assert.equal(isStaleResult({ ok: true, ageMs: 0 }, 15000, nowMs, nowMs - 46000), true);
+  assert.equal(isStaleResult({ ok: true, ageMs: 0 }, 15000, nowMs, nowMs - 44000), false);
+});
+
+/* ================================ 引擎行为 ================================ */
+
+test("引擎：start 后按 open 档位排程，tick 周期执行；in-flight 期间不叠加", async () => {
+  const clock = makeClock();
+  let tickCalls = 0;
+  let release;
+  const gate = new Promise((r) => (release = r));
+  const engine = createRefreshEngine({
+    tierMs: 15000,
+    now: () => clock.now,
+    setTimer: clock.setTimer,
+    clearTimer: clock.clearTimer,
+    tick: async () => {
+      tickCalls += 1;
+      if (tickCalls === 1) await gate; // 第一次 tick 挂起模拟慢请求
+      return { ok: true };
+    },
+  });
+  await engine.start();
+  assert.equal(engine.snapshot().session.session, "open");
+  assert.equal(engine.snapshot().intervalMs, 15000);
+  assert.equal(engine.hasDataTimer(), true, "start 后应已排程首个数据 tick");
+  assert.equal(engine.hasSessionTimer(), true);
+
+  await clock.advance(15000);
+  assert.equal(tickCalls, 1);
+  // in-flight：再推进 2 个周期也不得叠加调用（且无数据定时器待触发）
+  await clock.advance(30000);
+  assert.equal(tickCalls, 1);
+  assert.equal(engine.snapshot().inflight, true);
+  assert.equal(engine.hasDataTimer(), false, "in-flight 期间不得有重叠除数据定时器");
+
+  release();
+  await flush();
+  assert.equal(engine.snapshot().inflight, false);
+  assert.equal(engine.hasDataTimer(), true, "完成后应重排（从完成时刻起算完整档位）");
+  // 重排基准=完成时刻：档位期间挂起的时长不计入
+  await clock.advance(15000);
+  assert.equal(tickCalls, 1, "挂起期间不计入档位，重排后满档位才到点");
+  engine.stop();
+});
+
+test("引擎：手动刷新 in-flight 防抖（返回 false 不叠加）；空闲时点击即刷并重置计时", async () => {
+  const clock = makeClock();
+  let tickCalls = 0;
+  let release;
+  const gate = new Promise((r) => (release = r));
+  const engine = createRefreshEngine({
+    tierMs: 15000,
+    now: () => clock.now,
+    setTimer: clock.setTimer,
+    clearTimer: clock.clearTimer,
+    tick: async () => {
+      tickCalls += 1;
+      if (tickCalls === 1) await gate;
+      return { ok: true };
+    },
+  });
+  await engine.start();
+  await clock.advance(15000);
+  assert.equal(tickCalls, 1);
+
+  const manualDuring = engine.manualRefresh();
+  assert.equal(manualDuring instanceof Promise, true);
+  assert.equal(await manualDuring, false, "in-flight 手动刷新应被防抖忽略");
+  await clock.advance(60000); // 期间没有任何新 tick 叠加
+  assert.equal(tickCalls, 1);
+
+  release();
+  await flush();
+  const before = tickCalls;
+  const ok = await engine.manualRefresh(); // 空闲：点击即刷
+  assert.equal(ok, true);
+  assert.equal(tickCalls, before + 1);
+  // 重置计时：手动完成后数据定时器应重新排程（完整档位）
+  assert.equal(engine.hasDataTimer(), true, "手动刷新后应重置计时（重新排程）");
+  engine.stop();
+});
+
+test("引擎：session closed → 停数据轮询；lunch → 60s；恢复 open → 回档位；session 失败沿用上一已知状态", async () => {
+  const clock = makeClock();
+  let tickCalls = 0;
+  const engine = createRefreshEngine({
+    tierMs: 15000,
+    now: () => clock.now,
+    setTimer: clock.setTimer,
+    clearTimer: clock.clearTimer,
+    tick: async () => {
+      tickCalls += 1;
+      return { ok: true };
+    },
+  });
+  const sq = makeSessionQueue([
+    { session: "open", tz: "Asia/Shanghai" },
+    { session: "closed", tz: "Asia/Shanghai" },
+    { session: "lunch", tz: "Asia/Shanghai" },
+    { session: "open", tz: "Asia/Shanghai" },
+    new Error("session endpoint down"),
+  ]);
+  const fetchSession = sq.fetchSession;
+  const engine2 = createRefreshEngine({
+    tierMs: 15000,
+    now: () => clock.now,
+    setTimer: clock.setTimer,
+    clearTimer: clock.clearTimer,
+    tick: async () => {
+      tickCalls += 1;
+      return { ok: true };
+    },
+    fetchSession,
+  });
+  await engine2.start();
+  await clock.advance(15000);
+  assert.equal(tickCalls, 1);
+  assert.equal(engine2.hasDataTimer(), true);
+
+  // session → closed：数据定时器应消失，仅剩 session 轮询
+  await clock.advance(60000);
+  assert.equal(engine2.snapshot().session.session, "closed");
+  assert.equal(engine2.snapshot().intervalMs, 0);
+  assert.equal(engine2.hasDataTimer(), false, "closed 下不得有数据定时器");
+  assert.equal(engine2.hasSessionTimer(), true);
+
+  // session → lunch：60s 轮询档
+  await clock.advance(60000);
+  assert.equal(engine2.snapshot().session.session, "lunch");
+  assert.equal(engine2.snapshot().intervalMs, 60000);
+  assert.equal(engine2.hasDataTimer(), true);
+
+  // session → open：回 15s 档位
+  await clock.advance(60000);
+  assert.equal(engine2.snapshot().session.session, "open");
+  assert.equal(engine2.snapshot().intervalMs, 15000);
+  assert.equal(engine2.hasDataTimer(), true);
+
+  // session 接口失败：沿用 open（不瘫），数据轮询继续，session 轮询继续排程
+  await clock.advance(60000);
+  assert.equal(engine2.snapshot().session.session, "open", "session 失败应沿用上一已知状态");
+  assert.equal(engine2.hasDataTimer(), true, "数据轮询应继续");
+  assert.equal(engine2.hasSessionTimer(), true, "session 轮询应继续重试");
+  engine2.stop();
+});
+
+test("引擎：degraded tick → 冻结态（stale=true，不清 lastSuccessAt）；干净 tick 恢复；隐藏暂停/回前台即刷", async () => {
+  const clock = makeClock();
+  const results = [
+    { ok: true },
+    { ok: true, degraded: true, failedCount: 1, source: "sina", ageMs: 61000 },
+    { ok: true },
+  ];
+  let i = 0;
+  const engine = createRefreshEngine({
+    tierMs: 15000,
+    now: () => clock.now,
+    setTimer: clock.setTimer,
+    clearTimer: clock.clearTimer,
+    tick: async () => results[Math.min(i++, results.length - 1)],
+  });
+  await engine.start();
+  await clock.advance(15000);
+  let snap = engine.snapshot();
+  assert.equal(snap.stale, false);
+  assert.ok(snap.lastSuccessAt != null);
+  const firstSuccessAt = snap.lastSuccessAt;
+
+  // degraded：标记滞后，lastSuccessAt 不被推进（冻结基点不变）
+  await clock.advance(15000);
+  snap = engine.snapshot();
+  assert.equal(snap.stale, true);
+  assert.equal(snap.lastResult.degraded, true);
+  assert.equal(snap.lastSuccessAt, firstSuccessAt, "degraded 不得推进 lastSuccessAt");
+
+  // 恢复干净 tick：滞后解除
+  await clock.advance(15000);
+  snap = engine.snapshot();
+  assert.equal(snap.stale, false);
+
+  // 页面隐藏：暂停（数据与 session 定时器都清空，回前台立即补拉）；回前台：立即刷一次并恢复排程
+  engine.setVisible(false);
+  assert.equal(engine.hasDataTimer(), false, "隐藏后数据定时器应暂停");
+  assert.equal(engine.hasSessionTimer(), false, "隐藏后 session 轮询暂停（回前台即补）");
+  engine.setVisible(true);
+  await flush();
+  snap = engine.snapshot();
+  assert.equal(snap.inflight, false);
+  assert.equal(engine.hasDataTimer(), true, "回前台应恢复 15s 排程");
+  assert.equal(engine.hasSessionTimer(), true, "回前台应恢复 session 轮询");
+  engine.stop();
+});
+
+test("引擎：无效 session 载荷（枚举外/缺字段）按失败处理，沿用上一已知状态", async () => {
+  const clock = makeClock();
+  const engine = createRefreshEngine({
+    tierMs: 15000,
+    now: () => clock.now,
+    setTimer: clock.setTimer,
+    clearTimer: clock.clearTimer,
+    tick: async () => ({ ok: true }),
+  });
+  const sq = makeSessionQueue([
+    { session: "open", tz: "Asia/Shanghai" },
+    { nope: true },
+    { session: "maybe-open-unknown" },
+  ]);
+  await engine.start();
+  await clock.advance(60000); // 两次无效 session
+  assert.equal(engine.snapshot().session.session, "open", "无效载荷不得改写会话状态");
+  assert.equal(engine.hasSessionTimer(), true, "session 轮询继续");
+  engine.stop();
+});
+
+test("引擎：手动刷新在 closed 仍然可刷（显式要求），且不重排数据定时器", async () => {
+  const clock = makeClock();
+  let tickCalls = 0;
+  const engine = createRefreshEngine({
+    tierMs: 15000,
+    now: () => clock.now,
+    setTimer: clock.setTimer,
+    clearTimer: clock.clearTimer,
+    tick: async () => {
+      tickCalls += 1;
+      return { ok: true };
+    },
+  });
+  const sq = makeSessionQueue([{ session: "closed", tz: "Asia/Shanghai" }]);
+  const engine2 = createRefreshEngine({
+    tierMs: 15000,
+    now: () => clock.now,
+    setTimer: clock.setTimer,
+    clearTimer: clock.clearTimer,
+    tick: async () => {
+      tickCalls += 1;
+      return { ok: true };
+    },
+    fetchSession: sq.fetchSession,
+  });
+  await engine2.start();
+  assert.equal(engine2.snapshot().intervalMs, 0);
+  assert.equal(engine2.hasDataTimer(), false, "closed 下无数据定时器");
+  assert.equal(engine2.hasSessionTimer(), true);
+  const ok = await engine2.manualRefresh();
+  assert.equal(ok, true);
+  assert.equal(tickCalls, 1, "closed 下手动刷新应立即执行");
+  assert.equal(engine2.hasDataTimer(), false, "closed 下手动刷新后不重排数据定时器");
+  engine2.stop();
+});
+
+/* ================================ fixture 契约锁（§3.4 + §4 交叉抽查） ================================ */
+
+test("fixture 契约锁：quotes-ok.json 字段集与 §1 逐一对应（含 source 枚举）", () => {
+  const fx = readFixture("quotes-ok.json");
+  for (const k of ["ok", "degraded", "serverTime", "quotes", "failed"]) {
+    assert.ok(k in fx, `quotes-ok 顶层缺字段 ${k}`);
+  }
+  const quoteFields = [
+    "code", "name", "now", "open", "high", "low", "prevClose", "pctChg",
+    "volume", "amount", "source", "sourceTime", "ageMs", "degraded",
+  ];
+  assert.ok(fx.quotes.length >= 2);
+  for (const q of fx.quotes) {
+    for (const k of quoteFields) assert.ok(k in q, `quote ${q.code} 缺字段 ${k}`);
+    assert.ok(REALTIME_SOURCE_SET.has(q.source), `source ${q.source} 不在 §1 枚举内`);
+  }
+});
+
+test("fixture 契约锁：quotes-degraded（部分降级+failed 并存）与 quotes-failed（ok:false 全降级）", () => {
+  const deg = readFixture("quotes-degraded.json");
+  assert.equal(deg.ok, true);
+  assert.equal(deg.degraded, true);
+  assert.ok(deg.quotes[0].degraded === true);
+  assert.ok(Array.isArray(deg.failed) && deg.failed.length > 0);
+
+  const fail = readFixture("quotes-failed.json");
+  assert.equal(fail.ok, false);
+  assert.equal(fail.degraded, true);
+  assert.ok(typeof fail.reason === "string" && fail.reason.length > 0);
+  assert.deepEqual(fail.quotes, []);
+  assert.ok(fail.failed.length >= 1);
+});
+
+test("fixture 契约锁：session-{open,pre,lunch,closed,unavailable} 字段集与枚举", () => {
+  for (const name of ["open", "pre", "lunch", "closed"]) {
+    const fx = readFixture(`session-${name}.json`);
+    for (const k of ["session", "serverTime", "nextBoundary", "isTradingDay", "tz"]) {
+      assert.ok(k in fx, `session-${name} 缺字段 ${k}`);
+    }
+    assert.equal(fx.session, name);
+    assert.equal(fx.tz, "Asia/Shanghai");
+  }
+  const bad = readFixture("session-unavailable.json");
+  assert.equal(bad.ok, false);
+  assert.equal(bad.degraded, true);
+  assert.ok(typeof bad.reason === "string");
+});
+
+test("fixture 契约锁：health-ok.json 字段集（§1 health，前端不消费、主管交叉抽查用）", () => {
+  const fx = readFixture("health-ok.json");
+  assert.ok("serverTime" in fx);
+  assert.ok(Array.isArray(fx.sources) && fx.sources.length > 0);
+  for (const s of fx.sources) {
+    for (const k of ["provider", "domain", "status", "circuitOpen"]) {
+      assert.ok(k in s, `source 行缺字段 ${k}`);
+    }
+    assert.ok(["ok", "degraded", "circuit-open", "unknown"].includes(s.status));
+  }
+});
+
+/* ================================ 契约→legacy 适配与回退 ================================ */
+
+test("normalizeRealtimeQuote：prevClose→yesterday、pctChg→percent，source/ageMs 透传", () => {
+  const q = normalizeRealtimeQuote(readFixture("quotes-ok.json").quotes[0]);
+  assert.equal(q.yesterday, 1.218);
+  assert.equal(q.percent, 0.0131);
+  assert.equal(q.source, "hithink-ifind");
+  assert.equal(q.ageMs, 1200);
+  assert.equal(q.degraded, false);
+  assert.equal(normalizeRealtimeQuote(null), null);
+});
+
+test("normalizeRealtimeQuotesPayload：混合源聚合 source=\"a+b\"，ageMs 取最大", () => {
+  const out = normalizeRealtimeQuotesPayload(readFixture("quotes-ok.json"));
+  assert.equal(out.ok, true);
+  assert.equal(out.degraded, false);
+  assert.equal(out.quotes.length, 2);
+  assert.equal(out.source, "hithink-ifind+eastmoney-push2");
+  assert.equal(out.ageMs, 1500);
+
+  const fail = normalizeRealtimeQuotesPayload(readFixture("quotes-failed.json"));
+  assert.equal(fail.ok, false);
+  assert.deepEqual(fail.failed, ["SH512480", "SZ159915"]);
+  assert.equal(fail.source, null);
+});
+
+test("fetchRealtimeQuotes：契约端点优先；404/异常回退既有 /api/quotes；fixture 注入不发网络", async () => {
+  // 1) fixture 注入（window.__RT_FIXTURES__ 路径在 node 下不可用，用 opts.fixture 等价注入）
+  const viaFixture = await fetchRealtimeQuotes(["SH512480"], { fixture: readFixture("quotes-ok.json") });
+  assert.equal(viaFixture.via, "fixture");
+  assert.equal(viaFixture.quotes[0].code, "SH512480");
+
+  // 2) 契约端点 200
+  const realtimeImpl = {
+    called: [],
+    fetch: async (url) => {
+      realtimeImpl.called.push(url);
+      return {
+        ok: true,
+        json: async () => readFixture("quotes-ok.json"),
+      };
+    },
+  };
+  const viaRealtime = await fetchRealtimeQuotes(["SH512480", "SZ159915"], { fetchImpl: realtimeImpl.fetch });
+  assert.equal(viaRealtime.via, "realtime");
+  assert.ok(realtimeImpl.called[0].startsWith("/api/realtime/quotes?codes="));
+
+  // 3) 契约端点 404 → 回退 /api/quotes（legacy Stock 形态直通）
+  const legacyImpl = {
+    called: [],
+    fetch: async (url) => {
+      legacyImpl.called.push(url);
+      if (url.startsWith("/api/realtime/")) return { ok: false, status: 404, json: async () => ({}) };
+      return {
+        ok: true,
+        json: async () => ({
+          quotes: [{ code: "SH512480", name: "半导体ETF", now: 1.234, yesterday: 1.218, percent: 0.0131, source: "tencent" }],
+        }),
+      };
+    },
+  };
+  const viaLegacy = await fetchRealtimeQuotes(["SH512480"], { fetchImpl: legacyImpl.fetch });
+  assert.equal(viaLegacy.via, "legacy");
+  assert.equal(viaLegacy.quotes[0].yesterday, 1.218); // legacy 形态原样保留
+  assert.ok(legacyImpl.called.some((u) => u.startsWith("/api/quotes?codes=")));
+
+  // 4) 契约端点返回 ok:false → ok=false 透传（页面据此保留旧数据）
+  const failedImpl = {
+    fetch: async () => ({ ok: true, json: async () => readFixture("quotes-failed.json") }),
+  };
+  const viaFailed = await fetchRealtimeQuotes(["SH512480"], { fetchImpl: failedImpl.fetch });
+  assert.equal(viaFailed.ok, false);
+  assert.deepEqual(viaFailed.failed, ["SH512480", "SZ159915"]);
+
+  // 5) 空 codes：不发请求
+  const none = await fetchRealtimeQuotes([], { fetchImpl: legacyImpl.fetch });
+  assert.equal(none.via, "none");
+});
