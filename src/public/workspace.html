@@ -123,8 +123,10 @@
     </footer>
   </div>
 
-  <script>
+  <script type="module">
     "use strict";
+    import { register } from "/refresh.js";
+
     const MODULE_TITLES = {
       quotes: "行情", watchlist: "自选", spotRank: "涨幅榜", anomaly: "当日异动",
       klines: "K 线", batch: "批次摘要", exposures: "估值摘要", tracking: "跟踪分母",
@@ -256,9 +258,10 @@
       }
     }
 
-    // ---------- 主加载 ----------
-    async function load() {
-      statusEl.textContent = "加载中…";
+    // ---------- 主加载（rt-dashboard-v1 §3：soft 模式失败不清空旧数据，角标由 refresh.js 标注） ----------
+    async function load(opts = {}) {
+      const soft = !!opts.soft;
+      if (!soft) statusEl.textContent = "加载中…";
       try {
         const res = await fetch("/api/v2/workspace");
         const body = await res.json();
@@ -271,14 +274,18 @@
         const nUn = ms.filter((x) => x.state === "unavailable").length;
         statusEl.textContent = `生成于 ${fmtTime(body.data.generatedAt)} · 正常 ${nOk} · 降级 ${nDeg} · 不可用 ${nUn}`
           + (nDeg + nUn > 0 ? "（降级/不可用模块显示原因，不画假线）" : "");
+        return { ok: true };
       } catch (err) {
-        grid.innerHTML = "";
+        if (!soft) grid.innerHTML = ""; // soft：保留旧卡片，仅更新状态行
         statusEl.innerHTML = `<span class="ws-error">工作台聚合失败：${esc(err.message)}（一模块失败不整页失败；重试请刷新）</span>`;
+        return { ok: false, reason: String(err.message || err) };
       }
     }
 
     loadDensity();
     load();
+    // rt-dashboard-v1 §3：工作台档位 60s，时段联动/冻结角标/手动刷新由 refresh.js 统一接管
+    register({ id: "workspace", tick: () => load({ soft: true }) });
   </script>
 </body>
 </html>

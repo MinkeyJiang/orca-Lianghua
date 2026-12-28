@@ -1,0 +1,8 @@
+{
+  "ok": false,
+  "degraded": true,
+  "reason": "ALL_SOURCES_UNAVAILABLE",
+  "serverTime": "2026-12-28T10:00:00+08:00",
+  "quotes": [],
+  "failed": ["SH512480", "SZ159915"]
+}

@@ -279,9 +279,9 @@
     </nav>
     <span id="refresh-status"><span class="dot" id="status-dot"></span><span id="status-text">就绪</span></span>
     <button id="btn-push-history" title="历史盘后速递">📮 历史推送</button>
-    <button id="btn-refresh" title="立即刷新全部行情">⟳ 手动刷新</button>
+    <button id="btn-refresh" title="立即刷新全部行情（请求中防抖不叠加）">⟳ 手动刷新</button>
     <label style="font-size:12px;color:var(--text-dim);display:flex;align-items:center;gap:4px;cursor:pointer">
-      <input type="checkbox" id="auto-refresh" checked style="cursor:pointer" /> 盘中自动刷新(30s)
+      <input type="checkbox" id="auto-refresh" checked style="cursor:pointer" /> 自动刷新(15s·时段联动)
     </label>
   </header>
 
@@ -330,7 +330,7 @@
 
     <!-- 自选 -->
     <section class="card" id="watch-card">
-      <h2>自选行情 <span class="hint">点击代码查看日K</span></h2>
+      <h2>自选行情 <span class="hint">点击代码查看日K</span> <span class="hint" id="watch-updated"></span></h2>
       <div class="toolbar">
         <div class="search-wrap">
           <input type="text" id="search-input" placeholder="搜索代码/名称，如 510500 / 腾讯 / AAPL" autocomplete="off" />

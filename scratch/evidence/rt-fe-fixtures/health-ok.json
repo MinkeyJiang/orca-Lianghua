@@ -1,0 +1,30 @@
+{
+  "serverTime": "2026-12-28T10:00:00+08:00",
+  "sources": [
+    {
+      "provider": "hithink-ifind",
+      "domain": "quote",
+      "status": "ok",
+      "lastCheckAt": "2026-12-28T09:59:55+08:00",
+      "latencyMs": 120,
+      "circuitOpen": false
+    },
+    {
+      "provider": "eastmoney-push2",
+      "domain": "quote",
+      "status": "ok",
+      "lastCheckAt": "2026-12-28T09:59:55+08:00",
+      "latencyMs": 210,
+      "circuitOpen": false
+    },
+    {
+      "provider": "sina",
+      "domain": "quote",
+      "status": "degraded",
+      "lastCheckAt": "2026-12-28T09:58:00+08:00",
+      "latencyMs": 900,
+      "circuitOpen": false,
+      "note": "备用源，延迟偏高"
+    }
+  ]
+}

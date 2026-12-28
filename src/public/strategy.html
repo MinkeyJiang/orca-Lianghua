@@ -146,6 +146,8 @@
   </div>
 
   <script type="module">
+    import { register } from "/refresh.js";
+
     const $ = (sel) => document.querySelector(sel);
 
     function esc(s) {
@@ -231,9 +233,14 @@
         .join("");
     }
 
-    async function loadBoard() {
+    /**
+     * rt-dashboard-v1 §3：soft 模式（自动刷新 tick 用）失败时不清空旧数据，
+     * 由 refresh.js 统一标注「数据可能滞后」角标；首载/手动查询仍走原错误样式。
+     */
+    async function loadBoard(opts = {}) {
+      const soft = !!opts.soft;
       const grid = $("#strategy-grid");
-      grid.innerHTML = `<div class="empty-hint"><span class="spin">⟳</span> 加载中…</div>`;
+      if (!soft) grid.innerHTML = `<div class="empty-hint"><span class="spin">⟳</span> 加载中…</div>`;
       try {
         const res = await fetch("/api/strategy-board");
         if (!res.ok) {
@@ -243,9 +250,13 @@
         const data = await res.json();
         $("#board-meta").textContent = data.note || "";
         renderBoard(data);
+        return { ok: true };
       } catch (e) {
-        grid.innerHTML = `<div class="card-error">策略板块加载失败：${esc(e.message)}（聚合任一部分异常不影响其余卡片）</div>`;
-        $("#board-meta").textContent = "";
+        if (!soft) {
+          grid.innerHTML = `<div class="card-error">策略板块加载失败：${esc(e.message)}（聚合任一部分异常不影响其余卡片）</div>`;
+          $("#board-meta").textContent = "";
+        }
+        return { ok: false, reason: e.message };
       }
     }
 
@@ -256,6 +267,8 @@
     tickClock();
     setInterval(tickClock, 30000);
     loadBoard();
+    // rt-dashboard-v1 §3：策略档位 30s，时段联动/冻结角标/手动刷新由 refresh.js 统一接管
+    register({ id: "strategy", tick: () => loadBoard({ soft: true }) });
   </script>
 </body>
 </html>

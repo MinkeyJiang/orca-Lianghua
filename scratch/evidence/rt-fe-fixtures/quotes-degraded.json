@@ -1,0 +1,25 @@
+{
+  "ok": true,
+  "degraded": true,
+  "reason": "PARTIAL_SOURCE_DEGRADED",
+  "serverTime": "2026-12-28T10:00:00+08:00",
+  "quotes": [
+    {
+      "code": "SH512480",
+      "name": "半导体ETF",
+      "now": 1.9,
+      "open": 1.22,
+      "high": 1.24,
+      "low": 1.215,
+      "prevClose": 1.218,
+      "pctChg": 1.31,
+      "volume": 123456700,
+      "amount": 152345678,
+      "source": "sina",
+      "sourceTime": "2026-12-28T09:59:40+08:00",
+      "ageMs": 61000,
+      "degraded": true
+    }
+  ],
+  "failed": ["SZ159915"]
+}

@@ -1,0 +1,40 @@
+{
+  "ok": true,
+  "degraded": false,
+  "serverTime": "2026-12-28T10:00:00+08:00",
+  "quotes": [
+    {
+      "code": "SH512480",
+      "name": "半导体ETF",
+      "now": 1.234,
+      "open": 1.22,
+      "high": 1.24,
+      "low": 1.215,
+      "prevClose": 1.218,
+      "pctChg": 1.31,
+      "volume": 123456700,
+      "amount": 152345678,
+      "source": "hithink-ifind",
+      "sourceTime": "2026-12-28T10:00:00+08:00",
+      "ageMs": 1200,
+      "degraded": false
+    },
+    {
+      "code": "SZ159915",
+      "name": "创业板ETF",
+      "now": 2.345,
+      "open": 2.33,
+      "high": 2.35,
+      "low": 2.32,
+      "prevClose": 2.328,
+      "pctChg": 0.73,
+      "volume": 234567800,
+      "amount": 551234567,
+      "source": "eastmoney-push2",
+      "sourceTime": "2026-12-28T10:00:00+08:00",
+      "ageMs": 1500,
+      "degraded": false
+    }
+  ],
+  "failed": []
+}

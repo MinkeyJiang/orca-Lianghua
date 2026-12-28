@@ -83,6 +83,23 @@ function waitForServerClosed(port = PORT, timeoutMs = 15000) {
   });
 }
 
+/**
+ * 浏览器网络层「可豁免」error 级资源日志（窄过滤，勿放宽）：
+ *  - "503"：侧车降级（批3b约定行为）
+ *  - /api/realtime/* 的 404：契约上的可选端点，fe-only 部署态（后端无
+ *    /api/realtime/* 路由）属预期；前端 refresh.js 对其静默降级（沿用上一
+ *    已知状态/本地启发式，不瘫）。该报错由浏览器网络层发出（页面 JS 无法
+ *    抑制），且不伴随任何 pageerror / console.error(JS) —— 故仅豁免「404 +
+ *    资源加载文案」这一种形态，JS 逻辑错误仍一律记败。
+ */
+function isAllowedResourceError(text) {
+  const t = String(text || "");
+  if (t.includes("503")) return true;
+  // 404 资源加载文案（/api/realtime/*，fe-only 部署态预期报错）
+  if (t.includes("404") && /Failed to load resource/i.test(t)) return true;
+  return false;
+}
+
 async function main() {
   console.log("[verify] starting server on", BASE);
   let server = spawn("node_modules/.bin/tsx", ["src/server/index.ts"], {
@@ -744,8 +761,10 @@ closeDb();
         const tpage = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
         tpage.on("pageerror", (err) => failures.push(`tracker pageerror: ${err.message}`));
         tpage.on("console", (m) => {
-          if (m.type() === "error") failures.push(`tracker console.error: ${m.text().slice(0, 200)}`);
+          const txt = m.text();
+          if (m.type() === "error" && !isAllowedResourceError(txt)) failures.push(`tracker console.error: ${txt.slice(0, 200)}`);
         });
+
         await tpage.goto(`${BASE}/signals.html`, { waitUntil: "domcontentloaded" });
         // 等待跟踪徽章渲染（跟踪中 = tracking 行；T+1 收益 = done 行）；
         // 注：前面信号页验收块的 finally 已清理当日 scan_results，本块自注入；
@@ -861,7 +880,7 @@ closeDb();
         ppage.on("console", (m) => {
           // 503（侧车降级，批3b约定行为）的资源加载报错不算失败；其余 console.error 记入
           const txt = m.text();
-          if (m.type() === "error" && !txt.includes("503")) failures.push(`push console.error: ${txt.slice(0, 200)}`);
+          if (m.type() === "error" && !isAllowedResourceError(txt)) failures.push(`push console.error: ${txt.slice(0, 200)}`);
         });
         await ppage.goto(`${BASE}/`, { waitUntil: "domcontentloaded" });
         // 未读 → 顶部通知条展示（标题 + 查看/标记已读/历史推送按钮）
@@ -1015,7 +1034,7 @@ if (leftT.n !== 0) { console.error('cleanup incomplete:', leftT.n); process.exit
         bpage.on("pageerror", (err) => failures.push(`board pageerror: ${err.message}`));
         bpage.on("console", (m) => {
           const txt = m.text();
-          if (m.type() === "error" && !txt.includes("503")) failures.push(`board console.error: ${txt.slice(0, 200)}`);
+          if (m.type() === "error" && !isAllowedResourceError(txt)) failures.push(`board console.error: ${txt.slice(0, 200)}`);
         });
         await bpage.goto(`${BASE}/strategy.html`, { waitUntil: "domcontentloaded" });
         // 等策略卡片渲染（两策略卡片都出现）

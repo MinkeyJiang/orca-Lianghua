@@ -180,6 +180,8 @@
   </div>
 
   <script type="module">
+    import { register } from "/refresh.js";
+
     const $ = (sel) => document.querySelector(sel);
 
     function beijingToday() {
@@ -193,10 +195,15 @@
       return map[s] ?? esc(s ?? "—");
     }
 
-    async function loadRecommend() {
+    /**
+     * rt-dashboard-v1 §3：soft 模式（自动刷新 tick 用）失败时不清空旧数据，
+     * 由 refresh.js 统一标注「数据可能滞后」角标；首载/手动查询仍走原错误样式。
+     */
+    async function loadRecommend(opts = {}) {
+      const soft = !!opts.soft;
       const date = $("#rec-date").value || beijingToday();
       const body = $("#rec-body");
-      body.innerHTML = `<div class="empty-hint"><span class="spin">⟳</span> 加载中…</div>`;
+      if (!soft) body.innerHTML = `<div class="empty-hint"><span class="spin">⟳</span> 加载中…</div>`;
       try {
         const res = await fetch(`/api/scan/summary?date=${encodeURIComponent(date)}`);
         if (!res.ok) {
@@ -246,9 +253,13 @@
           )
           .join("");
       } catch (e) {
-        body.innerHTML = `<div class="empty-hint">加载失败：${esc(e.message)}</div>`;
-        $("#rec-meta").textContent = "";
+        if (!soft) {
+          body.innerHTML = `<div class="empty-hint">加载失败：${esc(e.message)}</div>`;
+          $("#rec-meta").textContent = "";
+        }
+        return { ok: false, reason: e.message }; // soft：保留旧数据，冻结角标由 refresh.js 标注
       }
+      return { ok: true };
     }
 
     function tickClock() {
@@ -261,6 +272,8 @@
     tickClock();
     setInterval(tickClock, 30000);
     loadRecommend();
+    // rt-dashboard-v1 §3：推荐档位 60s，时段联动/冻结角标/手动刷新由 refresh.js 统一接管
+    register({ id: "recommend", tick: () => loadRecommend({ soft: true }) });
   </script>
 </body>
 </html>
