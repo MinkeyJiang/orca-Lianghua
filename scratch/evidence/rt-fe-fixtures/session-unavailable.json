@@ -1,0 +1,6 @@
+{
+  "ok": false,
+  "degraded": true,
+  "reason": "SESSION_UNAVAILABLE",
+  "serverTime": "2026-12-28T10:00:00+08:00"
+}
