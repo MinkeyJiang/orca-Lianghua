@@ -39,6 +39,12 @@ import { listTrackerRows, trackerSummary, trackingBatchQuery } from "./signal-tr
 import { latestPushMessage, listPushMessages, markPushRead, generateAndStorePush } from "./postclose.js";
 import { buildStrategyBoard } from "./strategy-board.js";
 import { getDecisionRow, listPendingDecisions } from "./decisionGate.js";
+import {
+  getRtQuotes,
+  getSessionInfo,
+  getRtHealth,
+  RT_QUOTES_MAX_CODES,
+} from "./realtime.js";
 
 /**
  * 真实日历日校验（D1 修复，批2e）：YYYY-MM-DD 且经 Date.parse 回写比对一致。
@@ -934,6 +940,52 @@ export function createApp(
     "/api/health",
     wrap(async (_req, res) => {
       res.json({ ok: true, db: dbPath(), time: new Date().toISOString() });
+    }),
+  );
+
+  // ---------- rt-dashboard-v1 实时取数与看板自动刷新（后端 §2） ----------
+  // GET /api/realtime/quotes?codes=SH512480,SZ159915：逐标的带 source 标注 + ageMs；
+  // 进程 30s TTL 缓存 + single-flight（复用 spot.ts 模式）；降级不虚构（§0.5）。
+  app.get(
+    "/api/realtime/quotes",
+    wrap(async (req, res) => {
+      const codesParam = String(req.query.codes ?? "").trim();
+      if (!codesParam) {
+        res.status(400).json({ ok: false, degraded: false, reason: "缺少 codes 参数（逗号分隔，如 SH512480,SZ159915）" });
+        return;
+      }
+      const codes = codesParam.split(",").map((c) => c.trim()).filter(Boolean);
+      if (codes.length > RT_QUOTES_MAX_CODES) {
+        res.status(400).json({ ok: false, degraded: false, reason: `codes 超过单批上限 ${RT_QUOTES_MAX_CODES}（收到 ${codes.length}）` });
+        return;
+      }
+      try {
+        res.json(await getRtQuotes(codes));
+      } catch (err) {
+        if (err instanceof HttpError) {
+          res.status(err.status).json({ ok: false, degraded: false, reason: err.message });
+          return;
+        }
+        throw err;
+      }
+    }),
+  );
+
+  // GET /api/realtime/session：交易时段（纯判定，不触网不写库）；isTradingDay 现阶段
+  // 周一~五启发式（库内无交易日历表，节假日误判 open 由前端冻结兜底——realtime.ts 披露）。
+  app.get(
+    "/api/realtime/session",
+    wrap(async (_req, res) => {
+      res.json(getSessionInfo());
+    }),
+  );
+
+  // GET /api/realtime/health：源健康读侧（source_registry / source_check_log /
+  // 网关熔断状态），不新写健康数据。
+  app.get(
+    "/api/realtime/health",
+    wrap(async (_req, res) => {
+      res.json(getRtHealth());
     }),
   );
 
