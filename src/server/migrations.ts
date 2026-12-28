@@ -14,7 +14,7 @@ import type Database from "better-sqlite3";
  */
 
 /** 当前 schema 目标版本（新增迁移时递增，并在 MIGRATIONS 追加对应步骤） */
-export const TARGET_SCHEMA_VERSION = 18;
+export const TARGET_SCHEMA_VERSION = 19;
 
 type MigrationStep = {
   version: number;
@@ -1420,8 +1420,93 @@ const v18: MigrationStep = {
   },
 };
 
+/**
+ * v19：同花顺 iFind 来源登记（期1A · hithink-source-1a，纯数据迁移，不接运行时）。
+ * 任务范围：只登记不取数——3 行 source_registry（provider=ifind/upstream_family=ifind），
+ * entitlement_status=unknown（不虚造授权）、purpose=explore、status=active，
+ * adapter_version 前缀 v1-api；domain 三域：quote / daily-kline（stock） / daily-kline（etf）。
+ * 约束：不修改任何既有表 DDL（无 ALTER/重建）；NOT EXISTS 守卫幂等（崩溃重试不重复插入）；
+ * adapter_version 三行各不同（v1-api / v1-api-stock / v1-api-etf）以满足
+ * UNIQUE (provider, domain, adapter_version) 且共享 v1-api 前缀。
+ * daily-kline 数值载荷域 unit_mapping 非空（T05-D D-1a 口径）：价元/量股/额万元
+ * （iFind 常规口径成交额万元，×10000→元显式换算，与 v11 ifind limit-pool 行登记一致）。
+ * 与 v11 ifind limit-pool 行（v0-unauthorized/candidate/paused）并存不冲突：
+ * domain 与 adapter_version 均不同，UNIQUE 键不相交（v19 是 v1-api 探索接入口径）。
+ * 事务：本步骤由 runMigrations 统一包在事务内，最后推进 user_version 18→19；
+ * 中途失败整体回滚且不推进版本。
+ */
+
+/** v19 ifind 登记种子（唯一来源：期1A 任务书条款 1） */
+const V19_IFIND_SEED: {
+  domain: string;
+  adapterVersion: string;
+  assetClass: string | null;
+  unitMapping: Record<string, string>;
+  notes: string;
+}[] = [
+  {
+    domain: "quote",
+    adapterVersion: "v1-api",
+    assetClass: "stock",
+    unitMapping: { price: "元", pct: "pct-乘百" },
+    notes: "同花顺 iFind 行情快照（期1A 仅登记，不接运行时不发请求）；量纲：价格元/涨跌幅已乘百（按行业惯例登记，接前须以实样本核对）",
+  },
+  {
+    domain: "daily-kline",
+    adapterVersion: "v1-api-stock",
+    assetClass: "stock",
+    unitMapping: { price: "元", volume: "股", amount: "万元" },
+    notes: "同花顺 iFind 股票日线（期1A 仅登记，不接运行时不发请求）；量纲：价格元/量股（A股一手=100股换算基线）/成交额万元（×10000→元显式换算，接前须以实样本核对）",
+  },
+  {
+    domain: "daily-kline",
+    adapterVersion: "v1-api-etf",
+    assetClass: "etf",
+    unitMapping: { price: "元", volume: "股", amount: "万元" },
+    notes: "同花顺 iFind ETF 日线（期1A 仅登记，不接运行时不发请求）；量纲：价格元/量股（A股一手=100股换算基线）/成交额万元（×10000→元显式换算，接前须以实样本核对）",
+  },
+];
+
+const v19: MigrationStep = {
+  version: 19,
+  name: "hithink-ifind-registry-v19",
+  up: (d) => {
+    // ---- 种子三行（幂等：NOT EXISTS 守卫，已存在行不插不覆盖；崩溃重试不重复插入） ----
+    const already = d.prepare(
+      `SELECT 1 AS x FROM source_registry
+       WHERE provider = ? AND domain = ? AND adapter_version = ? LIMIT 1`,
+    );
+    const insertSeed = d.prepare(
+      `INSERT INTO source_registry
+         (provider, upstream_family, domain, asset_class, region, adapter_version,
+          unit_mapping, timezone, expected_update_at, budget_ms, entitlement_id,
+          entitlement_status, purpose, status, notes, created_at, updated_at)
+       VALUES (?, 'ifind', ?, ?, 'CN', ?,
+               ?, 'Asia/Shanghai', NULL, NULL, NULL,
+               'unknown', 'explore', 'active', ?, ?, ?)`,
+    );
+    const seededAt = new Date().toISOString();
+    const seedTx = d.transaction(() => {
+      for (const s of V19_IFIND_SEED) {
+        if (already.get("ifind", s.domain, s.adapterVersion)) continue;
+        insertSeed.run(
+          "ifind",
+          s.domain,
+          s.assetClass,
+          s.adapterVersion,
+          JSON.stringify(s.unitMapping),
+          s.notes,
+          seededAt,
+          seededAt,
+        );
+      }
+    });
+    seedTx();
+  },
+};
+
 /** 按版本号升序排列的迁移步骤 */
-const MIGRATIONS: MigrationStep[] = [v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17, v18];
+const MIGRATIONS: MigrationStep[] = [v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17, v18, v19];
 
 /**
  * 执行迁移：从 user_version 逐级推进到 TARGET_SCHEMA_VERSION。

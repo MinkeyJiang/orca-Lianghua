@@ -261,7 +261,14 @@ test("v14 升级：v13 库 → v14，既有 24 表逐行零丢失、新表可用
 
     // 既有表逐行零丢失（含 v11 种子 source_registry 与夹具自选/扫描行）
     // S1 集成裁定：v15 对 signal_tracker 只增 5 列（行内容零丢失），行快照按「既有列」对比。
-    const UNCHANGED = (OLD_TABLES_V14 as readonly string[]).filter((t) => t !== "signal_tracker");
+    // 期1A（hithink-source-1a）：v19 对 source_registry 只增三行 ifind 登记（纯数据迁移，
+    // 不改 DDL）——既有行零丢失由「pre 行 ⊆ post 行」断言；全量 deepEqual 收窄为排除
+    // source_registry（v14 时点冻结快照不再适用逐行全等）。
+    const UNCHANGED = (OLD_TABLES_V14 as readonly string[]).filter((t) => t !== "signal_tracker" && t !== "source_registry");
+    const dropV19Rows = (rows: Record<string, unknown>[]) =>
+      (rows as Record<string, unknown>[]).filter(
+        (r) => !(r.provider === "ifind" && String(r.adapter_version ?? "").startsWith("v1-api")),
+      );
     const preRowsTrimmed = Object.fromEntries(
       Object.entries(preRows).map(([t, rows]) => [
         t,
@@ -283,10 +290,21 @@ test("v14 升级：v13 库 → v14，既有 24 表逐行零丢失、新表可用
               void batch_job_id; void revision_id; void snapshot_id; void t1_missing_reason; void t5_missing_reason;
               return rest;
             })
-          : rows,
+          : t === "source_registry"
+            ? dropV19Rows(rows as Record<string, unknown>[])
+            : rows,
       ]),
     );
-    assert.deepEqual(postRowsTrimmed, preRowsTrimmed, "既有表逐行快照必须完全一致（v13 存量零丢失；signal_tracker 按 v15 前列集对比）");
+    assert.deepEqual(postRowsTrimmed, preRowsTrimmed, "既有表逐行快照必须完全一致（v13 存量零丢失；signal_tracker 按 v15 前列集对比；source_registry 排除 v19 三行后逐行全等）");
+    // v19 三行恰为「新增」：pre 中的 source_registry 行在 post 全部原样保留（含 v11 种子）
+    assert.ok(
+      (preRows.source_registry as Record<string, unknown>[]).every((pre) =>
+        (v13TableRows(d).source_registry as Record<string, unknown>[]).some(
+          (post) => JSON.stringify(post) === JSON.stringify(pre),
+        ),
+      ),
+      "v14/v19 升级后 source_registry 既有行零丢失（pre 行全部原样保留）",
+    );
     for (const tb of UNCHANGED) {
       assert.deepEqual(columnsOf(d, tb), preCols[tb], `${tb} 列集合不得变化`);
     }

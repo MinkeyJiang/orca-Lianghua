@@ -397,8 +397,10 @@ test("v11 legacy 种子：登记行齐全、源族正确、D04 口径（explore/
     }
 
     // 未授权候选（D04）：paused + candidate + unknown
+    // 期1A 起（hithink-source-1a）：ifind 另有 v19 v1-api 探索行（explore/active/unknown），
+    // 本断言收窄到 v11 种子行（adapter_version='v0-unauthorized'）——D04 口径对未授权候选不变。
     for (const p of ["tushare", "investoday", "ifind"]) {
-      const cand = rows.filter((r) => r.provider === p);
+      const cand = rows.filter((r) => r.provider === p && r.adapter_version === "v0-unauthorized");
       assert.ok(cand.length >= 1, `${p} 应登记为候选`);
       assert.ok(
         cand.every((r) => r.purpose === "candidate" && r.status === "paused" && r.entitlement_status === "unknown"),

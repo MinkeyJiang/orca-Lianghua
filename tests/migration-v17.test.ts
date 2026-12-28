@@ -89,8 +89,8 @@ function insertProtocol(d: import("better-sqlite3").Database, o: Partial<typeof 
 test("v17 迁移：v17 步语义（两表字段齐全，protocol 四源引用 + validation 引用面；F1 起目标演进 18）", () => {
   const d = freshMigratedDb();
   try {
-    assert.equal(TARGET_SCHEMA_VERSION, 18, "T08：v17 预分配（T07=v16 契约禁撞号）——F1 起 v18 追加（run provenance 放宽），版本只增不减");
-    assert.equal(Number(d.pragma("user_version", { simple: true })), 18);
+    assert.equal(TARGET_SCHEMA_VERSION, 19, "T08：v17 预分配（T07=v16 契约禁撞号）——F1 起 v18 追加（run provenance 放宽），期1A 起 v19 追加（ifind 来源登记）；版本只增不减");
+    assert.equal(Number(d.pragma("user_version", { simple: true })), 19);
     const tables = tableNames(d);
     for (const t of V17_TABLES) assert.ok(tables.includes(t), `应有表 ${t}`);
 
