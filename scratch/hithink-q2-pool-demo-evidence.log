@@ -1,0 +1,37 @@
+=== 期2 ifind 数据池真实取数落库演示（影子取数 → 池写入器 → 专用池表） ===
+窗口：2025-12-15..2025-12-31（CLI market history / 0.2.12 契约）
+
+-- 生产三件 pre（只读 shasum；本脚本绝不打开生产库） --
+eca026dfb43bd0cfea9d6260acf433028c2347eb444556623ba2a1ac7045c5a2  /Users/minkey/智能体工作空间/orca-Lianghua/data/dashboard.db
+
+-- 隔离测试库：/tmp/oacp-501/c6969828/run-tCV1Kz/hithink-q2-demo-JlqDfb/ifind-pool-demo.db（runMigrations v21 后） --
+池写入前置：source_registry ifind/v1-api-stock 行 id=14
+
+-- 股票真实取数落池（600519 必做 / 000651·300750 顺带，同一校验不放宽） --
+[OK] SH600519：影子取数 rawId=1 cleanId=13 action=inserted；落池 inserted=13 skipped=0；幂等重跑 inserted=0 skipped=13；池行=13 溯源行=13
+     样例 SH600519 {"date":"2025-12-15","open":1439.59,"high":1439.99,"low":1425.57,"close":1426,"volume":3335879,"amount":4774362060.21,"source":"ifind"}
+     样例 SH600519 {"date":"2025-12-16","open":1426.2,"high":1428.78,"low":1415,"close":1422,"volume":2396367,"amount":3403139194.19,"source":"ifind"}
+[OK] SZ000651：影子取数 rawId=2 cleanId=26 action=inserted；落池 inserted=13 skipped=0；幂等重跑 inserted=0 skipped=13；池行=13 溯源行=13
+     样例 SZ000651 {"date":"2025-12-15","open":40.91,"high":41.06,"low":40.83,"close":40.87,"volume":36005941,"amount":1475417477.72,"source":"ifind"}
+     样例 SZ000651 {"date":"2025-12-16","open":40.78,"high":40.91,"low":40.7,"close":40.85,"volume":25155336,"amount":1026692914.31,"source":"ifind"}
+[OK] SZ300750：影子取数 rawId=3 cleanId=39 action=inserted；落池 inserted=13 skipped=0；幂等重跑 inserted=0 skipped=13；池行=13 溯源行=13
+     样例 SZ300750 {"date":"2025-12-15","open":391.5,"high":394.97,"low":385.21,"close":385.5,"volume":18274993,"amount":7099251459.21,"source":"ifind"}
+     样例 SZ300750 {"date":"2025-12-16","open":386,"high":389.08,"low":378.03,"close":378.41,"volume":19121676,"amount":7292054834.58,"source":"ifind"}
+
+-- 池表汇总 --
+ifind_pool_kline_day 总行数=39（source 分布：[{"source":"ifind","n":39}]）；ifind_pool_provenance 溯源行=39
+
+-- 行级溯源抽查（池行 → raw/clean/registry 全链 JOIN） --
+  {"code":"SH600519","date":"2025-12-15","close":1426,"request_id":"2b24efcee3e64b87bb66a9e38780e7ab","adapter_version":"v1-api-stock","raw_id":1,"clean_id":13,"provider":"ifind","domain":"daily-kline"}
+  {"code":"SH600519","date":"2025-12-16","close":1422,"request_id":"2b24efcee3e64b87bb66a9e38780e7ab","adapter_version":"v1-api-stock","raw_id":1,"clean_id":13,"provider":"ifind","domain":"daily-kline"}
+
+-- ETF 红线对照（SH510300：影子取数可行，落池必须拒绝） --
+[注] SH510300 影子取数失败：IFIND_CLI_CRASH: CLI 退出码 2 且无 JSON 信封（stderr 前 200 字：{"ok":false,"command":"market","error":{"code":"FUYAO_1002","category":"validation","message":"Unknown thscode: 510300.SH","hint":"Check the command schema and correct the supplied parameters.","retry）（ETF 红线=不落池不变）
+ETF 池行数=0（必须为 0）
+kline_day 行数=0（本测试库从未写入 kline_day——池与既有表物理隔离）
+
+-- 生产三件 post（只读 shasum；与 pre 逐字一致=零生产写入） --
+eca026dfb43bd0cfea9d6260acf433028c2347eb444556623ba2a1ac7045c5a2  /Users/minkey/智能体工作空间/orca-Lianghua/data/dashboard.db
+[OK] 生产 main SHA pre/post 逐字一致
+
+测试库已清理（/tmp/oacp-501/c6969828/run-tCV1Kz/hithink-q2-demo-JlqDfb/ifind-pool-demo.db）；本日志=真实取数落库证据。

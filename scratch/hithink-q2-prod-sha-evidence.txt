@@ -1,0 +1,24 @@
+期2（hithink-source-1a · item 64 期2 数据池）生产三件 SHA 前后对照（worker 会话 2026-12-28 15:28 开工 / 收工）
+=================================================================
+pre（开工时记录，只读 shasum，未打开/未写生产库；存于 /tmp/pre-qi2-sha.txt）：
+- main: sha256=eca026dfb43bd0cfea9d6260acf433028c2347eb444556623ba2a1ac7045c5a2（mtime 14:44，早于开工 15:28）
+- WAL:  sha256=e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855（空文件 e3b0c442… 为 SHA-256 空串值；mtime 14:44）
+- SHM:  sha256=fd4c9fda9cd3f9ae7c962b0ddf37232294d55580e1aa165aa06129b8549389eb
+
+post（收工时记录）：
+eca026dfb43bd0cfea9d6260acf433028c2347eb444556623ba2a1ac7045c5a2  dashboard.db
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  dashboard.db-wal
+fd4c9fda9cd3f9ae7c962b0ddf37232294d55580e1aa165aa06129b8549389eb  dashboard.db-shm
+
+diff pre→post：三件逐字零变化（main/WAL/SHM 前后一致）。
+=================================================================
+期2 零生产写入证据：
+- 全部单测 hermetic（os.tmpdir() 文件库/:memory:）；池写入器自带生产路径拒绝
+  （IFIND_POOL_PROD_PATH_REJECTED：字面+realpath+文件名族 dashboard.db/-wal/-shm 全拒）；
+- 真实取数落池演示（scripts/demo-hithink-q2-pool.ts）用 os.tmpdir() 隔离目录显式建库
+  ifind-pool-demo.db，只读 shasum 采生产三件 SHA（pre/post 各一次），未打开生产库；
+- 影子取数证据链落测试库，池写入器只收显式测试库路径；kline_day 零写入（演示库
+  kline_day 行数=0）；ETF 落池被写入器拒绝（IFIND_POOL_ETF_FORBIDDEN——单测锁定；
+  演示中 SH510300 影子取数本身在 CLI 层返回 Unknown thscode 亦未落任何池行）；
+- 本会话从未对生产三件执行写操作；无定时任务；默认主源零改动。
+=================================================================

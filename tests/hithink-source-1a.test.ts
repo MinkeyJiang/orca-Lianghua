@@ -2,7 +2,7 @@
  * 期1A · hithink-source-1a · v19 迁移（ifind 来源登记三行）—— 测试
  * ================================
  * 任务条款 3：迁移与契约测试全 hermetic（:memory: / os.tmpdir()），不触碰生产库。
- * - 从空库（v0）与 v18 存量库均可应用（user_version 0→20 / 18→20）；
+ * - 从空库（v0）与 v18 存量库均可应用（user_version 0→21 / 18→21；期2 起 TARGET=v21）；
  * - 三行精确存在：provider=ifind / upstream_family=ifind / domain=quote、daily-kline(stock) /
  *   daily-kline(etf)，entitlement_status=unknown / purpose=explore / status=active；
  * - 字段符合口径：adapter_version 前缀 v1-api 且三行各不同；region=CN /
@@ -91,9 +91,9 @@ test("v19 迁移：空库（v0）可应用——user_version 0→19，三行 ifi
   const d = new Database(":memory:");
   d.pragma("foreign_keys = ON");
   try {
-    assert.equal(TARGET_SCHEMA_VERSION, 20, "期1A：TARGET 18→19（登记）；收口 v20：成交额口径修正（万元→元）；版本只增不减");
+    assert.equal(TARGET_SCHEMA_VERSION, 21, "期1A：TARGET 18→19（登记）；收口 v20：成交额口径修正（万元→元）；期2 v21：ifind 池两表；版本只增不减");
     runMigrations(d);
-    assert.equal(Number(d.pragma("user_version", { simple: true })), 20);
+    assert.equal(Number(d.pragma("user_version", { simple: true })), 21);
 
     const rows = ifindV1ApiRows(d);
     assert.equal(rows.length, 3, "恰好三行 v1-api ifind 登记（quote / daily-kline stock / daily-kline etf）");
@@ -258,7 +258,7 @@ test("v19 迁移：幂等——重复 runMigrations 不重复插入；崩溃重�
     again.pragma("user_version = 18");
     runMigrations(again);
     assert.equal(ifindV1ApiRows(again).length, 3, "崩溃重试不重复插入（NOT EXISTS 守卫）");
-    assert.equal(Number(again.pragma("user_version", { simple: true })), 20);
+    assert.equal(Number(again.pragma("user_version", { simple: true })), 21);
     again.close();
   } finally {
     removeTempDb(t);
@@ -275,18 +275,18 @@ test("v19 迁移：不修改既有表 DDL——v1..v18 对象 schema 摘要 v19 
     const d = openDbFile(t.file);
     runMigrations(d, { targetVersion: 18 });
     // v18 全量对象（表/索引/触发器）快照
-    const dump = () =>
-      (d.prepare(`SELECT type,name,sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY type,name`).all() as {
+    const dump = (excludePool: boolean) =>
+      (d.prepare(`SELECT type,name,sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'${excludePool ? " AND name NOT LIKE '%ifind_pool%'" : ""} ORDER BY type,name`).all() as {
         type: string;
         name: string;
         sql: string;
       }[])
         .map((r) => JSON.stringify(r))
         .join("\n");
-    const before = dump();
+    const before = dump(false);
     runMigrations(d);
-    const after = dump();
-    assert.equal(after, before, "v19 只插数据不改 DDL：v1..v18 全部对象 schema 零改动");
+    const after = dump(true); // 期2 v21 新增 ifind 池两表及其索引——既有对象面排除后比对
+    assert.equal(after, before, "v19 只插数据不改 DDL：v1..v18 全部对象 schema 零改动（期2 v21 新增池表除外）");
     d.close();
   } finally {
     removeTempDb(t);
@@ -377,7 +377,7 @@ test("v20 迁移：daily-kline 两行 amount 万元→元 + notes 注明 0.2.12 
   d.pragma("foreign_keys = ON");
   try {
     runMigrations(d);
-    assert.equal(Number(d.pragma("user_version", { simple: true })), 20, "TARGET=v20");
+    assert.equal(Number(d.pragma("user_version", { simple: true })), 21, "TARGET=v21（期2 池两表追加后）");
     // daily-kline 两行：amount=元 + notes 注明实测
     for (const av of ["v1-api-stock", "v1-api-etf"]) {
       const row = d

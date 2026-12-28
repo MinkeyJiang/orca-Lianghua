@@ -14,7 +14,7 @@ import type Database from "better-sqlite3";
  */
 
 /** 当前 schema 目标版本（新增迁移时递增，并在 MIGRATIONS 追加对应步骤） */
-export const TARGET_SCHEMA_VERSION = 20;
+export const TARGET_SCHEMA_VERSION = 21;
 
 type MigrationStep = {
   version: number;
@@ -1561,8 +1561,59 @@ const v20: MigrationStep = {
   },
 };
 
+/**
+ * v21：期2——ifind 专用数据池两表（隔离测试环境写入；不碰 kline_day/既有表）。
+ * - ifind_pool_kline_day：专用池表（独立于 kline_day，无外键无关联）；行内 source='ifind'
+ *   来源标注；PRIMARY KEY (code, date) 是「只插缺失日期」的存储键（同日重复 INSERT OR
+ *   IGNORE 由写入器前置 Set 过滤 + PK 双保险）；CHECK 约束锁定 source 恒 ifind。
+ * - ifind_pool_provenance：行级溯源映射表（池行 → raw_revision/clean_revision/
+ *   source_registry 五元组 + request_id/adapter_version/ingested_at 冗余列便于审计）。
+ * - 既有表 DDL 零改动（纯新增两表）；旧行零迁移（全新空表）。
+ * - 事务：本步骤由 runMigrations 统一包在事务内，最后推进 user_version 20→21。
+ */
+const v21: MigrationStep = {
+  version: 21,
+  name: "hithink-ifind-pool-tables-v21",
+  up: (d) => {
+    d.exec(`
+      -- ifind 专用数据池：期2（隔离测试环境；不写 kline_day、不接主源；
+      -- 写入器 ifindPoolWriter 只接收明确传入的测试库路径，拒绝生产库路径）
+      CREATE TABLE IF NOT EXISTS ifind_pool_kline_day (
+        id         INTEGER PRIMARY KEY AUTOINCREMENT,
+        code       TEXT    NOT NULL,
+        date       TEXT    NOT NULL,
+        open       REAL    NOT NULL,
+        high       REAL    NOT NULL,
+        low        REAL    NOT NULL,
+        close      REAL    NOT NULL,
+        volume     REAL,
+        amount     REAL,
+        source     TEXT    NOT NULL DEFAULT 'ifind' CHECK (source = 'ifind'),
+        ingested_at TEXT   NOT NULL,
+        UNIQUE (code, date)
+      );
+      CREATE INDEX IF NOT EXISTS idx_ifind_pool_kline_date ON ifind_pool_kline_day (code, date DESC);
+
+      -- 行级溯源映射：池行 → 证据链三表（raw_revision/clean_revision/source_registry）
+      CREATE TABLE IF NOT EXISTS ifind_pool_provenance (
+        id                 INTEGER PRIMARY KEY AUTOINCREMENT,
+        pool_kline_id      INTEGER NOT NULL REFERENCES ifind_pool_kline_day(id),
+        source_registry_id INTEGER NOT NULL REFERENCES source_registry(id),
+        raw_revision_id    INTEGER NOT NULL REFERENCES raw_revision(id),
+        clean_revision_id  INTEGER NOT NULL REFERENCES clean_revision(id),
+        request_id         TEXT,
+        adapter_version    TEXT    NOT NULL,
+        ingested_at        TEXT    NOT NULL,
+        UNIQUE (pool_kline_id)
+      );
+      CREATE INDEX IF NOT EXISTS idx_ifind_pool_prov_raw ON ifind_pool_provenance (raw_revision_id);
+      CREATE INDEX IF NOT EXISTS idx_ifind_pool_prov_clean ON ifind_pool_provenance (clean_revision_id);
+    `);
+  },
+};
+
 /** 按版本号升序排列的迁移步骤 */
-const MIGRATIONS: MigrationStep[] = [v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17, v18, v19, v20];
+const MIGRATIONS: MigrationStep[] = [v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17, v18, v19, v20, v21];
 
 /**
  * 执行迁移：从 user_version 逐级推进到 TARGET_SCHEMA_VERSION。

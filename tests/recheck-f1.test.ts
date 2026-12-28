@@ -110,7 +110,7 @@ function baseInput(db: Db, o: Partial<ExecutionInput>): ExecutionInput {
 test("F1-R1 fresh：run.data_source 直写 preloaded 现状 CHECK 拒（修复后可写）", () => {
   const d = freshMigratedDb();
   try {
-    assert.equal(TARGET_SCHEMA_VERSION, 20, "F1：TARGET=18（v18=run provenance 放宽）——期1A 起 v19（ifind 登记）+v20（口径修正）；版本只增不减");
+    assert.equal(TARGET_SCHEMA_VERSION, 21, "F1：TARGET=18（v18=run provenance 放宽）——期1A 起 v19（ifind 登记）+v20（口径修正），期2 起 v21（ifind 池两表）；版本只增不减");
     // 未知枚举仍拒（两条路径都成立）
     assert.throws(
       () =>
