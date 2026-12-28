@@ -126,8 +126,9 @@ function badDbPath(p: string): IfindPoolWriteResult {
  * 池写入：把 ifindShadowFetch 产出的 clean_revision 标准行落专用池表（只插缺失日期）。
  * 输入 = 一次影子取数的 clean 载荷（rows[].std）+ 证据链 id 三元组；
  * 调用方（测试/演示脚本）负责先 ifindShadowFetch（影子证据链），再调本写入器落池。
- * 守卫失败（路径/表/ETF/无效行）返回错误信封（不抛出）；路径白名单违规同时抛
- * IFIND_POOL_BAD_DB_PATH 供静态面感知（本实现统一走信封，见 assertTestFilePath 实现）。
+ * 事务语义（全有或全无）：任一行校验失败 → 事务整体回滚（零插入零部分提交），
+ * 外层 catch 转错误信封（IFIND_POOL_INVALID_ROW）——批次含无效行时合法行也不得部分入池。
+ * 守卫失败（路径/表/ETF/无效行）返回错误信封（不抛出）。
  */
 export function ifindPoolWrite(
   input: {
@@ -170,7 +171,7 @@ export function ifindPoolWrite(
       return { ok: false, errorCode: "IFIND_POOL_TABLE_MISSING", reason: "ifind_pool_kline_day 不存在——请先 runMigrations（v21 建池表）" };
     }
 
-    // ---- 幂等 + 只插缺失日期（单事务；INSERT 无 UPDATE 无 UPSERT） ----
+    // ---- 幂等 + 只插缺失日期（单事务；INSERT 无 UPDATE 无 UPSERT；全有或全无） ----
     const tx = deps.db.transaction((): IfindPoolWriteResult => {
       const existing = new Set(
         (deps.db.prepare(`SELECT date FROM ifind_pool_kline_day WHERE code = ?`).all(input.instrumentId) as { date: string }[]).map((r) => r.date),
@@ -196,7 +197,12 @@ export function ifindPoolWrite(
         }
         if ((std.volume ?? 0) < 0 || (std.turnover ?? 0) < 0) problems.push("量额负值");
         if (problems.length) {
-          return { ok: false, errorCode: "IFIND_POOL_INVALID_ROW", reason: `行 ${date} 校验失败：${problems.join("; ")}（隔离/无效行不入池）` };
+          // D-期2 修复：校验失败必须 throw 触发事务整体回滚（better-sqlite3 事务函数内
+          // return 会按正常返回提交——已插入的合法行会被部分提交、后续合法行被静默丢弃，
+          // 与「全有或全无」契约矛盾）。throw 后由外层 catch 转错误信封。
+          const err = new Error(`行 ${date} 校验失败：${problems.join("; ")}（隔离/无效行不入池；整批回滚零插入）`);
+          (err as Error & { poolInvalid?: boolean }).poolInvalid = true;
+          throw err;
         }
         if (existing.has(date)) {
           skipped++;
@@ -221,7 +227,10 @@ export function ifindPoolWrite(
     });
     return tx();
   } catch (e) {
-    const err = e as { code?: string; message?: string };
+    const err = e as { code?: string; message?: string; poolInvalid?: boolean };
+    if (err.poolInvalid) {
+      return { ok: false, errorCode: "IFIND_POOL_INVALID_ROW", reason: err.message ?? "行校验失败（整批回滚零插入）" };
+    }
     return { ok: false, errorCode: err.code ?? "IFIND_POOL_WRITE_FAILED", reason: err.message ?? "池写入失败" };
   }
 }

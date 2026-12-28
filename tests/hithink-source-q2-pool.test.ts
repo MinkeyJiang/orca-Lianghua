@@ -426,6 +426,50 @@ describe("池写入（来源标注 + 行级溯源 + 幂等）", () => {
       cleanupTemp(t);
     }
   });
+
+  // D-期2 回归锁：批次含无效行时事务必须整体回滚——better-sqlite3 事务函数内 return
+  // 会按正常返回提交（部分提交漏洞：已插入的合法行被提交、后续合法行被静默丢弃）。
+  // 修复后校验失败 throw → 事务回滚 → 外层 catch 转错误信封；[合法,无效,合法] 必须零插入零跳过。
+  test("D-期2 回归：[合法, 无效, 合法] 批次必须零插入零跳过（事务整体回滚，不出现部分提交）", async () => {
+    const t = makeTempDbFile("hithink-q2-rollback-");
+    try {
+      const d = openTestDb(t.file);
+      const { fetch, rows: cleanRows } = await shadowFetchOnce(d);
+      const reg = d.prepare(`SELECT id, adapter_version FROM source_registry WHERE provider = 'ifind' AND adapter_version = 'v1-api-stock'`).get() as { id: number; adapter_version: string };
+      // 用真实 clean 行改中间行制造无效（close=null），前后两行保持合法——[合法,无效,合法]
+      const rows = cleanRows.map((r, i) => (i === 1 ? { ...r, std: { ...r.std, close: null } } : r));
+      const result = ifindPoolWrite(
+        {
+          assetClass: "stock", instrumentId: "SH600519", sourceId: reg.id, rawRevisionId: fetch.rawRevisionId!, cleanRevisionId: fetch.cleanRevisionId!,
+          requestId: "req-pool-001", adapterVersion: reg.adapter_version, rows,
+        },
+        poolDeps(d, t.file),
+      );
+      assert.equal(result.ok, false, "含无效行批次应拒绝");
+      assert.equal(result.errorCode, "IFIND_POOL_INVALID_ROW");
+      assert.match(result.reason ?? "", /12-23/, "错误信封应指明无效行日期");
+      // 核心断言：零插入零跳过（12-22 合法行不得部分提交；12-24 不得被静默写入）
+      assert.equal(poolCount(d), 0, "整批回滚：合法行（前/后）均零入池——零部分提交");
+      assert.equal((d.prepare(`SELECT COUNT(*) AS n FROM ifind_pool_kline_day WHERE date = '2025-12-22'`).get() as { n: number }).n, 0, "排在无效行前的合法行不得部分提交");
+      assert.equal((d.prepare(`SELECT COUNT(*) AS n FROM ifind_pool_kline_day WHERE date = '2025-12-24'`).get() as { n: number }).n, 0, "排在无效行后的合法行不得静默写入");
+      assert.equal((d.prepare(`SELECT COUNT(*) AS n FROM ifind_pool_provenance`).get() as { n: number }).n, 0, "溯源表零行（回滚含溯源写入）");
+
+      // 修复同一批（去掉无效行）后正常落池：回滚不留半态，不阻塞后续合法批次
+      const retry = ifindPoolWrite(
+        {
+          assetClass: "stock", instrumentId: "SH600519", sourceId: reg.id, rawRevisionId: fetch.rawRevisionId!, cleanRevisionId: fetch.cleanRevisionId!,
+          requestId: "req-pool-001", adapterVersion: reg.adapter_version,
+          rows: rows.filter((_, i) => i !== 1),
+        },
+        poolDeps(d, t.file),
+      );
+      assert.ok(retry.ok && retry.insertedCount === 2, `回滚后合法批次应正常写入：${retry.errorCode ?? ""} ${retry.reason ?? ""}`);
+      assert.equal(poolCount(d), 2);
+      d.close();
+    } finally {
+      cleanupTemp(t);
+    }
+  });
 });
 
 // ---------------------------------------------------------------------------

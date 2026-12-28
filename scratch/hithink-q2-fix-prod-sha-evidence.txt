@@ -1,0 +1,20 @@
+D-期2 修复（ifindPoolWrite 事务部分提交 · item 64）生产三件 SHA 前后对照（worker 会话 2026-12-28 15:41 开工 / 收工）
+=================================================================
+pre（开工时记录，只读 shasum，未打开/未写生产库；存于 /tmp/pre-fix-sha.txt）：
+- main: sha256=eca026dfb43bd0cfea9d6260acf433028c2347eb444556623ba2a1ac7045c5a2
+- WAL:  sha256=e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855（空文件 e3b0c442… 为 SHA-256 空串值）
+- SHM:  sha256=fd4c9fda9cd3f9ae7c962b0ddf37232294d55580e1aa165aa06129b8549389eb
+
+post（收工时记录）：
+eca026dfb43bd0cfea9d6260acf433028c2347eb444556623ba2a1ac7045c5a2  dashboard.db
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  dashboard.db-wal
+fd4c9fda9cd3f9ae7c962b0ddf37232294d55580e1aa165aa06129b8549389eb  dashboard.db-shm
+
+diff pre→post：三件逐字零变化（main/WAL/SHM 前后一致）。
+=================================================================
+本修复零生产写入证据：
+- 改动面仅 src/server/hithink/ifindPoolWriter.ts（事务内 return→throw）+
+  tests/hithink-source-q2-pool.test.ts（回归测试）；测试全 hermetic（tmpdir 文件库）；
+- 池写入器测试库路径守卫/生产路径拒绝语义不变；生产库本会话未被打开未被写入；
+- 诊断脚本（验证旧式事务内 return 确实部分提交）用 /tmp 一次性库，已删除。
+=================================================================
