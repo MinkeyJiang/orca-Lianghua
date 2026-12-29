@@ -521,9 +521,10 @@ test("anomaly：getAnomalyThresholds 表缺席时回退默认且不抛（DROP �
   closeDb();
 });
 
-// ---------- 小修 c：spot 超时收紧到 2s ----------
+// ---------- 小修 c：spot 超时收紧到 2s（已被方案2取代，回归锁随行更新） ----------
 
-test("risk：SPOT_TIMEOUT_MS 收紧到 2s（503+reason 行为不变）", () => {
-  assert.ok(SPOT_TIMEOUT_MS <= 2000);
-  assert.equal(SPOT_TIMEOUT_MS, 2000);
+test("risk：SPOT_TIMEOUT_MS 对齐登记预算 25s（方案2，备用链首拉 11-20s 不再超预算熔断）", () => {
+  assert.ok(SPOT_TIMEOUT_MS <= 25_000);
+  assert.ok(SPOT_TIMEOUT_MS >= 20_000); // 必须覆盖腾讯备用链首拉实测上限 ~20s
+  assert.equal(SPOT_TIMEOUT_MS, 25_000);
 });

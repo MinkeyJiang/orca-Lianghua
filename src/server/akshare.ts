@@ -48,12 +48,14 @@ export type FetchFactor = (
 const DEFAULT_BASE_URL = "http://127.0.0.1:3460";
 const DEFAULT_TIMEOUT_MS = 4000;
 /**
- * spot（全市场快照）专用超时（批3a 小修 c）：4s 收紧到 2s 内，
- * 降级更快显出提示；503 + reason 行为不变。
- * 上游断连实测约 11.5s 才返回 503，4s 内也打不完 —— 2s 超时后 Node 侧
- * 立即走降级分支（ok:false + reason），页面提示不再长时间卡「加载中」。
+ * spot（全市场快照）专用超时（board-fe-2 后置修复，方案2，老板拍板）：
+ * 东财 clist 反爬后侧车自动切腾讯备用链逐批拉取，全市场首拉实测 11-20s
+ * （冷启或缓存过期后）；2s 预算必超时 → 网关三连败 → 熕断 60s 死循环。
+ * 放宽到 25s 与网关登记预算（source_registry budget_ms=25000）及侧车
+ * AK_TIMEOUT=25s 对齐（E09 口径：Node 等待上限 ≥ 侧车处理时间）；
+ * 热缓存时侧车响应 <1s，页面仍即时返回。503+reason 降级行为不变。
  */
-export const SPOT_TIMEOUT_MS = 2000;
+export const SPOT_TIMEOUT_MS = 25_000;
 
 export function akshareBaseUrl(): string {
   const raw = process.env.AKSHARE_BASE_URL?.trim();
