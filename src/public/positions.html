@@ -1,0 +1,389 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>持仓 · 股票看板</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>💼</text></svg>" />
+  <script>
+    // 主题防闪白：读 localStorage 直接设 data-theme（首帧即目标主题）；token 契约见 src/public/theme.js
+    (function () {
+      try {
+        var t = localStorage.getItem("rt-theme");
+        if (t === "dark" || t === "contrast") document.documentElement.setAttribute("data-theme", t);
+      } catch (e) {}
+    })();
+  </script>
+  <link rel="stylesheet" href="/tokens.css" />
+  <style>
+    /* ============================================================
+       持仓页（board-fe-3 任务 A）
+       - 色彩/间距/圆角/阴影/字体 全量走 tokens.css（三主题），零页内硬编码色值
+       - 与全站同口径：红涨绿跌（--up/--down，语义三主题锁死不得反转）
+       - 错误/空态/降级横幅：全站统一 .state-banner / .empty-hint 样式
+       ============================================================ */
+    * { box-sizing: border-box; }
+    body { font-size: 13px; line-height: 1.45; }
+
+    header.topbar {
+      position: sticky; top: 0; z-index: 100;
+      background: var(--topbar-bg); backdrop-filter: blur(10px);
+      border-bottom: 1px solid var(--border);
+      padding: 12px 20px;
+      display: flex; align-items: center; gap: 16px; flex-wrap: wrap;
+    }
+    .topbar h1 { font-size: 18px; margin: 0; letter-spacing: 1px; }
+    .topbar .subtitle { color: var(--text-muted); font-size: 12px; }
+    .spacer { flex: 1; }
+    #pos-status { color: var(--text-muted); font-size: 12px; }
+
+    nav.page-nav { display: flex; gap: 2px; flex-wrap: wrap; }
+    nav.page-nav a {
+      padding: 5px 12px; border-radius: 6px; font-size: 13px; font-weight: 500;
+      color: var(--text-muted); text-decoration: none;
+    }
+    nav.page-nav a:hover { background: var(--control-hover); color: var(--text); }
+    nav.page-nav a.active { background: var(--active-nav-bg); color: var(--on-accent); }
+
+    button {
+      background: var(--control-bg); color: var(--text);
+      border: 1px solid var(--control-border); border-radius: var(--radius-s);
+      padding: 6px 14px; cursor: pointer; font-size: 13px;
+    }
+    button:hover { background: var(--control-hover); border-color: var(--text-muted); }
+    button:disabled { opacity: .5; cursor: not-allowed; }
+    button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+    button.primary:hover { filter: brightness(1.12); }
+
+    .container { max-width: 1280px; margin: 0 auto; padding: 0 20px 40px; }
+
+    .card {
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: var(--radius-m); padding: var(--space-4); margin-top: var(--space-4);
+      box-shadow: var(--shadow-1);
+    }
+    .card h2 { font-size: 15px; margin: 0 0 12px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .card h2 .hint { font-weight: normal; font-size: 12px; color: var(--text-muted); }
+
+    /* 汇总卡 */
+    #pos-summary { display: flex; gap: 24px; flex-wrap: wrap; align-items: baseline; }
+    .sum-item .label { color: var(--text-muted); font-size: 12px; }
+    .sum-item .value { font-size: var(--fs-4); font-weight: 700; font-variant-numeric: tabular-nums; }
+    .sum-item .value.muted { color: var(--text-muted); }
+
+    table { width: 100%; border-collapse: collapse; }
+    th, td { padding: 8px 10px; text-align: right; border-bottom: 1px solid var(--border); white-space: nowrap; }
+    th { color: var(--text-muted); font-weight: 500; font-size: 12px; }
+    th:first-child, td:first-child, th:nth-child(2), td:nth-child(2), th:nth-child(3), td:nth-child(3), th:nth-child(4), td:nth-child(4) { text-align: left; }
+    tbody tr:hover { background: var(--surface-2); }
+    td.num { font-variant-numeric: tabular-nums; }
+    .up { color: var(--up); } .down { color: var(--down); } .flat { color: var(--text-muted); } .muted { color: var(--text-muted); }
+    .empty-hint { color: var(--text-muted); padding: 18px 6px; text-align: center; }
+    .spin { display: inline-block; animation: spin 1s linear infinite; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    /* 占比条（与 index 权重条同语义：底为 surface-2，填充走 --accent） */
+    .pct-cell { position: relative; min-width: 92px; }
+    .pct-bar { position: absolute; right: 0; top: 0; bottom: 0; opacity: .15; }
+
+    /* 行业分布行（与 workspace sig-row 同布局） */
+    .ind-row { display: flex; align-items: baseline; gap: 10px; padding: 5px 2px; border-bottom: 1px solid var(--border-soft); flex-wrap: wrap; }
+    .ind-row:last-child { border-bottom: none; }
+    .ind-name { min-width: 130px; }
+    .ind-name.muted { color: var(--text-muted); }
+    .ind-count { color: var(--text-muted); font-size: 12px; }
+    .ind-w { min-width: 80px; text-align: right; font-variant-numeric: tabular-nums; }
+    .ind-bar-wrap { flex: 1; background: var(--surface-2); border-radius: 4px; height: 10px; min-width: 80px; }
+    .ind-bar { border-radius: 4px; height: 10px; background: var(--accent); }
+    .ind-bar.muted { background: var(--text-muted); }
+
+    /* 全站统一状态横幅（board-fe-3 §3-⑤：六页同款——warn 降级 / danger 错误） */
+    .state-banner {
+      border: 1px solid var(--warn); background: var(--warn-dim);
+      color: var(--warn);
+      border-radius: var(--radius-m); padding: var(--space-4); margin-top: 8px;
+      text-align: center; font-size: 13px;
+    }
+    .state-banner .banner-reason { color: var(--text-muted); font-size: 12px; margin-top: 6px; word-break: break-all; }
+    .state-banner.banner-error { border-color: var(--danger); background: var(--up-dim); color: var(--danger); }
+    .banner-actions { margin-top: 10px; }
+
+    .footnote { color: var(--text-muted); font-size: 12px; margin-top: 10px; }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <h1>💼 持仓</h1>
+    <span class="subtitle">持仓 · 市值盈亏 · 行业分布（缺价不虚构，降级如实）</span>
+    <span class="spacer"></span>
+    <nav class="page-nav" aria-label="页面导航">
+      <a href="/">首页</a>
+      <a href="/market.html">热力盯盘</a>
+      <a href="/signals.html">信号</a>
+      <a href="/recommend.html">推荐</a>
+      <a class="active" href="/positions.html" aria-current="page">持仓</a>
+      <a href="/strategy.html">策略</a>
+      <a href="/workspace.html">工作台</a>
+    </nav>
+    <button id="theme-toggle" data-theme-toggle title="切换主题（浅色 → 深色 → 高对比循环）">☀ 浅色</button>
+    <span id="pos-status"><span class="dot" id="status-dot" style="display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--down);margin-right:6px;vertical-align:middle"></span><span id="status-text">就绪</span></span>
+    <button id="btn-refresh" title="立即刷新（请求 in-flight 时防抖不叠加）">⟳ 手动刷新</button>
+  </header>
+
+  <div class="container">
+    <!-- 全站统一降级/错误横幅（非 200 或 degraded=true；hidden=正常态） -->
+    <div class="state-banner" id="pos-banner" hidden>
+      <div id="banner-title">数据源暂不可用（降级重试中，不做假数据）</div>
+      <div class="banner-reason" id="banner-reason"></div>
+      <div class="banner-actions"><button id="btn-retry" title="立即重试">⟳ 重试</button></div>
+    </div>
+
+    <!-- 汇总卡：总市值 / 总盈亏 / 持仓只数（缺价不虚构：全量未知显「未知」） -->
+    <section class="card" id="summary-card">
+      <div id="pos-summary">
+        <div class="sum-item"><div class="label">总市值</div><div class="value" id="sum-mv">--</div></div>
+        <div class="sum-item"><div class="label">总盈亏</div><div class="value" id="sum-pnl">--</div></div>
+        <div class="sum-item"><div class="label">总盈亏率</div><div class="value" id="sum-pnl-pct">--</div></div>
+        <div class="sum-item"><div class="label">持仓只数</div><div class="value" id="sum-count">--</div></div>
+      </div>
+      <div class="footnote" id="pos-meta"></div>
+    </section>
+
+    <!-- 持仓列表：股市|代码（market-code.js 统一拆分）· 现价 · 市值 · 盈亏 · 占比 -->
+    <section class="card" id="positions-card">
+      <h2>持仓列表 <span class="hint" id="positions-hint">加载中…</span></h2>
+      <div style="overflow-x:auto">
+        <table class="positions-table">
+          <thead>
+            <tr>
+              <th>股市</th><th>代码</th><th>名称</th><th>数量</th><th>成本价</th><th>现价</th>
+              <th>市值</th><th>盈亏</th><th>盈亏率</th><th>占比</th><th>来源</th>
+            </tr>
+          </thead>
+          <tbody id="positions-tbody">
+            <tr><td colspan="11" class="empty-hint"><span class="spin">⟳</span> 加载中…</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- 行业分布：industry=null 是空态不是错误（ETF/北交所无申万行业属正确语义） -->
+    <section class="card" id="industry-card">
+      <h2>行业分布 <span class="hint" id="industry-meta"></span></h2>
+      <div id="industry-body">
+        <div class="empty-hint"><span class="spin">⟳</span> 加载中…</div>
+      </div>
+    </section>
+  </div>
+
+  <script type="module">
+    "use strict";
+    import { register } from "/refresh.js";
+    import { initTheme } from "/theme.js";
+    import { splitCodeDisplay } from "/market-code.js";
+
+    initTheme();
+
+    const $ = (sel) => document.querySelector(sel);
+
+    const state = { positions: [], summary: null, degraded: false };
+
+    function esc(s) {
+      return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+    }
+    function fmt(n, digits = 2) {
+      if (n == null || Number.isNaN(Number(n))) return "--";
+      return Number(n).toLocaleString("zh-CN", { minimumFractionDigits: digits, maximumFractionDigits: digits });
+    }
+    function fmtPctValue(p) {
+      if (p == null || Number.isNaN(Number(p))) return "--";
+      const v = Number(p);
+      return `${v > 0 ? "+" : ""}${v.toFixed(2)}%`;
+    }
+    function cls(v) {
+      const n = Number(v);
+      if (!Number.isFinite(n) || n === 0) return "flat";
+      return n > 0 ? "up" : "down";
+    }
+
+    // ---- 全站统一横幅：非 200 / degraded → warn 横幅 + reason 原文；不虚构数据 ----
+    function showBanner(reason, isError) {
+      const b = $("#pos-banner");
+      b.hidden = false;
+      b.classList.toggle("banner-error", !!isError);
+      $("#banner-title").textContent = isError
+        ? "持仓加载失败"
+        : "数据源暂不可用（降级重试中，不做假数据）";
+      $("#banner-reason").textContent = reason ? String(reason).slice(0, 200) : "";
+    }
+    function hideBanner() {
+      $("#pos-banner").hidden = true;
+    }
+
+    function setStatus(text, loading) {
+      $("#status-text").textContent = text;
+      const dot = $("#status-dot");
+      if (dot) dot.style.background = loading ? "var(--warn)" : "var(--down)";
+    }
+
+    function renderPositions() {
+      const tbody = $("#positions-tbody");
+      if (state.positions.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="11" class="empty-hint">暂无持仓，请在首页「＋ 添加持仓」录入</td></tr>`;
+        $("#positions-hint").textContent = "";
+        return;
+      }
+      tbody.innerHTML = state.positions
+        .map((p) => {
+          const q = p.quote || null;
+          const d = splitCodeDisplay(p.code); // 全站统一拆「股市 | 代码」（PM 口径①）
+          const name = (q && q.name && q.name !== "---" ? q.name : p.name) || "—";
+          const buyDate = "";
+          const source = q && q.source ? esc(q.source) : "—";
+          const weightBar =
+            p.weightPercent != null
+              ? `<div class="pct-bar" style="width:${Math.min(p.weightPercent * 2, 100)}%;background:var(--accent)"></div>`
+              : "";
+          return `<tr data-id="${p.id}">
+          <td>${esc(d.marketLabel)}</td>
+          <td>${esc(d.code)}</td>
+          <td>${esc(name)}</td>
+          <td class="num">${fmt(p.quantity, p.quantity % 1 === 0 ? 0 : 3)}</td>
+          <td class="num">${fmt(p.costPrice)}</td>
+          <td class="num">${q ? fmt(q.now) : "—"}</td>
+          <td class="num">${p.marketValue != null ? fmt(p.marketValue) : "—"}</td>
+          <td class="num ${cls(p.pnl)}">${p.pnl != null ? fmt(p.pnl) : "—"}</td>
+          <td class="num ${cls(p.pnlPercent)}">${p.pnlPercent != null ? fmtPctValue(p.pnlPercent) : "—"}</td>
+          <td class="num pct-cell">${p.weightPercent != null ? p.weightPercent.toFixed(2) + "%" : "—"}${weightBar}</td>
+          <td class="muted">${source}</td>
+        </tr>`;
+        })
+        .join("");
+      $("#positions-hint").textContent = `${state.positions.length} 只`;
+    }
+
+    function renderSummary() {
+      const s = state.summary;
+      if (!s) {
+        $("#sum-mv").textContent = "--";
+        $("#sum-pnl").textContent = "--";
+        $("#sum-pnl-pct").textContent = "--";
+        $("#sum-count").textContent = "0";
+        $("#pos-meta").textContent = "";
+        return;
+      }
+      // T09（C09-1）口径：缺价不制造亏损——全量未知显「未知」，部分缺价披露缺价只数
+      const mvUnknown = s.totalMarketValue == null;
+      $("#sum-mv").textContent = mvUnknown ? "未知" : fmt(s.totalMarketValue);
+      $("#sum-mv").classList.toggle("muted", mvUnknown);
+      $("#sum-pnl").textContent = s.totalPnl == null ? "未知" : fmt(s.totalPnl);
+      $("#sum-pnl").classList.toggle("muted", s.totalPnl == null);
+      $("#sum-pnl").classList.remove("up", "down");
+      if (s.totalPnl != null) $("#sum-pnl").classList.add(cls(s.totalPnl));
+      $("#sum-pnl-pct").textContent = s.totalPnlPercent == null ? "未知" : fmtPctValue(s.totalPnlPercent);
+      $("#sum-pnl-pct").classList.toggle("muted", s.totalPnlPercent == null);
+      $("#sum-count").textContent = String(state.positions.length);
+      const miss = Array.isArray(s.missingQuoteCodes) ? s.missingQuoteCodes : [];
+      $("#pos-meta").textContent = miss.length
+        ? `缺价 ${miss.length} 只（${miss.join("、")}）——缺价行不计入总市值，不虚构盈亏`
+        : "";
+    }
+
+    function renderIndustry(data) {
+      const body = $("#industry-body");
+      const meta = $("#industry-meta");
+      const rows = Array.isArray(data && data.rows) ? data.rows : [];
+      if (data && data.note) meta.title = data.note;
+      if (rows.length === 0) {
+        // 空持仓 → 空态（非错误）
+        body.innerHTML = `<div class="empty-hint">暂无行业归属数据（ETF/北交所无申万行业，或行业源覆盖外）</div>`;
+        meta.textContent = "";
+        return;
+      }
+      // 有持仓但行业全部缺失（industry=null 桶）→ 空态语义，不是错误
+      const cov = data.coverage || { withIndustry: 0, total: 0 };
+      const named = rows.filter((r) => r.industry != null);
+      if (named.length === 0) {
+        body.innerHTML = `<div class="empty-hint">暂无行业归属数据（ETF/北交所无申万行业，或行业源覆盖外）</div>
+          <div class="footnote">行业覆盖 ${cov.withIndustry}/${cov.total}：当前持仓均在申万行业源覆盖外（ETF/港美股/北交所无行业归属，如实标注不虚构）。</div>`;
+        meta.textContent = `行业覆盖 ${cov.withIndustry}/${cov.total}`;
+        return;
+      }
+      meta.textContent = `行业覆盖 ${cov.withIndustry}/${cov.total}${cov.withIndustry < cov.total ? "（缺口含港股/美股无行业源，如实标注）" : ""}`;
+      const maxW = Math.max(...rows.map((r) => r.weightPercent), 0.01);
+      body.innerHTML = rows
+        .map((r) => {
+          const label = r.industry == null ? "未接入/未覆盖" : r.industry;
+          const barW = Math.min((r.weightPercent / maxW) * 100, 100);
+          const muted = r.industry == null ? "muted" : "";
+          return `<div class="ind-row">
+          <span class="ind-name ${muted}">${esc(label)}</span>
+          <span class="ind-count">${r.count} 只</span>
+          <span class="ind-w ${muted}">${r.weightPercent.toFixed(2)}%</span>
+          <span class="ind-bar-wrap"><div class="ind-bar ${muted}" style="width:${barW}%"></div></span>
+        </div>`;
+        })
+        .join("");
+    }
+
+    async function loadIndustry() {
+      try {
+        const res = await fetch("/api/v2/industry/breakdown");
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+        renderIndustry(data);
+      } catch (e) {
+        // 行业接口失败≠持仓失败：独立空态文案（不带红色错误语义），控制台留真
+        $("#industry-body").innerHTML = `<div class="empty-hint">暂无行业归属数据（ETF/北交所无申万行业，或行业源覆盖外）</div>
+          <div class="footnote">行业分布加载失败：${esc(e.message)}（接口降级时行业分布暂缺，不虚构）</div>`;
+      }
+    }
+
+    async function load({ soft = false } = {}) {
+      if (!soft) {
+        hideBanner();
+        setStatus("刷新行情中…", true);
+        $("#positions-tbody").innerHTML = `<tr><td colspan="11" class="empty-hint"><span class="spin">⟳</span> 加载中…</td></tr>`;
+      }
+      try {
+        const res = await fetch("/api/positions");
+        const body = await res.json().catch(() => null);
+        if (!res.ok) {
+          state.degraded = true;
+          showBanner(`HTTP ${res.status}${body && body.error ? `：${body.error}` : ""}`, true);
+          setStatus("刷新失败", false);
+          return { ok: false, degraded: true };
+        }
+        // 后端 200 且内含 degraded 信封（行情源降级）→ warn 横幅 + reason 原文
+        const degraded = !!(body && (body.degraded === true || (body.summary && body.summary.missingReason)));
+        state.degraded = degraded;
+        state.positions = Array.isArray(body && body.positions) ? body.positions : [];
+        state.summary = (body && body.summary) || null;
+        renderPositions();
+        renderSummary();
+        if (degraded) {
+          const miss = state.summary && Array.isArray(state.summary.missingQuoteCodes) ? state.summary.missingQuoteCodes : [];
+          showBanner(miss.length ? `行情源降级（缺价：${miss.join("、")}）` : "行情源降级（部分数据暂缺，不做假数据）", false);
+        } else {
+          hideBanner();
+        }
+        setStatus(`已更新 ${new Date().toLocaleTimeString("zh-CN", { hour12: false })}`, false);
+        loadIndustry();
+        return { ok: true, degraded };
+      } catch (e) {
+        state.degraded = true;
+        showBanner(e.message, true);
+        setStatus("刷新失败", false);
+        return { ok: false, degraded: true };
+      }
+    }
+
+    $("#btn-retry").addEventListener("click", () => load());
+    $("#btn-refresh").addEventListener("click", () => load());
+
+    // rt-dashboard-v1 §3：统一自动刷新（15s · 时段联动 · 休市停刷 · 隐藏暂停）
+    register({ id: "positions", tick: () => load({ soft: true }) });
+    load();
+  </script>
+</body>
+</html>

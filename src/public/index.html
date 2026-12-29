@@ -49,10 +49,10 @@
     }
     button:hover { background: var(--control-hover); border-color: var(--text-muted); }
     button:disabled { opacity: .5; cursor: not-allowed; }
-    button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+    button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
     button.primary:hover { background: var(--accent); filter: brightness(1.12); }
     button.danger { color: var(--danger); border-color: var(--danger); background: var(--up-dim); }
-    button.danger:hover { background: var(--danger); color: #fff; }
+    button.danger:hover { background: var(--danger); color: var(--on-accent); }
     button.ghost { border: none; background: transparent; color: var(--text-muted); padding: 2px 8px; }
     button.ghost:hover { color: var(--text); background: var(--control-hover); }
 
@@ -137,7 +137,7 @@
     .range-tabs button { border-radius: 0; border-right-width: 0; padding: 3px 10px; font-size: 12px; }
     .range-tabs button:first-child { border-radius: 6px 0 0 6px; }
     .range-tabs button:last-child { border-radius: 0 6px 6px 0; border-right-width: 1px; }
-    .range-tabs button.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+    .range-tabs button.active { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 
     .toast {
       position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%);
@@ -187,7 +187,7 @@
       color: var(--text-muted); text-decoration: none;
     }
     nav.page-nav a:hover { background: var(--control-hover); color: var(--text); }
-    nav.page-nav a.active { background: var(--active-nav-bg); color: #fff; }
+    nav.page-nav a.active { background: var(--active-nav-bg); color: var(--on-accent); }
 
     .empty-hint { color: var(--text-muted); padding: 18px 6px; text-align: center; }
     .spin { display:inline-block; animation: spin 1s linear infinite; }
@@ -269,7 +269,7 @@
       <a href="/market.html" title="建设中">热力盯盘</a>
       <a href="/signals.html">信号</a>
       <a href="/recommend.html">推荐</a>
-      <a href="/positions.html" title="建设中">持仓</a>
+      <a href="/positions.html">持仓</a>
       <a href="/strategy.html">策略</a>
       <a href="/workspace.html">工作台</a>
     </nav>

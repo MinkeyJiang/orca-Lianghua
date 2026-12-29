@@ -19,12 +19,8 @@
     /* ============================================================
        量化策略板块页（批3d N5/M14）· 白底 v2.2 风格（自包含，无外部资源）
        ============================================================ */
-    :root {
-      /* 页面级补充 token（浅色域特例；三主题切换时由 tokens.css 全局变量接管主色） */
-      --up-dim: rgba(224, 32, 44, 0.08);
-      --down-dim: rgba(10, 158, 75, 0.08);
-      --down-strong: #07793a;
-    }
+    /* board-fe-3 任务B：页内 --up-dim/--down-dim/--down-strong 重复定义已删除——
+       直接用 tokens.css 全局变量（三主题各域值由 tokens 接管）。 */
     * { box-sizing: border-box; }
     html, body { margin: 0; }
     body {
@@ -51,7 +47,7 @@
       color: var(--text-muted);
     }
     nav.page-nav a:hover { background: var(--surface-3); color: var(--text); text-decoration: none; }
-    nav.page-nav a.active { background: var(--accent); color: #fff; }
+    nav.page-nav a.active { background: var(--active-nav-bg); color: var(--on-accent); }
 
     .container { max-width: 1440px; margin: 0 auto; padding: 0 16px 40px; }
 
@@ -95,10 +91,10 @@
     .track-note { color: var(--text-faint); font-size: 11px; }
 
     .empty-hint { color: var(--text-faint); padding: 16px 6px; text-align: center; }
+    /* board-fe-3 §3-⑤：错误/降级横幅六页统一样式（同一组变量/圆角/边框/内边距） */
     .card-error {
-      color: var(--warn); background: var(--up-dim);
-      border: 1px dashed var(--warn); border-radius: var(--radius-s);
-      padding: 10px 12px; font-size: 12px;
+      border: 1px solid var(--warn); background: var(--warn-dim); color: var(--warn);
+      border-radius: var(--radius-m); padding: var(--space-4); text-align: center; font-size: 13px;
     }
     .risk-note { color: var(--warn); font-size: 11px; margin: 14px 2px 0; }
     .spin { display: inline-block; animation: spin 1s linear infinite; }
@@ -124,7 +120,7 @@
       <a href="/market.html" title="建设中">热力盯盘</a>
       <a href="/signals.html">信号</a>
       <a href="/recommend.html">推荐</a>
-      <a href="/positions.html" title="建设中">持仓</a>
+      <a href="/positions.html">持仓</a>
       <a class="active" href="/strategy.html">策略</a>
       <a href="/workspace.html">工作台</a>
     </nav>

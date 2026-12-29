@@ -19,13 +19,8 @@
     /* ============================================================
        今日推荐页 · 白底 v2.2 风格（自包含，不引用 mockup 目录）
        ============================================================ */
-    /* board-themes-1：色彩 token 全量上收 tokens.css（三主题）；
-       页面级补充：--up-dim/--down-dim/--down-strong（浅色域特例，深色下由 tokens 全局接管）。 */
-    :root {
-      --up-dim: rgba(224, 32, 44, 0.08);
-      --down-dim: rgba(10, 158, 75, 0.08);
-      --down-strong: #07793a;
-    }
+    /* board-fe-3 任务B：页内 --up-dim/--down-dim/--down-strong 重复定义已删除——
+       直接用 tokens.css 全局变量（三主题各域值由 tokens 接管）。 */
     * { box-sizing: border-box; }
     html, body { margin: 0; }
     body {
@@ -52,7 +47,7 @@
       color: var(--text-muted);
     }
     nav.page-nav a:hover { background: var(--surface-3); color: var(--text); }
-    nav.page-nav a.active { background: var(--accent); color: #fff; }
+    nav.page-nav a.active { background: var(--active-nav-bg); color: var(--on-accent); }
 
     .container { max-width: 1440px; margin: 0 auto; padding: 0 16px 40px; }
 
@@ -143,7 +138,7 @@
       <a href="/market.html" title="建设中">热力盯盘</a>
       <a href="/signals.html">信号</a>
       <a class="active" href="/recommend.html">推荐</a>
-      <a href="/positions.html" title="建设中">持仓</a>
+      <a href="/positions.html">持仓</a>
       <a href="/strategy.html">策略</a>
       <a href="/workspace.html">工作台</a>
     </nav>

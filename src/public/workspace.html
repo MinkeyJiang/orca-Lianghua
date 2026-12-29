@@ -81,7 +81,12 @@
     .ws-row .num { font-variant-numeric: tabular-nums; }
     .num.up { color: var(--up); } .num.down { color: var(--down); }
     .ws-scroll { overflow: auto; max-height: 220px; } /* 表格区独立滚动（C11） */
-    .ws-error { color: var(--up); font-size: 12px; }
+    .ws-error {
+      /* board-fe-3 §3-⑤：错误横幅六页统一样式（同一组变量/圆角/边框/内边距） */
+      border: 1px solid var(--warn); background: var(--warn-dim); color: var(--warn);
+      border-radius: var(--radius-m); padding: var(--space-4); text-align: center; font-size: 13px;
+      display: block;
+    }
     footer .ws-note { color: var(--text-muted); font-size: 12px; margin-top: 18px; }
     @media (max-width: 480px) {
       .container { padding: 0 10px 32px; }
@@ -100,7 +105,7 @@
       <a href="/market.html" title="建设中">热力盯盘</a>
       <a href="/signals.html">信号</a>
       <a href="/recommend.html">推荐</a>
-      <a href="/positions.html" title="建设中">持仓</a>
+      <a href="/positions.html">持仓</a>
       <a href="/strategy.html">策略</a>
       <a class="active" href="/workspace.html" aria-current="page">工作台</a>
     </nav>

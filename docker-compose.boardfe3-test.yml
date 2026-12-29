@@ -1,0 +1,51 @@
+# board-fe-3 · 测试容器验收 compose（§0 红线：不动生产 rt-dashboard/生产库）
+# - 端口 3458（宿主）隔离生产 3456 / board-fe-2 的 3457；DB 指向 scratch/board-fe-3-testdata（测试库演练目录）
+# - 镜像 tag 加 -boardfe3 后缀，与生产/board-fe-2 镜像物理隔离；project name 独立避免网络冲突
+# - 用完 docker compose -f docker-compose.boardfe3-test.yml down -v 即全部回收
+name: rt-dashboard-boardfe3-test
+
+services:
+  dashboard-test:
+    build:
+      context: .
+      dockerfile: docker/dashboard.Dockerfile
+    image: rt-dashboard:boardfe3
+    container_name: rt-dashboard-boardfe3
+    restart: no
+    ports:
+      - "3458:3456"
+    environment:
+      PORT: "3456"
+      AKSHARE_BASE_URL: http://sidecar-test:3460
+      DB_DIR: /app/data
+    volumes:
+      - ./scratch/board-fe-3-testdata:/app/data
+    depends_on:
+      sidecar-test:
+        condition: service_healthy
+    networks:
+      - rt-test-net
+
+  sidecar-test:
+    build:
+      context: .
+      dockerfile: docker/sidecar.Dockerfile
+    image: rt-sidecar:boardfe3
+    container_name: rt-sidecar-boardfe3
+    restart: no
+    expose:
+      - "3460"
+    environment:
+      HOME: /tmp
+      XDG_CACHE_HOME: /tmp/.cache
+    volumes:
+      - rt-boardfe3-sidecar-cache:/tmp/.cache
+    networks:
+      - rt-test-net
+
+networks:
+  rt-test-net:
+    driver: bridge
+
+volumes:
+  rt-boardfe3-sidecar-cache:
