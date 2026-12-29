@@ -1183,8 +1183,9 @@ def _compute_industry_map() -> Dict[str, Any]:
 
     ak.sw_index_first_info() 给出 31 个申万一级行业（如 801120.SI）；
     逐行业 ak.sw_index_third_cons(symbol=code) 拉成分股（股票代码如 600419.SH，
-    含 申万1级 列即一级行业名），共 31 次请求，耗时可控；
-    单行业失败记 warning 跳过（不中断全量）；映射空时抛错（如实降级）。
+    含 申万1级 列即一级行业名），共 31 次请求；legulegu 限频下单请求会间歇返回
+    「No tables found」，故对每行业做最多 3 轮重试（轮间退避 2s/4s，实测可恢复）；
+    单行业最终失败记 warning 跳过（不中断全量）；映射空时抛错（如实降级）。
     返回 {count, mapping: {SH600519: 食品饮料, ...}, source: 'sw-industry-cons'}。
     """
     boards_df = _call_akshare(lambda: ak.sw_index_first_info())
@@ -1196,13 +1197,24 @@ def _compute_industry_map() -> Dict[str, Any]:
         board_name = _clean_value(record.get("行业名称") or record.get("name") or record.get("名称"))
         if not board_code or not isinstance(board_code, str):
             continue
-        try:
-            cons_df = _call_akshare(
-                lambda c=board_code: ak.sw_index_third_cons(symbol=c)
-            )
-        except Exception as exc:  # noqa: BLE001 - 单行业失败跳过（不中断全量）
-            logger.warning("industry cons for SW board %s failed: %s", board_code, exc)
-            continue
+        cons_df: Optional[pd.DataFrame] = None
+        # legulegu 限频：同一请求隔几秒重试实测可恢复（非稳定失败），最多 3 轮。
+        for attempt, backoff in enumerate((0.0, 2.0, 4.0)):
+            if backoff:
+                time.sleep(backoff)
+            try:
+                cons_df = _call_akshare(
+                    lambda c=board_code: ak.sw_index_third_cons(symbol=c)
+                )
+                break
+            except Exception as exc:  # noqa: BLE001 - 限频/网络抖动重试
+                if attempt == 2:
+                    logger.warning(
+                        "industry cons for SW board %s failed after %d attempts: %s",
+                        board_code,
+                        attempt + 1,
+                        exc,
+                    )
         if cons_df is None or len(cons_df) == 0:
             continue
         for row in cons_df.to_dict(orient="records"):
