@@ -160,13 +160,15 @@ test("v14 迁移：既有 24 表结构（建表 SQL/索引）逐字节不变", (
       "前置：必须已完成 v14 迁移",
     );
     // S1 集成裁定：v15（T10 signal_tracker 加列）顺延在 v14 之后，signal_tracker 允许新增 5 列；
-    // 其余旧表仍必须逐字节不变。
-    const UNCHANGED_TABLES = (OLD_TABLES_V14 as readonly string[]).filter((t) => t !== "signal_tracker");
+    // board-fe-2 裁定：v8/v22 对 stock_meta 走 ALTER TABLE ADD COLUMN（note/expense_ratio/
+    // tracking_error/industry 可空列，只增零破坏），SQLite ADD COLUMN 会重写建表 SQL，
+    // stock_meta 的 schema SQL 允许追加列尾部差异（列定义/顺序既有列不变，下方逐列断言锁定）。
+    const UNCHANGED_TABLES = (OLD_TABLES_V14 as readonly string[]).filter((t) => t !== "signal_tracker" && t !== "stock_meta");
     const postSchema = schemaRows(post).filter((r) =>
       (UNCHANGED_TABLES as readonly string[]).includes(r.tbl_name),
     );
     const preSchemaU = preSchema.filter((r) => (UNCHANGED_TABLES as readonly string[]).includes(r.tbl_name));
-    assert.deepEqual(postSchema, preSchemaU, "v14/v15 不得改动旧表（除 signal_tracker v15 加列外）的建表 SQL");
+    assert.deepEqual(postSchema, preSchemaU, "v14/v15 不得改动旧表（除 signal_tracker v15 加列、stock_meta v22 行业列追加外）的建表 SQL");
     for (const tb of UNCHANGED_TABLES) {
       assert.deepEqual(
         columnsOf(post, tb),
@@ -174,6 +176,13 @@ test("v14 迁移：既有 24 表结构（建表 SQL/索引）逐字节不变", (
         `${tb} 列定义/顺序必须不变`,
       );
     }
+    // board-fe-2：stock_meta 既有列（含 v8 三列）定义/顺序不变，industry 列只增在尾部
+    assert.deepEqual(
+      columnsOf(post, "stock_meta").filter((c) => c !== "industry"),
+      preColumns["stock_meta"] as string[],
+      "stock_meta 既有列定义/顺序必须不变（industry 为 v22 只增列）",
+    );
+    assert.ok(columnsOf(post, "stock_meta").includes("industry"), "stock_meta 应有 v22 行业列 industry");
     // v15 对 signal_tracker 只增 5 列（batch_job_id/revision_id/snapshot_id/t1_missing_reason/t5_missing_reason）
     const stCols = columnsOf(post, "signal_tracker");
     for (const col of ["batch_job_id", "revision_id", "snapshot_id", "t1_missing_reason", "t5_missing_reason"]) {
@@ -306,6 +315,15 @@ test("v14 升级：v13 库 → v14，既有 24 表逐行零丢失、新表可用
       "v14/v19 升级后 source_registry 既有行零丢失（pre 行全部原样保留）",
     );
     for (const tb of UNCHANGED) {
+      if (tb === "stock_meta") {
+        // board-fe-2：stock_meta 行快照按既有列对比（v22 只增 industry 列，列值全 NULL 不动行）
+        assert.deepEqual(
+          columnsOf(d, "stock_meta").filter((c) => c !== "industry"),
+          preCols["stock_meta"],
+          "stock_meta 既有列集合不得变化（industry 为 v22 只增列）",
+        );
+        continue;
+      }
       assert.deepEqual(columnsOf(d, tb), preCols[tb], `${tb} 列集合不得变化`);
     }
     // v15 对 signal_tracker 只增 5 列

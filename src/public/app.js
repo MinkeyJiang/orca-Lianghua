@@ -3,6 +3,8 @@
 
 // rt-dashboard-v1 §3：统一自动刷新模块（分档 15s / 时段联动 / 冻结角标 / 手动防抖 / 隐藏暂停）
 import { register, fetchRealtimeQuotes } from "/refresh.js";
+// board-fe-2：代码拆列/市场筛选/纯码归一（全站统一纯函数，PM 口径①②：不得各页各写一套）
+import { splitCodeDisplay, matchesMarketFilter, MARKET_FILTERS, pureCodeToFull } from "/market-code.js";
 
 const $ = (sel) => document.querySelector(sel);
 
@@ -20,6 +22,7 @@ const state = {
   searchTimer: null,
   quotesUpdatedAt: null, // 最近一次行情成功刷新时刻（来源标注 / 冻结角标用）
   lastQuotesMeta: null, // 最近一次行情取数元信息（source/degraded/failed/via）
+  watchFilter: "all", // board-fe-2 §2-3：自选市场筛选（前端过滤）
 };
 
 const RANGE_COUNT = { 60: 60, 120: 120, 250: 250 };
@@ -100,19 +103,21 @@ async function loadPositions() {
 function renderPositions() {
   const tbody = $("#positions-tbody");
   if (state.positions.length === 0) {
-    tbody.innerHTML = `<tr><td colspan="12" class="empty-hint">暂无持仓，点击右上角「＋ 添加持仓」手动录入</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="13" class="empty-hint">暂无持仓，点击右上角「＋ 添加持仓」手动录入</td></tr>`;
   } else {
     tbody.innerHTML = state.positions
       .map((p) => {
         const q = p.quote;
         const pctCls = q ? cls(q.percent) : "muted";
+        const cd = splitCodeDisplay(p.code); // board-fe-2：股市|代码 拆列（统一纯函数）
         const weightBar =
           p.weightPercent != null
             ? `<div class="pct-bar" style="width:${Math.min(p.weightPercent * 2, 100)}%;background:${p.weightPercent > 0 ? "#58a6ff" : "#8b949e"}"></div>`
             : "";
         const buyDate = p.buyDate ? p.buyDate : "—";
         return `<tr data-id="${p.id}">
-          <td><a class="code-link" data-kline="${p.code}">${esc(p.code)}</a></td>
+          <td>${esc(cd.marketLabel)}</td>
+          <td><a class="code-link" data-kline="${p.code}">${esc(cd.code)}</a></td>
           <td>${esc(q?.name && q.name !== "---" ? q.name : p.name) || "—"}</td>
           <td class="num">${fmt(p.quantity, p.quantity % 1 === 0 ? 0 : 3)}</td>
           <td class="num">${fmt(p.costPrice)}</td>
@@ -258,17 +263,26 @@ function renderWatchUpdated(r) {
 
 function renderWatchlist() {
   const tbody = $("#watch-tbody");
+  // board-fe-2 §2-3：市场筛选（前端过滤；空结果如实显示「该市场无标的」，不冒充）
+  const filtered = state.watchlist.filter((w) => matchesMarketFilter(w.code, state.watchFilter));
+  renderWatchFilterBar();
   if (state.watchlist.length === 0) {
-    tbody.innerHTML = `<tr><td colspan="11" class="empty-hint">暂无自选，搜索或输入代码添加关注</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="12" class="empty-hint">暂无自选，搜索或输入代码添加关注</td></tr>`;
     return;
   }
-  tbody.innerHTML = state.watchlist
+  if (filtered.length === 0) {
+    tbody.innerHTML = `<tr><td colspan="12" class="empty-hint">该市场无标的（当前筛选：${esc(MARKET_FILTERS.find((f) => f.key === state.watchFilter)?.label || "")}）</td></tr>`;
+    return;
+  }
+  tbody.innerHTML = filtered
     .map((w) => {
       const q = state.watchQuotes.get(w.code.toUpperCase());
       const pctCls = q ? cls(q.percent) : "muted";
       const name = (q?.name && q.name !== "---" ? q.name : w.name) || "—";
+      const cd = splitCodeDisplay(w.code); // board-fe-2：股市|代码 拆列（统一纯函数）
       return `<tr>
-        <td><a class="code-link" data-kline="${w.code}">${esc(w.code)}</a></td>
+        <td>${esc(cd.marketLabel)}</td>
+        <td><a class="code-link" data-kline="${w.code}">${esc(cd.code)}</a></td>
         <td>${esc(name)}</td>
         <td class="num">${q ? fmt(q.now) : "—"}</td>
         <td class="num ${pctCls}">${q ? signNum(q.now - q.yesterday) : "—"}</td>
@@ -284,6 +298,15 @@ function renderWatchlist() {
     .join("");
 }
 
+// ---------- 市场筛选按钮条（board-fe-2 §2-3；样式沿用现有 toolbar button） ----------
+function renderWatchFilterBar() {
+  const bar = $("#watch-filter-bar");
+  if (!bar) return;
+  bar.innerHTML = MARKET_FILTERS.map(
+    (f) => `<button data-watch-filter="${f.key}" class="${state.watchFilter === f.key ? "primary" : ""}" style="padding:3px 10px;font-size:12px">${f.label}</button>`,
+  ).join("");
+}
+
 // ---------- 搜索 ----------
 async function doSearch(key) {
   const box = $("#search-results");
@@ -292,9 +315,20 @@ async function doSearch(key) {
     return;
   }
   try {
-    const res = await fetch("/api/search?key=" + encodeURIComponent(key.trim()));
+    // board-fe-2 §2-2：纯代码归一（000651 → SZ000651 等，对齐 normalizeCode 推断口径，
+    // 不另造）；命中后与完整代码输入行为一致。非纯码（null）走既有搜索（名称/完整代码）。
+    const raw = key.trim();
+    const pure = pureCodeToFull(raw);
+    const fetchKey = pure ?? raw;
+    const res = await fetch("/api/search?key=" + encodeURIComponent(fetchKey));
     if (!res.ok) throw new Error("搜索失败");
-    const list = await res.json();
+    let list = await res.json();
+    // 纯码直查结果为空时的兜底：再把原词交给既有搜索逻辑（如港股 5 位纯数字在
+    // 搜索源里可能按模糊码命中 A 股），仍空则如实显示「无结果」。
+    if (pure && (!Array.isArray(list) || list.length === 0)) {
+      const res2 = await fetch("/api/search?key=" + encodeURIComponent(raw));
+      list = res2.ok ? await res2.json() : [];
+    }
     if (!Array.isArray(list) || list.length === 0) {
       box.innerHTML = `<div class="sr-item muted">无结果</div>`;
       box.style.display = "block";
@@ -720,12 +754,12 @@ async function loadSpotRank() {
     const res = await fetch("/api/spot/rank?limit=10");
     const body = await res.json();
     if (!res.ok || !body.ok) {
-      tbody.innerHTML = `<tr><td colspan="6" class="empty-hint">实时数据不可用${body.reason ? `（${esc(body.reason).slice(0, 80)}）` : ""}</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="7" class="empty-hint">实时数据不可用${body.reason ? `（${esc(body.reason).slice(0, 80)}）` : ""}</td></tr>`;
       return;
     }
     const stocks = Array.isArray(body.stocks) ? body.stocks : [];
     if (stocks.length === 0) {
-      tbody.innerHTML = `<tr><td colspan="6" class="empty-hint">暂无快照数据</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="7" class="empty-hint">暂无快照数据</td></tr>`;
       return;
     }
     const fetchedAt = $("#spot-fetched-at");
@@ -733,9 +767,11 @@ async function loadSpotRank() {
     tbody.innerHTML = stocks
       .map((s, i) => {
         const amtWan = s.amount != null ? fmt(s.amount / 10000, 0) : "--";
+        const cd = splitCodeDisplay(s.code); // board-fe-2：股市|代码 拆列
         return `<tr>
           <td class="muted">${i + 1}</td>
-          <td><a class="code-link" data-kline="${esc(s.code)}" href="/?code=${encodeURIComponent(s.code)}">${esc(s.code)}</a></td>
+          <td>${esc(cd.marketLabel)}</td>
+          <td><a class="code-link" data-kline="${esc(s.code)}" href="/?code=${encodeURIComponent(s.code)}">${esc(cd.code)}</a></td>
           <td>${esc(s.name || "")}</td>
           <td class="num">${fmt(s.price)}</td>
           <td class="num ${cls(s.pct_chg)}">${fmtPctValue(s.pct_chg)}</td>
@@ -744,7 +780,7 @@ async function loadSpotRank() {
       })
       .join("");
   } catch (e) {
-    tbody.innerHTML = `<tr><td colspan="6" class="empty-hint">实时数据不可用（${esc(e.message).slice(0, 80)}）</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="7" class="empty-hint">实时数据不可用（${esc(e.message).slice(0, 80)}）</td></tr>`;
   }
 }
 
@@ -997,6 +1033,44 @@ async function saveRiskRule(name) {
   }
 }
 
+// ---------- 持仓板块（board-fe-2 §1-②）：行业分布 ----------
+async function loadIndustryBreakdown() {
+  const body = $("#industry-body");
+  const meta = $("#industry-meta");
+  if (!body) return;
+  try {
+    const res = await fetch("/api/v2/industry/breakdown");
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    const rows = Array.isArray(data.rows) ? data.rows : [];
+    if (meta && data.note) meta.title = data.note; // 覆盖范围披露（悬停可见，不虚构）
+    if (rows.length === 0) {
+      body.innerHTML = `<div class="empty-hint">暂无持仓，添加后这里会显示行业分布</div>`;
+      return;
+    }
+    const cov = data.coverage || { withIndustry: 0, total: 0 };
+    if (meta) {
+      meta.textContent = `行业覆盖 ${cov.withIndustry}/${cov.total}${cov.withIndustry < cov.total ? "（缺口含港股/美股无行业源，如实标注）" : ""}`;
+    }
+    const maxW = Math.max(...rows.map((r) => r.weightPercent), 0.01);
+    body.innerHTML = rows
+      .map((r) => {
+        const label = r.industry == null ? "未接入/未覆盖" : r.industry;
+        const barW = Math.min((r.weightPercent / maxW) * 100, 100);
+        const muted = r.industry == null ? "muted" : "";
+        return `<div class="sig-row">
+          <span class="sig-code ${muted}" style="min-width:120px">${esc(label)}</span>
+          <span class="muted">${r.count} 只</span>
+          <span class="num ${r.industry == null ? "muted" : ""}" style="min-width:80px;text-align:right">${r.weightPercent.toFixed(2)}%</span>
+          <span style="flex:1"><div class="pct-bar-wrap" style="background:var(--panel-2);border-radius:4px;height:10px"><div style="width:${barW}%;background:${r.industry == null ? "#8b949e" : "#58a6ff"};border-radius:4px;height:10px"></div></div></span>
+        </div>`;
+      })
+      .join("");
+  } catch (e) {
+    body.innerHTML = `<div class="empty-hint">行业分布加载失败：${esc(e.message)}</div>`;
+  }
+}
+
 // ---------- 刷新（rt-dashboard-v1 §3：轮询引擎统一走 refresh.js） ----------
 async function refreshAll() {
   const [watchRes, posRes] = await Promise.all([loadWatchlist(), loadPositions(), loadRules(), loadExposuresStatus()]);
@@ -1004,6 +1078,7 @@ async function refreshAll() {
   loadSpotRank();
   loadAnomaly();
   loadRiskRules();
+  loadIndustryBreakdown(); // board-fe-2 §1-②：持仓板块行业分布随刷
   if (state.kline.code) await loadKline(state.kline.code);
   // 聚合 tick 结果供 refresh.js 冻结判定（行情健康为主；持仓/自选失败计入 ok）
   return {
@@ -1089,6 +1164,13 @@ function bindEvents() {
 
   // 表格上的代理点击：K线 / 编辑 / 删除 / 取消关注
   document.addEventListener("click", (e) => {
+    // board-fe-2 §2-3：自选市场筛选（前端过滤，事件代理）
+    const wf = e.target.closest("[data-watch-filter]");
+    if (wf) {
+      state.watchFilter = wf.dataset.watchFilter;
+      renderWatchlist();
+      return;
+    }
     const k = e.target.closest("[data-kline]");
     if (k) {
       loadKline(k.dataset.kline);
@@ -1139,6 +1221,7 @@ async function init() {
   loadSpotRank();
   loadAnomaly();
   loadRiskRules();
+  loadIndustryBreakdown();
   loadPush();
   // rt-dashboard-v1 §3：统一刷新引擎接管轮询（index 档位 15s；手动按钮 #btn-refresh；
   // 状态文本 #status-text 维持「已更新/刷新失败」既有口径）

@@ -19,6 +19,7 @@ from functools import lru_cache
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import pandas as pd
+import requests
 from fastapi import FastAPI, Query
 from fastapi.responses import JSONResponse
 
@@ -617,9 +618,237 @@ def _compute_spot(df: pd.DataFrame) -> Dict[str, Any]:
     return {"count": len(stocks), "stocks": stocks}
 
 
+# ---------------------------------------------------------------------------
+# Spot backup sources (board-fe-2 §1-③): tencent qt.gtimg.cn / sina hq.sinajs.cn
+# 批量行情按固定分片逐批拉（每批 60 只，BATCH 上限内），字段对齐 _compute_spot 输出：
+# code=带前缀规范码, name, price, pct_chg, volume, amount。缺字段落 None 不虚构。
+# 腾讯: v_sh600519="1~名称~600519~现价~昨收~今开~成交量(手)~外盘~内盘~ ... 涨跌~涨跌%~...
+#   字段序（_split("~")，索引）：1=名称 3=现价 4=昨收 5=今开 6=成交量(手) 31=涨跌 32=涨跌%
+#   37=成交额(万)；成交额单位万→元（×10000），成交量手→股（×100）。
+# 新浪: hq_str_sh600519="名称,今开,昨收,现价,最高,最低,...,成交量(股),成交额(元),..."；
+#   pct_chg 需现算（现价/昨收-1）×100，昨收为 0/缺时落 None（不虚构 0）。
+# ---------------------------------------------------------------------------
+
+SPOT_BACKUP_BATCH = 60  # per-request codes per batch（腾讯/新浪批量接口单批上限内）
+
+
+def _backup_code_batches(codes: List[str]) -> List[List[str]]:
+    return [codes[i : i + SPOT_BACKUP_BATCH] for i in range(0, len(codes), SPOT_BACKUP_BATCH)]
+
+
+def _num_or_none(raw: Any) -> Optional[float]:
+    value = _clean_value(raw)
+    if value is None:
+        return None
+    try:
+        out = float(value)
+    except (TypeError, ValueError):
+        return None
+    return out if out == out and out not in (float("inf"), float("-inf")) else None  # noqa: PLR0124
+
+
+def _fetch_spot_backup_universe() -> List[str]:
+    """备用源的全市场代码清单：优先复用 stock_meta 同源接口（sina A 股代码表，
+    非东财 clist，不受反爬影响）；失败时抛错（如实降级，不虚构宇宙）。
+    """
+    try:
+        df = _call_akshare(lambda: ak.stock_info_a_code_name())
+        if df is not None and len(df) > 0:
+            codes: List[str] = []
+            for record in df.to_dict(orient="records"):
+                code = _normalize_code(record.get("code"))
+                if code:
+                    codes.append(code)
+            if codes:
+                return codes
+    except Exception as exc:  # noqa: BLE001 - 清单失败原样上抛（降级 reason 如实可追溯）
+        logger.warning("stock_info_a_code_name universe failed: %s", exc)
+        raise RuntimeError(f"backup spot universe failed: {exc}") from exc
+    raise RuntimeError("backup spot: no universe available (stock_info_a_code_name returned empty)")
+
+
+def _tencent_symbol(code: str) -> Optional[str]:
+    """SH600519 -> sh600519；SZ000651 -> sz000651；HK/US 不在备用源范围返回 None。"""
+    if code.startswith("SH"):
+        return f"sh{code[2:]}"
+    if code.startswith("SZ"):
+        return f"sz{code[2:]}"
+    return None
+
+
+def _parse_tencent_payload(text: str) -> Dict[str, Dict[str, Any]]:
+    """Parse qt.gtimg.cn payload into {raw_code: fields_dict}.
+
+    字段序（以 "~" 切分，腾讯 v_ 前缀行）：1=名称 3=现价 4=昨收 31=涨跌 32=涨跌%
+    36=成交量(手) 37=成交额(万)。缺字段落 None（不虚构）。
+    """
+    out: Dict[str, Dict[str, Any]] = {}
+    for line in text.split(";"):
+        line = line.strip()
+        if not line or "=" not in line:
+            continue
+        head, _, payload = line.partition("=")
+        raw_code = head.strip().lstrip("v_").strip('"')
+        payload = payload.strip().strip('"')
+        if not raw_code or not payload:
+            continue
+        f = payload.split("~")
+        name = f[1] if len(f) > 1 and f[1] else None
+        price = _num_or_none(f[3]) if len(f) > 3 else None
+        prev_close = _num_or_none(f[4]) if len(f) > 4 else None
+        pct = _num_or_none(f[32]) if len(f) > 32 else None
+        volume_hand = _num_or_none(f[36]) if len(f) > 36 else None
+        amount_wan = _num_or_none(f[37]) if len(f) > 37 else None
+        out[raw_code] = {
+            "name": name,
+            "price": price,
+            "prev_close": prev_close,
+            "pct_chg": pct,
+            # 腾讯成交量单位=手（A 股一手 100 股），成交额单位=万元
+            "volume": volume_hand * 100 if volume_hand is not None else None,
+            "amount": amount_wan * 10000 if amount_wan is not None else None,
+        }
+    return out
+
+
+def _fetch_spot_backup_tencent() -> Dict[str, Any]:
+    """腾讯 qt.gtimg.cn 批量行情备用源（已验证可用）。失败抛错由调用方链式降级。"""
+    codes = _fetch_spot_backup_universe()
+    symbols = []
+    for c in codes:
+        sym = _tencent_symbol(c)
+        if sym:
+            symbols.append(sym)
+    if not symbols:
+        raise RuntimeError("backup tencent spot: no convertible symbols")
+    stocks: List[Dict[str, Any]] = []
+    for batch in _backup_code_batches(symbols):
+        resp = requests.get(
+            "https://qt.gtimg.cn/q=" + ",".join(batch),
+            timeout=AK_TIMEOUT,
+            headers={"User-Agent": "Mozilla/5.0"},
+        )
+        resp.raise_for_status()
+        parsed = _parse_tencent_payload(resp.text)
+        for sym, fields in parsed.items():
+            code = sym[:2].upper() + sym[2:]
+            if fields.get("price") is None or fields.get("price", 0) <= 0:
+                continue  # 停牌/无效行（含 0 价占位）不虚构
+            stocks.append(
+                {
+                    "code": code,
+                    "name": fields.get("name"),
+                    "price": fields.get("price"),
+                    "pct_chg": fields.get("pct_chg"),
+                    "volume": fields.get("volume"),
+                    "amount": fields.get("amount"),
+                    "source": "tencent-backup",
+                }
+            )
+    if not stocks:
+        raise RuntimeError("backup tencent spot: empty result")
+    return {"count": len(stocks), "stocks": stocks, "source": "tencent-backup"}
+
+
+def _parse_sina_payload(text: str) -> Dict[str, Dict[str, Any]]:
+    """Parse hq.sinajs.cn payload into {raw_code: fields_dict}.
+
+    行格式：var hq_str_sh600519="名称,今开,昨收,现价,最高,最低,...,成交量(股),成交额(元),...日期,时间"；
+    pct_chg 现算（现价/昨收-1）×100，昨收 0/缺 → None（不虚构 0）。
+    """
+    out: Dict[str, Dict[str, Any]] = {}
+    for line in text.split("\n"):
+        line = line.strip()
+        if not line or "=" not in line:
+            continue
+        head, _, payload = line.partition("=")
+        raw_code = head.strip().replace("var hq_str_", "").strip('"')
+        payload = payload.strip().strip('"')
+        if not raw_code or not payload:
+            continue
+        f = payload.split(",")
+        name = f[0] if len(f) > 0 and f[0] else None
+        open_ = _num_or_none(f[1]) if len(f) > 1 else None
+        prev_close = _num_or_none(f[2]) if len(f) > 2 else None
+        price = _num_or_none(f[3]) if len(f) > 3 else None
+        volume = _num_or_none(f[8]) if len(f) > 8 else None
+        amount = _num_or_none(f[9]) if len(f) > 9 else None
+        pct: Optional[float] = None
+        if price is not None and prev_close not in (None, 0):
+            pct = round((price / prev_close - 1) * 100, 4)
+        out[raw_code] = {
+            "name": name,
+            "open": open_,
+            "prev_close": prev_close,
+            "price": price,
+            "pct_chg": pct,
+            "volume": volume,
+            "amount": amount,
+        }
+    return out
+
+
+def _fetch_spot_backup_sina() -> Dict[str, Any]:
+    """新浪 hq.sinajs.cn 批量行情备用源（已验证可用；需 Referer 头）。失败抛错由调用方链式降级。"""
+    codes = _fetch_spot_backup_universe()
+    symbols = [c.lower() for c in codes if c.startswith(("SH", "SZ"))]
+    if not symbols:
+        raise RuntimeError("backup sina spot: no convertible symbols")
+    stocks: List[Dict[str, Any]] = []
+    for batch in _backup_code_batches(symbols):
+        resp = requests.get(
+            "https://hq.sinajs.cn/list=" + ",".join(batch),
+            timeout=AK_TIMEOUT,
+            headers={"Referer": "https://finance.sina.com.cn", "User-Agent": "Mozilla/5.0"},
+        )
+        resp.raise_for_status()
+        resp.encoding = "gbk"
+        parsed = _parse_sina_payload(resp.text)
+        for raw_code, fields in parsed.items():
+            code = raw_code.upper()
+            if fields.get("price") is None:
+                continue  # 停牌/无效行不虚构
+            stocks.append(
+                {
+                    "code": code,
+                    "name": fields.get("name"),
+                    "price": fields.get("price"),
+                    "pct_chg": fields.get("pct_chg"),
+                    "volume": fields.get("volume"),
+                    "amount": fields.get("amount"),
+                    "source": "sina-backup",
+                }
+            )
+    if not stocks:
+        raise RuntimeError("backup sina spot: empty result")
+    return {"count": len(stocks), "stocks": stocks, "source": "sina-backup"}
+
+
 def _fetch_spot() -> Dict[str, Any]:
-    """Call the upstream spot snapshot and normalize it. Raises on failure."""
-    df = _call_akshare(lambda: ak.stock_zh_a_spot_em())
+    """Call the upstream spot snapshot and normalize it. Raises on failure.
+
+    board-fe-2（§1-③ 涨幅榜断源修复）：东财 stock_zh_a_spot_em 上游 82.push2.eastmoney.com
+    clist 端点反爬升级（宿主与容器均连不通，RemoteDisconnected，UA/Referer/重试均无效；
+    同域 push2his/datacenter-web 正常）。主源失败时自动切备用源：
+      1) 腾讯 qt.gtimg.cn 批量行情（已验证可用，全市场逐批拉取）；
+      2) 新浪 hq.sinajs.cn 批量行情（已验证可用，需 Referer 头）。
+    备用源也失败时照常 raise（端点层降级 503），绝不虚构数据。备用源成功的行带
+    source 标注（/spot data 增 source 字段，Node 侧透传可选，不破坏旧契约）。
+    """
+    try:
+        df = _call_akshare(lambda: ak.stock_zh_a_spot_em())
+    except Exception as em_exc:  # noqa: BLE001 - 主源失败切备用（外部故障如实降级链）
+        logger.warning("stock_zh_a_spot_em (eastmoney clist) failed, trying backup sources: %s", em_exc)
+        try:
+            return _fetch_spot_backup_tencent()
+        except Exception as tx_exc:  # noqa: BLE001 - 腾讯失败再切新浪
+            logger.warning("backup tencent spot failed, trying sina: %s", tx_exc)
+            try:
+                return _fetch_spot_backup_sina()
+            except Exception as sina_exc:  # noqa: BLE001 - 全部失败：抛主源异常（如实降级）
+                raise RuntimeError(
+                    f"all spot sources failed: em={em_exc}; tencent={tx_exc}; sina={sina_exc}"
+                ) from em_exc
     if df is None or len(df) == 0:
         raise RuntimeError("upstream akshare failed: empty spot snapshot")
     return _compute_spot(df)
@@ -925,6 +1154,106 @@ def spot():
     """Full-market realtime snapshot (no date: it is a live quote board)."""
     try:
         data = _get_spot_cached()
+    except Exception as exc:  # noqa: BLE001 - degrade, never 500 on upstream
+        return degraded_response(f"upstream akshare failed: {exc}")
+    return ok_response(data)
+
+
+# ---------------------------------------------------------------------------
+# Industry mapping (board-fe-2 §1-②): A股行业归属回填源。
+# 源优先级（东财 clist 反爬，同任务书 §1-③ 同因）：
+#   1) ak.stock_board_industry_name_em（东财行业板块——若可达则用，但同受反爬影响）；
+#   2) ak.stock_board_industry_summary_ths（同花顺行业——非东财域，可达时可用）；
+#   3) ak.stock_individual_info_em（东财个股接口，逐股查询太重，不做全量）。基线：
+# 新浪行业：ak.stock_zh_a_alerts_cls 无行业；可用非东财行业映射为同花顺行业板内成分
+# （ak.stock_board_industry_cons_ths(symbol=行业名) 逐板块拉成分，共 7x 板块、每板块一次请求，
+#   耗时可接受）。腾讯无行业接口。故行业映射以同花顺为主源（如实记录来源）。
+# 覆盖范围：仅 A 股（SH/SZ/BJ）；港股/美股行业无可用免费源——缺口如实标注不虚构（PM 口径④）。
+# ---------------------------------------------------------------------------
+
+_INDUSTRY_TTL = 86400.0  # seconds; industry mapping changes only on reclassifications
+_INDUSTRY_CACHE: Dict[str, Any] = {"data": None, "ts": 0.0}
+_INDUSTRY_INFLIGHT: Optional[threading.Event] = None
+_INDUSTRY_INFLIGHT_LOCK = threading.Lock()
+
+
+def _compute_industry_map() -> Dict[str, Any]:
+    """Build {code: industry} from THS industry boards (non-eastmoney source).
+
+    逐板块拉成分（ak.stock_board_industry_cons_ths），每板块一次请求；
+    单板块失败记 warning 跳过（不中断全量）；映射空时抛错（如实降级）。
+    返回 {count, mapping: {SH600519: 酿酒行业, ...}, source: 'ths-industry-cons'}。
+    """
+    boards_df = _call_akshare(lambda: ak.stock_board_industry_name_ths())
+    if boards_df is None or len(boards_df) == 0:
+        raise RuntimeError("industry map: no THS industry boards returned")
+    mapping: Dict[str, str] = {}
+    for record in boards_df.to_dict(orient="records"):
+        board_name = _clean_value(record.get("name") or record.get("板块名称"))
+        if not board_name or not isinstance(board_name, str):
+            continue
+        try:
+            cons_df = _call_akshare(
+                lambda b=board_name: ak.stock_board_industry_cons_ths(symbol=b)
+            )
+        except Exception as exc:  # noqa: BLE001 - 单板块失败跳过（不中断全量）
+            logger.warning("industry cons for board %s failed: %s", board_name, exc)
+            continue
+        if cons_df is None or len(cons_df) == 0:
+            continue
+        for row in cons_df.to_dict(orient="records"):
+            code = _normalize_code(row.get("代码") or row.get("股票代码") or row.get("code"))
+            if code:
+                mapping[code] = board_name
+    if not mapping:
+        raise RuntimeError("industry map: empty mapping (all boards failed)")
+    return {"count": len(mapping), "mapping": mapping, "source": "ths-industry-cons"}
+
+
+def _get_industry_map_cached() -> Dict[str, Any]:
+    """Industry map with TTL cache + single-flight, /spot style."""
+    now = time.time()
+    if _INDUSTRY_CACHE["data"] is not None and (now - _INDUSTRY_CACHE["ts"]) < _INDUSTRY_TTL:
+        return _INDUSTRY_CACHE["data"]
+
+    global _INDUSTRY_INFLIGHT
+    with _INDUSTRY_INFLIGHT_LOCK:
+        if _INDUSTRY_INFLIGHT is not None:
+            event = _INDUSTRY_INFLIGHT
+            follower = True
+        else:
+            event = threading.Event()
+            _INDUSTRY_INFLIGHT = event
+            follower = False
+
+    if follower:
+        event.wait(timeout=(AK_TIMEOUT + 5.0) * (AK_RETRIES + 1) * 4)
+        if _INDUSTRY_CACHE["data"] is not None:
+            return _INDUSTRY_CACHE["data"]
+        raise RuntimeError(
+            "single-flight wait timeout: leader industry fetch failed or is still running"
+        )
+
+    try:
+        result = _compute_industry_map()
+        _INDUSTRY_CACHE["data"] = result
+        _INDUSTRY_CACHE["ts"] = time.time()
+        return result
+    finally:
+        event.set()
+        with _INDUSTRY_INFLIGHT_LOCK:
+            _INDUSTRY_INFLIGHT = None
+
+
+@app.get("/industry-map")
+def industry_map():
+    """A股行业归属映射（board-fe-2 §1-②）。降级语义同全站：失败 503 {ok:false}。
+
+    覆盖范围披露（PM 口径④）：仅 A 股（SH/SZ/BJ 前缀）；港股 HK/美股 US 无可用
+    免费行业源，不返回也不虚构。来源标注 source=ths-industry-cons（同花顺行业板块成分）。
+    """
+    try:
+        data = _get_industry_map_cached()
     except Exception as exc:  # noqa: BLE001 - degrade, never 500 on upstream
         return degraded_response(f"upstream akshare failed: {exc}")
     return ok_response(data)

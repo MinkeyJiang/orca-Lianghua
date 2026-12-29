@@ -314,7 +314,7 @@
         <table id="positions-table">
           <thead>
             <tr>
-              <th>代码</th><th>名称</th>
+              <th>股市</th><th>代码</th><th>名称</th>
               <th>数量</th><th>成本价</th><th>买入日期</th>
               <th>现价</th><th>涨跌幅</th>
               <th>市值</th><th>浮动盈亏</th><th>盈亏%</th><th>仓位占比</th>
@@ -322,7 +322,7 @@
             </tr>
           </thead>
           <tbody id="positions-tbody">
-            <tr><td colspan="12" class="empty-hint">加载中…</td></tr>
+            <tr><td colspan="13" class="empty-hint">加载中…</td></tr>
           </tbody>
         </table>
       </div>
@@ -333,22 +333,25 @@
       <h2>自选行情 <span class="hint">点击代码查看日K</span> <span class="hint" id="watch-updated"></span></h2>
       <div class="toolbar">
         <div class="search-wrap">
-          <input type="text" id="search-input" placeholder="搜索代码/名称，如 510500 / 腾讯 / AAPL" autocomplete="off" />
+          <input type="text" id="search-input" placeholder="搜索代码/名称，如 510500 / 000651 / 腾讯 / AAPL" autocomplete="off" />
           <div id="search-results"></div>
         </div>
         <input type="text" id="manual-code" placeholder="或直接输入代码，如 SH510500" style="width:190px" />
         <button id="btn-add-watch">＋ 关注</button>
+        <span class="spacer" style="flex:1"></span>
+        <!-- 市场筛选（board-fe-2 §2-3，前端过滤） -->
+        <div id="watch-filter-bar" role="group" aria-label="自选市场筛选" style="display:flex;gap:4px;flex-wrap:wrap"></div>
       </div>
       <div style="overflow-x:auto">
         <table>
           <thead>
             <tr>
-              <th>代码</th><th>名称</th><th>现价</th><th>涨跌额</th><th>涨跌幅</th>
+              <th>股市</th><th>代码</th><th>名称</th><th>现价</th><th>涨跌额</th><th>涨跌幅</th>
               <th>今开</th><th>最高</th><th>最低</th><th>昨收</th><th>来源</th><th>操作</th>
             </tr>
           </thead>
           <tbody id="watch-tbody">
-            <tr><td colspan="11" class="empty-hint">加载中…</td></tr>
+            <tr><td colspan="12" class="empty-hint">加载中…</td></tr>
           </tbody>
         </table>
       </div>
@@ -369,6 +372,14 @@
       <div id="kline-chart"></div>
     </section>
 
+    <!-- 持仓板块（board-fe-2 §1-②）：行业分布（stock_meta.industry 接入后显示；缺口如实披露不虚构） -->
+    <section class="card" id="industry-card">
+      <h2>持仓板块 <span class="hint" id="industry-meta">行业归属分布 · 覆盖缺口如实披露</span></h2>
+      <div id="industry-body">
+        <div class="empty-hint">加载中…</div>
+      </div>
+    </section>
+
     <!-- 实时涨幅榜 + 异动流（N3/N4，批2e） -->
     <div class="spot-grid">
       <section class="card" id="spot-rank-card">
@@ -377,11 +388,11 @@
           <table class="rank-table">
             <thead>
               <tr>
-                <th>#</th><th>代码</th><th>名称</th><th>现价</th><th>涨跌幅</th><th>成交额(万)</th>
+                <th>#</th><th>股市</th><th>代码</th><th>名称</th><th>现价</th><th>涨跌幅</th><th>成交额(万)</th>
               </tr>
             </thead>
             <tbody id="spot-rank-tbody">
-              <tr><td colspan="6" class="empty-hint">加载中…</td></tr>
+              <tr><td colspan="7" class="empty-hint">加载中…</td></tr>
             </tbody>
           </table>
         </div>

@@ -614,3 +614,111 @@ export function createAkshareSpotClient(deps: { fetchSpot?: FetchSpot } = {}) {
 /** 进程级单例（spot.ts 涨幅榜用；默认走 HTTP 侧车） */
 export const akshareSpot = createAkshareSpotClient();
 export const fetchSpot: FetchSpot = akshareSpot.fetchSpot;
+
+// ---------------------------------------------------------------------------
+// industry-map（board-fe-2 §1-②）：侧车 GET /industry-map 客户端（对齐既有风格）
+// 覆盖范围（PM 口径④）：仅 A 股（SH/SZ/BJ）；港股/美股无可用免费源——如实缺口，不虚构。
+// ---------------------------------------------------------------------------
+
+/** 侧车 /industry-map 返回的行业映射载荷 */
+export interface IndustryMapData {
+  count: number;
+  mapping: Record<string, string>;
+  source: string;
+}
+
+export type IndustryMapResult =
+  | { ok: true; degraded: false; data: IndustryMapData }
+  | { ok: false; degraded: true; reason: string };
+
+export type FetchIndustryMap = () => Promise<IndustryMapResult>;
+
+/** 行业映射容错规整：仅保留 code→非空字符串 行；非法行丢弃（不虚构） */
+export function normalizeIndustryMap(raw: unknown): IndustryMapData {
+  const rec = (raw ?? {}) as Partial<Record<string, unknown>>;
+  const mappingRaw = rec.mapping;
+  const mapping: Record<string, string> = {};
+  if (mappingRaw && typeof mappingRaw === "object" && !Array.isArray(mappingRaw)) {
+    for (const [code, industry] of Object.entries(mappingRaw as Record<string, unknown>)) {
+      if (typeof code === "string" && code && typeof industry === "string" && industry.trim()) {
+        mapping[code] = industry.trim();
+      }
+    }
+  }
+  return {
+    count: typeof rec.count === "number" && Number.isFinite(rec.count) ? rec.count : Object.keys(mapping).length,
+    mapping,
+    source: typeof rec.source === "string" && rec.source ? rec.source : "unknown",
+  };
+}
+
+/** 默认网络实现：GET {base}/industry-map，超时 8s（全量映射较重），失败降级不抛出 */
+export const httpFetchIndustryMap: FetchIndustryMap = async () => {
+  try {
+    const url = new URL("/industry-map", akshareBaseUrl());
+    // 行业映射一次性拉取（非交互面），不走网关重试预算约束，直连降级语义与旧路径一致
+    const res = await fetch(url, {
+      method: "GET",
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!res.ok) {
+      const body: unknown = await res.json().catch(() => null);
+      const reason =
+        body && typeof body === "object" && typeof (body as { reason?: unknown }).reason === "string"
+          ? ((body as { reason: string }).reason)
+          : `侧车响应 ${res.status}`;
+      return { ok: false, degraded: true, reason };
+    }
+    const body: unknown = await res.json();
+    if (body && typeof body === "object" && (body as { ok?: unknown }).ok === true) {
+      return { ok: true, degraded: false, data: normalizeIndustryMap((body as { data?: unknown }).data) };
+    }
+    const reason =
+      body && typeof body === "object" && typeof (body as { reason?: unknown }).reason === "string"
+        ? ((body as { reason: string }).reason)
+        : "侧车响应结构不符（ok!=true）";
+    return { ok: false, degraded: true, reason };
+  } catch (err) {
+    const msg = (err as Error).message ?? String(err);
+    return { ok: false, degraded: true, reason: `侧车不可达：${msg}` };
+  }
+};
+
+/**
+ * 行业映射结果进程缓存（TTL 24h；行业重分类低频）。降级结果不缓存。
+ * 测试钩子 _resetIndustryMapCache。
+ */
+const INDUSTRY_MAP_TTL_MS = 24 * 3600_000;
+let industryMapCache: { at: number; data: IndustryMapData } | null = null;
+
+/** 测试钩子：清空进程缓存 */
+export function _resetIndustryMapCache(): void {
+  industryMapCache = null;
+}
+
+export function createAkshareIndustryClient(deps: { fetchIndustryMap?: FetchIndustryMap } = {}) {
+  const fetchIndustryMapFn: FetchIndustryMap = deps.fetchIndustryMap ?? httpFetchIndustryMap;
+  let lastDegraded = false;
+  const fetchIndustryMap: FetchIndustryMap = async () => {
+    if (industryMapCache && Date.now() - industryMapCache.at < INDUSTRY_MAP_TTL_MS) {
+      return { ok: true, degraded: false, data: industryMapCache.data };
+    }
+    try {
+      const r = await fetchIndustryMapFn();
+      lastDegraded = !r.ok;
+      if (r.ok && r.data.mapping && Object.keys(r.data.mapping).length > 0) {
+        industryMapCache = { at: Date.now(), data: r.data }; // 空映射不缓存（不虚构覆盖面）
+      }
+      return r;
+    } catch (err) {
+      lastDegraded = true;
+      return { ok: false, degraded: true, reason: `fetchIndustryMap 异常：${(err as Error).message ?? err}` };
+    }
+  };
+  return { fetchIndustryMap, lastDegraded: () => lastDegraded };
+}
+
+/** 进程级单例（industry.ts 回填用；默认走 HTTP 侧车） */
+export const akshareIndustry = createAkshareIndustryClient();
+export const fetchIndustryMap: FetchIndustryMap = akshareIndustry.fetchIndustryMap;

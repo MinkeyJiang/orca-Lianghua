@@ -821,13 +821,18 @@ class TestSpot:
         assert second.json()["data"] == results["main"].json()["data"]
 
     def test_upstream_fail_degrades(self, client, monkeypatch, reset_spot_cache):
+        """board-fe-2：东财失败后自动切备用源；备用也全失败才 503（reason 汇总三源）。"""
         monkeypatch.setattr(
             sidecar_app.ak, "stock_zh_a_spot_em", make_call(ConnectionError("em down"))
+        )
+        monkeypatch.setattr(
+            sidecar_app.ak, "stock_info_a_code_name", make_call(ConnectionError("universe down"))
         )
         resp = client.get("/spot")
         assert resp.status_code == 503
         body = resp.json()
         assert body["degraded"] is True
+        assert "all spot sources failed" in body["reason"]
         assert "em down" in body["reason"]
 
     def test_empty_snapshot_degrades(self, client, monkeypatch, reset_spot_cache):
@@ -847,6 +852,10 @@ class TestSpot:
             return fake_spot_df()
 
         monkeypatch.setattr(sidecar_app.ak, "stock_zh_a_spot_em", flaky)
+        # 备用源同步置败（隔离网络：本用例只验证主源失败不落缓存，不验证备用链路）
+        monkeypatch.setattr(
+            sidecar_app.ak, "stock_info_a_code_name", make_call(ConnectionError("universe down"))
+        )
         r1 = client.get("/spot")
         assert r1.status_code == 503
         state["fail"] = False
@@ -857,7 +866,8 @@ class TestSpot:
         """N2（批3b）: single-flight follower 等不到 leader 结果时必须降级 ok:false，
         不再返回 ok:true 空快照（count:0 会被下游误当有效数据）。"""
         import threading
-        unsignaled = threading.Event()  # never set: leader never finishes
+
+        unsignaled = threading.Event()  # never set: leader never finishes
         monkeypatch.setattr(sidecar_app, "_SPOT_INFLIGHT", unsignaled)
         # Shorten the follower wait so the test stays fast (default ~50s).
         monkeypatch.setattr(sidecar_app, "AK_TIMEOUT", 0.2)
@@ -1024,3 +1034,263 @@ class TestFactors:
         assert body["ok"] is False
         assert "single-flight" in body["reason"]
         assert body.get("data") is None
+
+
+# ---------------------------------------------------------------------------
+# Spot backup sources (board-fe-2 §1-③): eastmoney clist fails → auto-switch to
+# tencent qt.gtimg.cn / sina hq.sinajs.cn. All network layers monkeypatched;
+# no real network in CI.
+# ---------------------------------------------------------------------------
+
+
+def fake_universe_df() -> pd.DataFrame:
+    return pd.DataFrame(
+        [
+            {"code": "600001", "name": "测试一号"},
+            {"code": "000002", "name": "测试二号"},
+            {"code": "300003", "name": "测试三号"},
+        ]
+    )
+
+
+def fake_tencent_text() -> str:
+    # Field order per qt.gtimg.cn: 0=marker 1=name 2=code 3=price 4=prev_close
+    # ... 31=涨跌 32=涨跌% 36=成交量(手) 37=成交额(万)
+    fields = ["1"] * 38
+    fields[1] = "测试一号"
+    fields[3] = "12.34"
+    fields[4] = "11.75"
+    fields[31] = "0.59"
+    fields[32] = "5.02"
+    fields[36] = "1234"  # 手
+    fields[37] = "15225.6"  # 万
+    line1 = 'v_sh600001="' + "~".join(fields) + '";'
+    fields2 = ["1"] * 38
+    fields2[1] = "测试二号"
+    fields2[3] = "0.00"  # 停牌/无效行：现价为 0 → _parse 后由 price None 判定不成立，
+    # 改用解析判定：腾讯 0 价行在 _fetch_spot_backup_tencent 里用 price<=0 剔除（不虚构）
+    fields2[4] = "5.67"
+    line2 = 'v_sz000002="' + "~".join(fields2) + '";'
+    return line1 + line2
+
+
+class _FakeResponse:
+    def __init__(self, text: str, status_code: int = 200):
+        self.text = text
+        self.status_code = status_code
+
+    def raise_for_status(self) -> None:
+        if self.status_code >= 400:
+            raise RuntimeError(f"HTTP {self.status_code}")
+
+
+class TestSpotBackupSources:
+    @pytest.fixture()
+    def reset_spot_cache2(self):
+        sidecar_app._SPOT_CACHE["data"] = None
+        sidecar_app._SPOT_CACHE["ts"] = 0.0
+        yield
+        sidecar_app._SPOT_CACHE["data"] = None
+        sidecar_app._SPOT_CACHE["ts"] = 0.0
+
+    def test_em_fails_tencent_succeeds(self, client, monkeypatch, reset_spot_cache2):
+        """东财失败（模拟容器内 clist 反爬）→ 自动切腾讯备用源出数据。"""
+        monkeypatch.setattr(
+            sidecar_app.ak, "stock_zh_a_spot_em", make_call(ConnectionError("em clist blocked"))
+        )
+        monkeypatch.setattr(
+            sidecar_app.ak, "stock_info_a_code_name", make_call(fake_universe_df())
+        )
+        monkeypatch.setattr(sidecar_app.requests, "get", lambda *a, **kw: _FakeResponse(fake_tencent_text()))
+        resp = client.get("/spot")
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["ok"] is True
+        stocks = body["data"]["stocks"]
+        assert body["data"]["source"] == "tencent-backup"
+        codes = [s["code"] for s in stocks]
+        assert codes == ["SH600001"]  # 停牌 0 价行被剔除
+        first = stocks[0]
+        assert first["price"] == 12.34
+        assert first["pct_chg"] == 5.02
+        assert first["volume"] == 123400  # 手→股 ×100
+        assert first["amount"] == 152256000.0  # 万→元 ×10000
+        assert first["source"] == "tencent-backup"
+
+    def test_em_and_tencent_fail_sina_succeeds(self, client, monkeypatch, reset_spot_cache2):
+        """东财+腾讯都失败 → 切新浪备用源出数据（pct_chg 现算）。"""
+        monkeypatch.setattr(
+            sidecar_app.ak, "stock_zh_a_spot_em", make_call(ConnectionError("em down"))
+        )
+        monkeypatch.setattr(
+            sidecar_app.ak, "stock_info_a_code_name", make_call(fake_universe_df())
+        )
+        calls = {"n": 0}
+
+        def fake_get(url, *a, **kw):
+            calls["n"] += 1
+            if "gtimg.cn" in url:
+                raise ConnectionError("tencent down")
+            assert "sinajs.cn" in url
+            assert kw.get("headers", {}).get("Referer") == "https://finance.sina.com.cn"
+            text = (
+                'var hq_str_sz300003="测试三号,10.00,9.50,9.98,10.10,9.40,9.98,9.98,'
+                '500000,4985000.00,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,2026-12-29,15:00:03";'
+            )
+            return _FakeResponse(text)
+
+        monkeypatch.setattr(sidecar_app.requests, "get", fake_get)
+        resp = client.get("/spot")
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["ok"] is True
+        assert body["data"]["source"] == "sina-backup"
+        stocks = body["data"]["stocks"]
+        assert [s["code"] for s in stocks] == ["SZ300003"]
+        first = stocks[0]
+        assert first["price"] == 9.98
+        assert first["pct_chg"] == 5.0526  # (9.98/9.50-1)*100 ≈ 5.0526（round4）
+        assert calls["n"] == 2  # one tencent attempt + one sina batch
+
+    def test_all_sources_fail_degrades(self, client, monkeypatch, reset_spot_cache2):
+        """三源全失败 → 503 降级，reason 汇总三源（绝不虚构 ok:true 空数据）。"""
+        monkeypatch.setattr(
+            sidecar_app.ak, "stock_zh_a_spot_em", make_call(ConnectionError("em down"))
+        )
+        monkeypatch.setattr(
+            sidecar_app.ak, "stock_info_a_code_name", make_call(ConnectionError("universe down"))
+        )
+        resp = client.get("/spot")
+        assert resp.status_code == 503
+        body = resp.json()
+        assert body["ok"] is False
+        assert body["degraded"] is True
+        assert "all spot sources failed" in body["reason"]
+        assert "em down" in body["reason"] and "universe down" in body["reason"]
+
+    def test_primary_source_still_works(self, client, monkeypatch, reset_spot_cache2):
+        """东财可达时主源优先（行为零变化），不带 backup source 标注。"""
+        monkeypatch.setattr(
+            sidecar_app.ak, "stock_zh_a_spot_em", make_call(fake_spot_df())
+        )
+        resp = client.get("/spot")
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["ok"] is True
+        assert body["data"].get("source") is None  # 主源不标 backup
+
+
+# ---------------------------------------------------------------------------
+# Industry mapping (board-fe-2 §1-②): THS industry boards → {code: industry}.
+# Coverage disclosure (PM 口径④): A股 only; HK/US not covered (no free source).
+# ---------------------------------------------------------------------------
+
+
+def fake_ths_boards_df() -> pd.DataFrame:
+    return pd.DataFrame([{"name": "酿酒行业"}, {"name": "半导体"}])
+
+
+def fake_ths_cons_df(board: str) -> pd.DataFrame:
+    if board == "酿酒行业":
+        return pd.DataFrame([{"代码": "600519", "名称": "贵州茅台"}])
+    return pd.DataFrame([{"代码": "000002", "名称": "测试二号"}])
+
+
+def _has_ths_fns() -> bool:
+    """akshare 1.18.88 是否带同花顺行业接口（无则 TestIndustryMap 用例 skip）。"""
+    return all(
+        hasattr(sidecar_app.ak, n)
+        for n in ("stock_board_industry_name_ths", "stock_board_industry_cons_ths")
+    )
+
+
+requires_ths = pytest.mark.skipif(
+    not _has_ths_fns(), reason="akshare version lacks THS industry endpoints"
+)
+
+
+class TestIndustryMap:
+    @pytest.fixture()
+    def reset_industry_cache(self):
+        sidecar_app._INDUSTRY_CACHE["data"] = None
+        sidecar_app._INDUSTRY_CACHE["ts"] = 0.0
+        yield
+        sidecar_app._INDUSTRY_CACHE["data"] = None
+        sidecar_app._INDUSTRY_CACHE["ts"] = 0.0
+
+    @requires_ths
+    def test_industry_map_structure(self, client, monkeypatch, reset_industry_cache):
+        monkeypatch.setattr(
+            sidecar_app.ak, "stock_board_industry_name_ths", make_call(fake_ths_boards_df())
+        )
+        monkeypatch.setattr(
+            sidecar_app.ak,
+            "stock_board_industry_cons_ths",
+            lambda symbol="": fake_ths_cons_df(symbol),
+        )
+        resp = client.get("/industry-map")
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["ok"] is True
+        data = body["data"]
+        assert data["source"] == "ths-industry-cons"
+        assert data["count"] == 2
+        assert data["mapping"]["SH600519"] == "酿酒行业"
+        assert data["mapping"]["SZ000002"] == "半导体"
+
+    @requires_ths
+    def test_industry_map_partial_board_failure(self, client, monkeypatch, reset_industry_cache):
+        """单板块失败跳过不中断全量；全失败才 503。"""
+        monkeypatch.setattr(
+            sidecar_app.ak, "stock_board_industry_name_ths", make_call(fake_ths_boards_df())
+        )
+
+        def cons(symbol=""):
+            if symbol == "半导体":
+                raise ConnectionError("board fetch down")
+            return fake_ths_cons_df(symbol)
+
+        monkeypatch.setattr(sidecar_app.ak, "stock_board_industry_cons_ths", cons)
+        resp = client.get("/industry-map")
+        assert resp.status_code == 200
+        mapping = resp.json()["data"]["mapping"]
+        assert "SH600519" in mapping
+        assert "SZ000002" not in mapping
+
+    @requires_ths
+    def test_industry_map_all_fail_degrades(self, client, monkeypatch, reset_industry_cache):
+        monkeypatch.setattr(
+            sidecar_app.ak, "stock_board_industry_name_ths", make_call(ConnectionError("ths down"))
+        )
+        resp = client.get("/industry-map")
+        assert resp.status_code == 503
+        body = resp.json()
+        assert body["ok"] is False
+        assert body["degraded"] is True
+
+    @requires_ths
+    def test_industry_map_empty_degrades(self, client, monkeypatch, reset_industry_cache):
+        monkeypatch.setattr(
+            sidecar_app.ak, "stock_board_industry_name_ths", make_call(pd.DataFrame())
+        )
+        resp = client.get("/industry-map")
+        assert resp.status_code == 503
+
+    @requires_ths
+    def test_industry_map_cache_hit(self, client, monkeypatch, reset_industry_cache):
+        calls = {"n": 0}
+
+        def counting_boards(*a, **kw):
+            calls["n"] += 1
+            return fake_ths_boards_df()
+
+        monkeypatch.setattr(sidecar_app.ak, "stock_board_industry_name_ths", counting_boards)
+        monkeypatch.setattr(
+            sidecar_app.ak,
+            "stock_board_industry_cons_ths",
+            lambda symbol="": fake_ths_cons_df(symbol),
+        )
+        r1 = client.get("/industry-map")
+        r2 = client.get("/industry-map")
+        assert r1.status_code == 200 and r2.status_code == 200
+        assert calls["n"] == 1  # TTL 缓存命中

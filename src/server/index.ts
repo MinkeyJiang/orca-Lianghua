@@ -35,6 +35,7 @@ import { createObservationRouter } from "./observation/routes.js";
 import { createBacktestV2Router } from "./execution/routes.js";
 import { createValidationRouter } from "./validation/routes.js";
 import { buildWorkspace } from "./workspace.js";
+import { backfillIndustry, industryBreakdown } from "./industry.js";
 import { listTrackerRows, trackerSummary, trackingBatchQuery } from "./signal-tracker.js";
 import { latestPushMessage, listPushMessages, markPushRead, generateAndStorePush } from "./postclose.js";
 import { buildStrategyBoard } from "./strategy-board.js";
@@ -813,6 +814,36 @@ export function createApp(
       const date = dateRaw || beijingToday();
       const result = await generateAndStorePush(date, { force: body.force === true });
       res.json({ date, ...result });
+    }),
+  );
+
+  // ---------- board-fe-2 §1-②：行业数据源接入（stock_meta.industry 回填） ----------
+  // POST /api/v2/industry/backfill：拉侧车 /industry-map（同花顺行业源）→ UPSERT
+  // stock_meta.industry。降级信封：侧车不可用/空映射 → ok:false + reason，绝不虚构。
+  // 覆盖范围：仅 A 股（SH/SZ/BJ）；港股/美股无可用免费源保持 NULL（coverageNote 披露）。
+  app.post(
+    "/api/v2/industry/backfill",
+    wrap(async (_req, res) => {
+      const r = await backfillIndustry();
+      if (!r.ok) {
+        res.status(503).json(r);
+        return;
+      }
+      res.json(r);
+    }),
+  );
+
+  // GET /api/v2/industry/breakdown：持仓行业分布（workspace「持仓板块」数据源；
+  // weightPercent 缺失行不参与聚合但计数保留；行业缺失显式 null 桶垫底，不虚构归属）。
+  app.get(
+    "/api/v2/industry/breakdown",
+    wrap(async (_req, res) => {
+      const view = await buildPositionsView();
+      const positions = (view.positions ?? []).map((p: { code: string; weightPercent: number | null }) => ({
+        code: p.code,
+        weightPercent: p.weightPercent,
+      }));
+      res.json(industryBreakdown(positions));
     }),
   );
 

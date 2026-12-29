@@ -1,0 +1,297 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>热力盯盘 · 股票看板</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🔥</text></svg>" />
+  <style>
+    /* 样式沿用 index.html 现有设计语言（同变量同控件），不另造一套 */
+    :root {
+      --bg: #0d1117; --panel: #161b22; --panel-2: #1c2333; --border: #2d333b;
+      --text: #e6edf3; --text-dim: #8b949e; --accent: #58a6ff; --accent-2: #d2a8ff;
+      --up: #f85149; --down: #3fb950; --warn: #d29922;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; background: var(--bg); color: var(--text); font-size: 14px; line-height: 1.5;
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif;
+    }
+    a { color: var(--accent); }
+    .container { max-width: 1280px; margin: 0 auto; padding: 0 20px 40px; }
+    header.topbar {
+      position: sticky; top: 0; z-index: 50; background: rgba(13,17,23,.92); backdrop-filter: blur(8px);
+      border-bottom: 1px solid var(--border); padding: 12px 20px;
+      display: flex; align-items: center; gap: 16px; flex-wrap: wrap;
+    }
+    .topbar h1 { font-size: 18px; margin: 0; letter-spacing: 1px; }
+    .topbar .subtitle { color: var(--text-dim); font-size: 12px; }
+    .spacer { flex: 1; }
+    nav.page-nav { display: flex; gap: 2px; flex-wrap: wrap; }
+    nav.page-nav a { padding: 5px 12px; border-radius: 6px; font-size: 13px; font-weight: 500; color: var(--text-dim); text-decoration: none; }
+    nav.page-nav a:hover { background: #21262d; color: var(--text); }
+    nav.page-nav a.active { background: #1f6feb; color: #fff; }
+
+    button {
+      background: #21262d; color: var(--text); border: 1px solid var(--border); border-radius: 6px;
+      padding: 6px 14px; cursor: pointer; font-size: 13px;
+    }
+    button:hover { background: #30363d; border-color: #8b949e; }
+    button:disabled { opacity: .5; cursor: not-allowed; }
+    button.active { background: #1f6feb; border-color: #1f6feb; color: #fff; }
+
+    .card { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 16px; margin-top: 16px; }
+    .card h2 { font-size: 15px; margin: 0 0 12px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .card h2 .hint { font-weight: normal; font-size: 12px; color: var(--text-dim); }
+
+    .toolbar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 12px; }
+
+    table { width: 100%; border-collapse: collapse; }
+    th, td { padding: 8px 10px; text-align: right; border-bottom: 1px solid var(--border); white-space: nowrap; }
+    th { color: var(--text-dim); font-weight: 500; font-size: 12px; }
+    th:first-child, td:first-child, th:nth-child(2), td:nth-child(2), th:nth-child(3), td:nth-child(3) { text-align: left; }
+    tbody tr:hover { background: var(--panel-2); }
+    td.num { font-variant-numeric: tabular-nums; }
+    .code-link { color: var(--accent); cursor: pointer; text-decoration: none; }
+    .code-link:hover { text-decoration: underline; }
+    .up { color: var(--up); } .down { color: var(--down); } .flat { color: var(--text-dim); } .muted { color: var(--text-dim); }
+    .empty-hint { color: var(--text-dim); padding: 18px 6px; text-align: center; }
+
+    /* 热力块：涨跌幅着色矩形（红涨绿跌，透明度随幅度分层；缺失不虚构显式灰块） */
+    .heat-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 6px; }
+    .heat-cell {
+      border-radius: 6px; padding: 8px 10px; border: 1px solid var(--border);
+      display: flex; flex-direction: column; gap: 2px; min-height: 64px;
+      cursor: pointer; text-decoration: none; color: var(--text);
+    }
+    .heat-cell:hover { filter: brightness(1.2); }
+    .heat-cell .h-name { font-size: 12px; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .heat-cell .h-code { font-size: 11px; color: var(--text-dim); }
+    .heat-cell .h-pct { font-size: 15px; font-weight: 700; font-variant-numeric: tabular-nums; }
+    .heat-cell.flat-cell { opacity: .55; }
+
+    .degraded-box {
+      border: 1px solid rgba(210,153,34,.55); background: rgba(210,153,34,.08);
+      border-radius: 10px; padding: 18px; text-align: center; color: var(--warn); margin-top: 8px;
+    }
+    .degraded-box .retry-in { color: var(--text-dim); font-size: 12px; margin-top: 6px; }
+    #market-toast { text-align: right; color: var(--text-dim); font-size: 12px; min-height: 18px; margin: 8px 0 0; }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <h1>🔥 热力盯盘</h1>
+    <span class="subtitle">全市场实时热力 · 数据源侧车快照（降级不虚构）</span>
+    <span class="spacer"></span>
+    <nav class="page-nav" aria-label="页面导航">
+      <a href="/">首页</a>
+      <a class="active" href="/market.html" aria-current="page">热力盯盘</a>
+      <a href="/signals.html">信号</a>
+      <a href="/recommend.html">推荐</a>
+      <a href="/positions.html" title="建设中">持仓</a>
+      <a href="/strategy.html">策略</a>
+      <a href="/workspace.html">工作台</a>
+    </nav>
+  </header>
+
+  <div class="container">
+    <section class="card" id="heat-card">
+      <h2>
+        全市场热力
+        <span class="hint" id="heat-meta">加载中…</span>
+        <span class="spacer" style="flex:1"></span>
+        <button id="btn-market-retry" title="立即重试">⟳ 重试</button>
+      </h2>
+      <!-- 市场筛选（PM 口径②：全部/大A/创业板/港股/美股 五选项，前端过滤） -->
+      <div class="toolbar" id="market-filter-bar" role="group" aria-label="市场筛选"></div>
+      <div class="heat-grid" id="heat-grid">
+        <div class="empty-hint">加载中…</div>
+      </div>
+      <p id="market-toast"></p>
+    </section>
+
+    <section class="card" id="rank-card">
+      <h2>涨幅榜 Top20 <span class="hint" id="rank-fetched-at"></span></h2>
+      <div style="overflow-x:auto">
+        <table class="rank-table">
+          <thead>
+            <tr>
+              <th>#</th><th>股市</th><th>代码</th><th>名称</th><th>现价</th><th>涨跌幅</th><th>成交额(万)</th>
+            </tr>
+          </thead>
+          <tbody id="rank-tbody">
+            <tr><td colspan="7" class="empty-hint">加载中…</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+
+  <script type="module">
+    "use strict";
+    import { splitCodeDisplay, matchesMarketFilter, MARKET_FILTERS } from "/market-code.js";
+
+    const state = { stocks: [], filter: "all", degraded: false, retryTimer: null, retrySecs: 30 };
+
+    const $ = (sel) => document.querySelector(sel);
+    function esc(s) {
+      return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+    }
+    function fmt(n, digits = 2) {
+      if (n == null || Number.isNaN(Number(n))) return "--";
+      return Number(n).toLocaleString("zh-CN", { minimumFractionDigits: digits, maximumFractionDigits: digits });
+    }
+    function fmtPctValue(p) {
+      if (p == null || Number.isNaN(Number(p))) return "--";
+      const v = Number(p);
+      return `${v > 0 ? "+" : ""}${v.toFixed(2)}%`;
+    }
+    function cls(v) {
+      const n = Number(v);
+      if (!Number.isFinite(n) || n === 0) return "flat";
+      return n > 0 ? "up" : "down";
+    }
+
+    // ---- 市场筛选按钮条（五选项，前端过滤，样式沿用现有） ----
+    function renderFilterBar() {
+      const bar = $("#market-filter-bar");
+      bar.innerHTML = MARKET_FILTERS.map(
+        (f) => `<button data-filter="${f.key}" class="${state.filter === f.key ? "active" : ""}">${f.label}</button>`,
+      ).join("");
+    }
+
+    function filteredStocks() {
+      if (state.filter === "all") return state.stocks;
+      return state.stocks.filter((s) => matchesMarketFilter(s.code, state.filter));
+    }
+
+    // ---- 热力色阶：涨跌幅 → 背景色（红涨绿跌，幅度→透明度分层；缺失=灰块不虚构） ----
+    function heatStyle(pct) {
+      if (pct == null || !Number.isFinite(Number(pct))) {
+        return `background:var(--panel-2);opacity:.6`;
+      }
+      const v = Math.max(-10, Math.min(10, Number(pct)));
+      const alpha = (Math.abs(v) / 10) * 0.55 + 0.08;
+      const color = v > 0 ? `rgba(248,81,73,${alpha.toFixed(3)})` : v < 0 ? `rgba(63,185,80,${alpha.toFixed(3)})` : "var(--panel-2)";
+      return `background:${color}`;
+    }
+
+    function renderHeat() {
+      const grid = $("#heat-grid");
+      const meta = $("#heat-meta");
+      const list = filteredStocks();
+      if (state.stocks.length === 0) {
+        grid.innerHTML = `<div class="empty-hint">暂无快照数据</div>`;
+        meta.textContent = "";
+        return;
+      }
+      if (list.length === 0) {
+        // 空结果如实显示（PM 口径：该市场无标的）
+        grid.innerHTML = `<div class="empty-hint">该市场无标的</div>`;
+        meta.textContent = `已筛选 0 / ${state.stocks.length}`;
+        return;
+      }
+      meta.textContent = `${list.length} / ${state.stocks.length} 只`;
+      grid.innerHTML = list
+        .slice(0, 300) // 热力块上限 300（渲染性能；榜单为完整排序面）
+        .map((s) => {
+          const d = splitCodeDisplay(s.code);
+          const pct = s.pct_chg;
+          return `<a class="heat-cell ${pct == null ? "flat-cell" : ""}" style="${heatStyle(pct)}"
+            href="/?code=${encodeURIComponent(s.code)}" title="${esc(s.name || s.code)}">
+            <span class="h-name">${esc(s.name || "—")}</span>
+            <span class="h-code">${esc(d.marketLabel)} ${esc(d.code)}</span>
+            <span class="h-pct ${cls(pct)}">${fmtPctValue(pct)}</span>
+          </a>`;
+        })
+        .join("");
+    }
+
+    function renderRank(stocks) {
+      const tbody = $("#rank-tbody");
+      if (!Array.isArray(stocks) || stocks.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="7" class="empty-hint">暂无快照数据</td></tr>`;
+        return;
+      }
+      tbody.innerHTML = stocks
+        .map((s, i) => {
+          const d = splitCodeDisplay(s.code);
+          const amtWan = s.amount != null ? fmt(s.amount / 10000, 0) : "--";
+          return `<tr>
+            <td class="muted">${i + 1}</td>
+            <td>${esc(d.marketLabel)}</td>
+            <td><a class="code-link" href="/?code=${encodeURIComponent(s.code)}">${esc(d.code)}</a></td>
+            <td>${esc(s.name || "")}</td>
+            <td class="num">${fmt(s.price)}</td>
+            <td class="num ${cls(s.pct_chg)}">${fmtPctValue(s.pct_chg)}</td>
+            <td class="num muted">${amtWan}</td>
+          </tr>`;
+        })
+        .join("");
+    }
+
+    // ---- 降级态：如实显示 + 自动重试倒计时（不做假数据） ----
+    function renderDegraded(reason) {
+      state.degraded = true;
+      const grid = $("#heat-grid");
+      grid.innerHTML = `<div class="degraded-box" id="degraded-box">
+          <div>数据源暂不可用${reason ? `（${esc(String(reason)).slice(0, 120)}）` : ""}</div>
+          <div class="retry-in" id="retry-in"></div>
+        </div>`;
+      $("#rank-tbody").innerHTML = `<tr><td colspan="7" class="empty-hint">数据源暂不可用（降级重试中，不做假数据）</td></tr>`;
+      $("#heat-meta").textContent = "降级";
+      state.retrySecs = 30;
+      clearInterval(state.retryTimer);
+      state.retryTimer = setInterval(() => {
+        state.retrySecs -= 1;
+        const el = $("#retry-in");
+        if (!el) { clearInterval(state.retryTimer); return; }
+        if (state.retrySecs <= 0) {
+          clearInterval(state.retryTimer);
+          load();
+          return;
+        }
+        el.textContent = `${state.retrySecs}s 后自动重试…`;
+      }, 1000);
+    }
+
+    async function load() {
+      clearInterval(state.retryTimer);
+      try {
+        const res = await fetch("/api/spot/rank?limit=100");
+        const body = await res.json();
+        if (!res.ok || !body.ok) {
+          renderDegraded(body.reason || `HTTP ${res.status}`);
+          return;
+        }
+        state.degraded = false;
+        state.stocks = Array.isArray(body.stocks) ? body.stocks : [];
+        $("#heat-meta").textContent = "";
+        if (body.fetchedAt) {
+          $("#rank-fetched-at").textContent = `快照 ${String(body.fetchedAt).slice(11, 19)}`;
+        }
+        renderFilterBar();
+        renderHeat();
+        // 榜单 Top20：pct_chg 降序（服务端已排序，前端按筛选后再截取展示）
+        renderRank(filteredStocks().slice(0, 20));
+      } catch (e) {
+        renderDegraded(e.message);
+      }
+    }
+
+    $("#market-filter-bar").addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-filter]");
+      if (!btn) return;
+      state.filter = btn.dataset.filter;
+      renderFilterBar();
+      renderHeat();
+      renderRank(filteredStocks().slice(0, 20));
+    });
+    $("#btn-market-retry").addEventListener("click", () => load());
+
+    // rt-dashboard-v1 §3：页面档位 30s 自动刷新（degraded 时由 renderDegraded 的 30s 倒计时接管）
+    setInterval(() => { if (!state.degraded) load(); }, 30000);
+    load();
+  </script>
+</body>
+</html>

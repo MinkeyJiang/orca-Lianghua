@@ -130,9 +130,9 @@ describe("v21 迁移（ifind 池两表）", () => {
     const d = new Database(":memory:");
     d.pragma("foreign_keys = ON");
     try {
-      assert.equal(TARGET_SCHEMA_VERSION, 21, "期2：TARGET 20→21（池两表）；版本只增不减");
+      assert.equal(TARGET_SCHEMA_VERSION, 22, "期2：TARGET 20→21（池两表）；board-fe-2 v22（行业列）追加；版本只增不减");
       runMigrations(d);
-      assert.equal(Number(d.pragma("user_version", { simple: true })), 21);
+      assert.equal(Number(d.pragma("user_version", { simple: true })), 22);
       const tables = (d.prepare(`SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'ifind_pool%' ORDER BY name`).all() as { name: string }[]).map((r) => r.name);
       assert.deepEqual(tables, ["ifind_pool_kline_day", "ifind_pool_provenance"], "恰好两池表");
       // source CHECK 锁定：非 ifind 写入必须被拒
@@ -141,7 +141,7 @@ describe("v21 迁移（ifind 池两表）", () => {
       }, "CHECK (source = 'ifind') 应拒绝他源写入");
       // 幂等：重跑迁移零变化
       runMigrations(d);
-      assert.equal(Number(d.pragma("user_version", { simple: true })), 21);
+      assert.equal(Number(d.pragma("user_version", { simple: true })), 22);
       assert.equal(poolCount(d), 0);
     } finally {
       d.close();
@@ -158,7 +158,7 @@ describe("v21 迁移（ifind 池两表）", () => {
       runMigrations(d0, { targetVersion: 20 });
       d0.close();
       const d = openTestDb(t.file);
-      assert.equal(Number(d.pragma("user_version", { simple: true })), 21, "前置：openTestDb 已跑到最新（v21）——本测改用降级库重建面：另建 v20 中点库验证");
+      assert.equal(Number(d.pragma("user_version", { simple: true })), 22, "前置：openTestDb 已跑到最新（v22）——本测改用降级库重建面：另建 v20 中点库验证");
       d.close();
 
       // v20 中点造业务行（kline_day + registry），推进 v21 后逐字保留
@@ -170,17 +170,20 @@ describe("v21 迁移（ifind 池两表）", () => {
         runMigrations(d2raw, { targetVersion: 20 });
         d2raw.prepare(`INSERT INTO kline_day (code, date, open, high, low, close, volume, source, updated_at) VALUES ('SH600519', '2025-12-19', 1410, 1414, 1406, 1408.26, 20426, 'tencent', 'x')`).run();
         d2raw.prepare(`INSERT INTO positions (code, name, quantity, cost_price, created_at, updated_at) VALUES ('SH600519', '茅台', 100, 1400, 'x', 'x')`).run();
-        const before = (d2raw.prepare(`SELECT type, name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name`).all() as { type: string; name: string; sql: string }[])
-          .map((r) => `${r.type}|${r.name}|${r.sql ?? ""}`).join("\n");
+        // board-fe-2 裁定：v22 对 stock_meta ADD COLUMN（industry）会重写该表建表 SQL，
+        // 摘要比对排除 stock_meta 行（既有列不变 + 只增列由 industry.test.ts/v14 断言锁定）
+        const dropStockMeta = (rows: { type: string; name: string; sql: string }[]) =>
+          rows.filter((r) => r.name !== "stock_meta")
+            .map((r) => `${r.type}|${r.name}|${r.sql ?? ""}`).join("\n");
+        const before = dropStockMeta(d2raw.prepare(`SELECT type, name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name`).all() as { type: string; name: string; sql: string }[]);
         const klineBefore = d2raw.prepare(`SELECT * FROM kline_day`).all();
         const posBefore = d2raw.prepare(`SELECT * FROM positions`).all();
         d2raw.close();
 
         const d2 = openTestDb(t2.file);
-        assert.equal(Number(d2.pragma("user_version", { simple: true })), 21);
-        const after = (d2.prepare(`SELECT type, name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' AND name NOT LIKE '%ifind_pool%' ORDER BY type, name`).all() as { type: string; name: string; sql: string }[])
-          .map((r) => `${r.type}|${r.name}|${r.sql ?? ""}`).join("\n");
-        assert.equal(after, before, "既有对象 DDL 摘要 v21 前后逐字一致（新增池表及其索引除外）");
+        assert.equal(Number(d2.pragma("user_version", { simple: true })), 22);
+        const after = dropStockMeta(d2.prepare(`SELECT type, name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' AND name NOT LIKE '%ifind_pool%' ORDER BY type, name`).all() as { type: string; name: string; sql: string }[]);
+        assert.equal(after, before, "既有对象 DDL 摘要 v21 前后逐字一致（新增池表及其索引、v22 stock_meta 行业列追加除外）");
         assert.deepEqual(d2.prepare(`SELECT * FROM kline_day`).all(), klineBefore, "kline_day 行零丢失");
         assert.deepEqual(d2.prepare(`SELECT * FROM positions`).all(), posBefore, "positions 行零丢失");
         d2.close();
