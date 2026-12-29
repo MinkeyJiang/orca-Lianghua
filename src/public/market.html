@@ -5,59 +5,66 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>热力盯盘 · 股票看板</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🔥</text></svg>" />
+  <script>
+    // 主题防闪白：读 localStorage 直接设 data-theme（首帧即目标主题）；token 契约见 src/public/theme.js
+    (function () {
+      try {
+        var t = localStorage.getItem("rt-theme");
+        if (t === "dark" || t === "contrast") document.documentElement.setAttribute("data-theme", t);
+      } catch (e) {}
+    })();
+  </script>
+  <link rel="stylesheet" href="/tokens.css" />
   <style>
-    /* 样式沿用 index.html 现有设计语言（同变量同控件），不另造一套 */
-    :root {
-      --bg: #0d1117; --panel: #161b22; --panel-2: #1c2333; --border: #2d333b;
-      --text: #e6edf3; --text-dim: #8b949e; --accent: #58a6ff; --accent-2: #d2a8ff;
-      --up: #f85149; --down: #3fb950; --warn: #d29922;
-    }
+    /* board-fe-3 任务B：删除页内独立 :root（GitHub Dark 写死深色）——色彩/间距/圆角全量走
+       tokens.css（三主题），主题切换接 theme.js（与 index 同口径：localStorage rt-theme）。
+       热力图取色改 CSS 变量（getComputedStyle 读 --up/--down 后算 alpha），涨跌语义三主题锁死。 */
     * { box-sizing: border-box; }
     body {
-      margin: 0; background: var(--bg); color: var(--text); font-size: 14px; line-height: 1.5;
-      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif;
+      margin: 0; font-size: 14px; line-height: 1.5;
     }
     a { color: var(--accent); }
     .container { max-width: 1280px; margin: 0 auto; padding: 0 20px 40px; }
     header.topbar {
-      position: sticky; top: 0; z-index: 50; background: rgba(13,17,23,.92); backdrop-filter: blur(8px);
+      position: sticky; top: 0; z-index: 50; background: var(--topbar-bg); backdrop-filter: blur(8px);
       border-bottom: 1px solid var(--border); padding: 12px 20px;
       display: flex; align-items: center; gap: 16px; flex-wrap: wrap;
     }
     .topbar h1 { font-size: 18px; margin: 0; letter-spacing: 1px; }
-    .topbar .subtitle { color: var(--text-dim); font-size: 12px; }
+    .topbar .subtitle { color: var(--text-muted); font-size: 12px; }
     .spacer { flex: 1; }
     nav.page-nav { display: flex; gap: 2px; flex-wrap: wrap; }
-    nav.page-nav a { padding: 5px 12px; border-radius: 6px; font-size: 13px; font-weight: 500; color: var(--text-dim); text-decoration: none; }
-    nav.page-nav a:hover { background: #21262d; color: var(--text); }
-    nav.page-nav a.active { background: #1f6feb; color: #fff; }
+    nav.page-nav a { padding: 5px 12px; border-radius: 6px; font-size: 13px; font-weight: 500; color: var(--text-muted); text-decoration: none; }
+    nav.page-nav a:hover { background: var(--control-hover); color: var(--text); }
+    nav.page-nav a.active { background: var(--active-nav-bg); color: var(--on-accent); }
 
     button {
-      background: #21262d; color: var(--text); border: 1px solid var(--border); border-radius: 6px;
+      background: var(--control-bg); color: var(--text); border: 1px solid var(--control-border); border-radius: var(--radius-s);
       padding: 6px 14px; cursor: pointer; font-size: 13px;
     }
-    button:hover { background: #30363d; border-color: #8b949e; }
+    button:hover { background: var(--control-hover); border-color: var(--text-muted); }
     button:disabled { opacity: .5; cursor: not-allowed; }
-    button.active { background: #1f6feb; border-color: #1f6feb; color: #fff; }
+    button.active { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 
-    .card { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 16px; margin-top: 16px; }
+    .card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-m); padding: var(--space-4); margin-top: var(--space-4); box-shadow: var(--shadow-1); }
     .card h2 { font-size: 15px; margin: 0 0 12px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-    .card h2 .hint { font-weight: normal; font-size: 12px; color: var(--text-dim); }
+    .card h2 .hint { font-weight: normal; font-size: 12px; color: var(--text-muted); }
 
     .toolbar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 12px; }
 
     table { width: 100%; border-collapse: collapse; }
     th, td { padding: 8px 10px; text-align: right; border-bottom: 1px solid var(--border); white-space: nowrap; }
-    th { color: var(--text-dim); font-weight: 500; font-size: 12px; }
+    th { color: var(--text-muted); font-weight: 500; font-size: 12px; }
     th:first-child, td:first-child, th:nth-child(2), td:nth-child(2), th:nth-child(3), td:nth-child(3) { text-align: left; }
-    tbody tr:hover { background: var(--panel-2); }
+    tbody tr:hover { background: var(--surface-2); }
     td.num { font-variant-numeric: tabular-nums; }
     .code-link { color: var(--accent); cursor: pointer; text-decoration: none; }
     .code-link:hover { text-decoration: underline; }
-    .up { color: var(--up); } .down { color: var(--down); } .flat { color: var(--text-dim); } .muted { color: var(--text-dim); }
-    .empty-hint { color: var(--text-dim); padding: 18px 6px; text-align: center; }
+    .up { color: var(--up); } .down { color: var(--down); } .flat { color: var(--text-muted); } .muted { color: var(--text-muted); }
+    .empty-hint { color: var(--text-muted); padding: 18px 6px; text-align: center; }
 
-    /* 热力块：涨跌幅着色矩形（红涨绿跌，透明度随幅度分层；缺失不虚构显式灰块） */
+    /* 热力块：涨跌幅着色矩形（红涨绿跌，透明度随幅度分层；缺失不虚构显式灰块）
+       背景 alpha 由 JS 从 --up/--down 取色计算（board-fe-3：不再硬编码 rgba） */
     .heat-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 6px; }
     .heat-cell {
       border-radius: 6px; padding: 8px 10px; border: 1px solid var(--border);
@@ -66,16 +73,19 @@
     }
     .heat-cell:hover { filter: brightness(1.2); }
     .heat-cell .h-name { font-size: 12px; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .heat-cell .h-code { font-size: 11px; color: var(--text-dim); }
+    .heat-cell .h-code { font-size: 11px; color: var(--text-muted); }
     .heat-cell .h-pct { font-size: 15px; font-weight: 700; font-variant-numeric: tabular-nums; }
     .heat-cell.flat-cell { opacity: .55; }
 
-    .degraded-box {
-      border: 1px solid rgba(210,153,34,.55); background: rgba(210,153,34,.08);
-      border-radius: 10px; padding: 18px; text-align: center; color: var(--warn); margin-top: 8px;
+    /* 全站统一降级横幅（board-fe-3 §3-⑤：同一组变量/圆角/边框/内边距） */
+    .state-banner {
+      border: 1px solid var(--warn); background: var(--warn-dim);
+      color: var(--warn);
+      border-radius: var(--radius-m); padding: var(--space-4); text-align: center; margin-top: 8px;
+      font-size: 13px;
     }
-    .degraded-box .retry-in { color: var(--text-dim); font-size: 12px; margin-top: 6px; }
-    #market-toast { text-align: right; color: var(--text-dim); font-size: 12px; min-height: 18px; margin: 8px 0 0; }
+    .state-banner .retry-in { color: var(--text-muted); font-size: 12px; margin-top: 6px; }
+    #market-toast { text-align: right; color: var(--text-muted); font-size: 12px; min-height: 18px; margin: 8px 0 0; }
   </style>
 </head>
 <body>
@@ -88,10 +98,11 @@
       <a class="active" href="/market.html" aria-current="page">热力盯盘</a>
       <a href="/signals.html">信号</a>
       <a href="/recommend.html">推荐</a>
-      <a href="/positions.html" title="建设中">持仓</a>
+      <a href="/positions.html">持仓</a>
       <a href="/strategy.html">策略</a>
       <a href="/workspace.html">工作台</a>
     </nav>
+    <button id="theme-toggle" data-theme-toggle title="切换主题（浅色 → 深色 → 高对比循环）">☀ 浅色</button>
   </header>
 
   <div class="container">
@@ -130,6 +141,9 @@
   <script type="module">
     "use strict";
     import { splitCodeDisplay, matchesMarketFilter, MARKET_FILTERS } from "/market-code.js";
+    import { initTheme } from "/theme.js";
+
+    initTheme();
 
     const state = { stocks: [], filter: "all", degraded: false, retryTimer: null, retrySecs: 30 };
 
@@ -165,15 +179,46 @@
       return state.stocks.filter((s) => matchesMarketFilter(s.code, state.filter));
     }
 
-    // ---- 热力色阶：涨跌幅 → 背景色（红涨绿跌，幅度→透明度分层；缺失=灰块不虚构） ----
+    // ---- 热力色阶：涨跌幅 → 背景色（红涨绿跌，幅度→透明度分层；缺失=灰块不虚构）
+    // board-fe-3：不再硬编码 rgba——从 tokens.css 变量 --up/--down 取色后计算 alpha，
+    // 三主题涨跌色随主题（与 themes 交付的 K线/权益曲线做法一致）。 ----
+    const cssCache = { up: null, down: null, panel2: null, themed: null };
+    function themeKey() {
+      return document.documentElement.getAttribute("data-theme") || "light";
+    }
+    function readHeatColors() {
+      const key = themeKey();
+      if (cssCache.themed === key && cssCache.up) return cssCache;
+      const cs = getComputedStyle(document.documentElement);
+      cssCache.up = cs.getPropertyValue("--up").trim();
+      cssCache.down = cs.getPropertyValue("--down").trim();
+      cssCache.panel2 = cs.getPropertyValue("--surface-2").trim();
+      cssCache.themed = key;
+      return cssCache;
+    }
+    function withAlpha(colorVar, alpha) {
+      // var 颜色可为 #hex 或 rgb()/rgba()：统一转 rgba(r,g,b,alpha)
+      const s = String(colorVar || "").trim();
+      if (!s) return `transparent`;
+      if (s.startsWith("#")) {
+        const h = s.length === 4 ? s.slice(1).split("").map((c) => c + c).join("") : s.slice(1);
+        const r = parseInt(h.slice(0, 2), 16), g = parseInt(h.slice(2, 4), 16), b = parseInt(h.slice(4, 6), 16);
+        return `rgba(${r},${g},${b},${alpha.toFixed(3)})`;
+      }
+      const m = s.match(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/);
+      if (m) return `rgba(${m[1]},${m[2]},${m[3]},${alpha.toFixed(3)})`;
+      return s;
+    }
     function heatStyle(pct) {
       if (pct == null || !Number.isFinite(Number(pct))) {
-        return `background:var(--panel-2);opacity:.6`;
+        return `background:${readHeatColors().panel2 || "var(--surface-2)"};opacity:.6`;
       }
       const v = Math.max(-10, Math.min(10, Number(pct)));
       const alpha = (Math.abs(v) / 10) * 0.55 + 0.08;
-      const color = v > 0 ? `rgba(248,81,73,${alpha.toFixed(3)})` : v < 0 ? `rgba(63,185,80,${alpha.toFixed(3)})` : "var(--panel-2)";
-      return `background:${color}`;
+      const colors = readHeatColors();
+      const base = v > 0 ? colors.up : v < 0 ? colors.down : null;
+      if (!base) return `background:${colors.panel2 || "var(--surface-2)"}`;
+      return `background:${withAlpha(base, alpha)}`;
     }
 
     function renderHeat() {
@@ -230,11 +275,11 @@
         .join("");
     }
 
-    // ---- 降级态：如实显示 + 自动重试倒计时（不做假数据） ----
+    // ---- 降级态：如实显示 + 自动重试倒计时（不做假数据；全站统一横幅样式） ----
     function renderDegraded(reason) {
       state.degraded = true;
       const grid = $("#heat-grid");
-      grid.innerHTML = `<div class="degraded-box" id="degraded-box">
+      grid.innerHTML = `<div class="state-banner" id="degraded-box">
           <div>数据源暂不可用${reason ? `（${esc(String(reason)).slice(0, 120)}）` : ""}</div>
           <div class="retry-in" id="retry-in"></div>
         </div>`;

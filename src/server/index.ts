@@ -82,6 +82,15 @@ export function createApp(
   app.use(express.json());
   app.use(express.static(PUB));
 
+  // board-fe-3 任务A：持仓页显式别名 —— /positions 直接渲染同一文件（200，不 301/302）。
+  // PM 口径：不许重定向糊弄；express.static 只匹配 /positions.html，无扩展名路径需显式 sendFile。
+  app.get(
+    ["/positions", "/positions.html"],
+    (_req, res) => {
+      res.sendFile(path.join(PUB, "positions.html"));
+    },
+  );
+
   // T05（A05）：数据健康质量端点——B 引擎 router 挂载（集成补齐：任务书遗留主管职责）
   app.use(createQualityRouter({ db: getDb() }));
 

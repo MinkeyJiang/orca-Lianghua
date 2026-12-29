@@ -48,6 +48,8 @@
   --accent: #2563eb;
   --accent-2: #7c3aed;
   --warn: #b45309;
+  --warn-dim: rgba(180, 83, 9, 0.1);      /* 降级/警告横幅底（board-fe-3 六页统一） */
+  --on-accent: #ffffff;                     /* accent 实底上的字色（浅色域白字） */
   --danger: #e0202c;        /* 危险=红，与涨同色系（现役口径：卖出/危险徽章同 --up） */
 
   /* 旧名别名（页面存量 <style> 零断引用；后续收敛后可删） */
@@ -124,6 +126,8 @@
   --accent: #58a6ff;
   --accent-2: #d2a8ff;
   --warn: #d29922;
+  --warn-dim: rgba(210, 153, 34, 0.12);
+  --on-accent: #0d1117;                     /* 深色域 accent 亮蓝底 → 深字（对比优先） */
   --danger: #ff6b60;
 
   --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.4);
@@ -162,6 +166,8 @@
   --accent: #003ecc;       /* 深蓝（对 #fff 8.6:1） */
   --accent-2: #5b21b6;
   --warn: #8a4300;         /* 深橙棕（对 #fff 6.8:1） */
+  --warn-dim: rgba(138, 67, 0, 0.1);
+  --on-accent: #ffffff;                     /* 高对比 accent 深蓝底 → 白字 */
   --danger: #c40006;
 
   --shadow-1: none;
