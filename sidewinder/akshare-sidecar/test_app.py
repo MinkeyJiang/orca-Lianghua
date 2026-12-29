@@ -1181,32 +1181,31 @@ class TestSpotBackupSources:
 
 
 # ---------------------------------------------------------------------------
-# Industry mapping (board-fe-2 §1-②): THS industry boards → {code: industry}.
+# Industry mapping (board-fe-2 §1-②): 申万一级行业成分 → {code: industry}。
+# 源：ak.sw_index_first_info + sw_index_third_cons（legulegu，非东财域，实测可用）。
 # Coverage disclosure (PM 口径④): A股 only; HK/US not covered (no free source).
 # ---------------------------------------------------------------------------
 
 
-def fake_ths_boards_df() -> pd.DataFrame:
-    return pd.DataFrame([{"name": "酿酒行业"}, {"name": "半导体"}])
-
-
-def fake_ths_cons_df(board: str) -> pd.DataFrame:
-    if board == "酿酒行业":
-        return pd.DataFrame([{"代码": "600519", "名称": "贵州茅台"}])
-    return pd.DataFrame([{"代码": "000002", "名称": "测试二号"}])
-
-
-def _has_ths_fns() -> bool:
-    """akshare 1.18.88 是否带同花顺行业接口（无则 TestIndustryMap 用例 skip）。"""
-    return all(
-        hasattr(sidecar_app.ak, n)
-        for n in ("stock_board_industry_name_ths", "stock_board_industry_cons_ths")
+def fake_sw_first_info_df() -> pd.DataFrame:
+    """申万一级行业表（legulegu）：行业代码 801xxx.SI 形式。"""
+    return pd.DataFrame(
+        [
+            {"行业代码": "801120.SI", "行业名称": "食品饮料"},
+            {"行业代码": "801770.SI", "行业名称": "通信"},
+        ]
     )
 
 
-requires_ths = pytest.mark.skipif(
-    not _has_ths_fns(), reason="akshare version lacks THS industry endpoints"
-)
+def fake_sw_cons_df(symbol: str) -> pd.DataFrame:
+    """申万行业成分股表：股票代码带后缀（600519.SH 形式），含 申万1级 列。"""
+    if symbol == "801120.SI":
+        return pd.DataFrame(
+            [{"股票代码": "600519.SH", "股票简称": "贵州茅台", "申万1级": "食品饮料"}]
+        )
+    return pd.DataFrame(
+        [{"股票代码": "000002.SZ", "股票简称": "测试二号", "申万1级": "通信"}]
+    )
 
 
 class TestIndustryMap:
@@ -1218,49 +1217,65 @@ class TestIndustryMap:
         sidecar_app._INDUSTRY_CACHE["data"] = None
         sidecar_app._INDUSTRY_CACHE["ts"] = 0.0
 
-    @requires_ths
     def test_industry_map_structure(self, client, monkeypatch, reset_industry_cache):
         monkeypatch.setattr(
-            sidecar_app.ak, "stock_board_industry_name_ths", make_call(fake_ths_boards_df())
+            sidecar_app.ak, "sw_index_first_info", make_call(fake_sw_first_info_df())
         )
         monkeypatch.setattr(
             sidecar_app.ak,
-            "stock_board_industry_cons_ths",
-            lambda symbol="": fake_ths_cons_df(symbol),
+            "sw_index_third_cons",
+            lambda symbol="": fake_sw_cons_df(symbol),
         )
         resp = client.get("/industry-map")
         assert resp.status_code == 200
         body = resp.json()
         assert body["ok"] is True
         data = body["data"]
-        assert data["source"] == "ths-industry-cons"
+        assert data["source"] == "sw-industry-cons"
         assert data["count"] == 2
-        assert data["mapping"]["SH600519"] == "酿酒行业"
-        assert data["mapping"]["SZ000002"] == "半导体"
+        assert data["mapping"]["SH600519"] == "食品饮料"
+        assert data["mapping"]["SZ000002"] == "通信"
 
-    @requires_ths
-    def test_industry_map_partial_board_failure(self, client, monkeypatch, reset_industry_cache):
-        """单板块失败跳过不中断全量；全失败才 503。"""
+    def test_industry_map_prefers_cons_level1_column(self, client, monkeypatch, reset_industry_cache):
+        """成分行的 申万1级 列缺失时退回板块表的行业名称。"""
         monkeypatch.setattr(
-            sidecar_app.ak, "stock_board_industry_name_ths", make_call(fake_ths_boards_df())
+            sidecar_app.ak, "sw_index_first_info", make_call(fake_sw_first_info_df())
         )
 
         def cons(symbol=""):
-            if symbol == "半导体":
-                raise ConnectionError("board fetch down")
-            return fake_ths_cons_df(symbol)
+            df = fake_sw_cons_df(symbol)
+            if symbol == "801120.SI":
+                return df.drop(columns=["申万1级"])
+            return df
 
-        monkeypatch.setattr(sidecar_app.ak, "stock_board_industry_cons_ths", cons)
+        monkeypatch.setattr(sidecar_app.ak, "sw_index_third_cons", cons)
+        resp = client.get("/industry-map")
+        assert resp.status_code == 200
+        mapping = resp.json()["data"]["mapping"]
+        assert mapping["SH600519"] == "食品饮料"  # 退回行业名称列
+        assert mapping["SZ000002"] == "通信"
+
+    def test_industry_map_partial_board_failure(self, client, monkeypatch, reset_industry_cache):
+        """单行业失败跳过不中断全量；全失败才 503。"""
+        monkeypatch.setattr(
+            sidecar_app.ak, "sw_index_first_info", make_call(fake_sw_first_info_df())
+        )
+
+        def cons(symbol=""):
+            if symbol == "801770.SI":
+                raise ConnectionError("board fetch down")
+            return fake_sw_cons_df(symbol)
+
+        monkeypatch.setattr(sidecar_app.ak, "sw_index_third_cons", cons)
         resp = client.get("/industry-map")
         assert resp.status_code == 200
         mapping = resp.json()["data"]["mapping"]
         assert "SH600519" in mapping
         assert "SZ000002" not in mapping
 
-    @requires_ths
     def test_industry_map_all_fail_degrades(self, client, monkeypatch, reset_industry_cache):
         monkeypatch.setattr(
-            sidecar_app.ak, "stock_board_industry_name_ths", make_call(ConnectionError("ths down"))
+            sidecar_app.ak, "sw_index_first_info", make_call(ConnectionError("sw down"))
         )
         resp = client.get("/industry-map")
         assert resp.status_code == 503
@@ -1268,27 +1283,25 @@ class TestIndustryMap:
         assert body["ok"] is False
         assert body["degraded"] is True
 
-    @requires_ths
     def test_industry_map_empty_degrades(self, client, monkeypatch, reset_industry_cache):
         monkeypatch.setattr(
-            sidecar_app.ak, "stock_board_industry_name_ths", make_call(pd.DataFrame())
+            sidecar_app.ak, "sw_index_first_info", make_call(pd.DataFrame())
         )
         resp = client.get("/industry-map")
         assert resp.status_code == 503
 
-    @requires_ths
     def test_industry_map_cache_hit(self, client, monkeypatch, reset_industry_cache):
         calls = {"n": 0}
 
         def counting_boards(*a, **kw):
             calls["n"] += 1
-            return fake_ths_boards_df()
+            return fake_sw_first_info_df()
 
-        monkeypatch.setattr(sidecar_app.ak, "stock_board_industry_name_ths", counting_boards)
+        monkeypatch.setattr(sidecar_app.ak, "sw_index_first_info", counting_boards)
         monkeypatch.setattr(
             sidecar_app.ak,
-            "stock_board_industry_cons_ths",
-            lambda symbol="": fake_ths_cons_df(symbol),
+            "sw_index_third_cons",
+            lambda symbol="": fake_sw_cons_df(symbol),
         )
         r1 = client.get("/industry-map")
         r2 = client.get("/industry-map")

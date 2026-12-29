@@ -1162,12 +1162,13 @@ def spot():
 # ---------------------------------------------------------------------------
 # Industry mapping (board-fe-2 §1-②): A股行业归属回填源。
 # 源优先级（东财 clist 反爬，同任务书 §1-③ 同因）：
-#   1) ak.stock_board_industry_name_em（东财行业板块——若可达则用，但同受反爬影响）；
-#   2) ak.stock_board_industry_summary_ths（同花顺行业——非东财域，可达时可用）；
-#   3) ak.stock_individual_info_em（东财个股接口，逐股查询太重，不做全量）。基线：
-# 新浪行业：ak.stock_zh_a_alerts_cls 无行业；可用非东财行业映射为同花顺行业板内成分
-# （ak.stock_board_industry_cons_ths(symbol=行业名) 逐板块拉成分，共 7x 板块、每板块一次请求，
-#   耗时可接受）。腾讯无行业接口。故行业映射以同花顺为主源（如实记录来源）。
+#   1) ak.stock_board_industry_name_em / cons_em（东财行业——同受反爬影响，实测 RemoteDisconnected）；
+#   2) ak.stock_board_industry_cons_ths（同花顺成分）——akshare 1.18.88 中该接口不存在，
+#      stock_board_industry_info_ths 仅板块行情无成分，不可用（实测）；
+#   3) 申万一级行业（legulegu）：ak.sw_index_first_info() 返回 31 个一级行业，
+#      ak.sw_index_third_cons(symbol='801120.SI') 返回成分股（股票代码 600419.SH 形式、
+#      含 申万1级 列）——实测可用，且非东财域。腾讯/新浪无行业接口。
+# 故行业映射以申万一级为主源（如实记录 source=sw-industry-cons）。
 # 覆盖范围：仅 A 股（SH/SZ/BJ）；港股/美股行业无可用免费源——缺口如实标注不虚构（PM 口径④）。
 # ---------------------------------------------------------------------------
 
@@ -1178,36 +1179,45 @@ _INDUSTRY_INFLIGHT_LOCK = threading.Lock()
 
 
 def _compute_industry_map() -> Dict[str, Any]:
-    """Build {code: industry} from THS industry boards (non-eastmoney source).
+    """Build {code: industry} from 申万一级行业成分 (legulegu, non-eastmoney source).
 
-    逐板块拉成分（ak.stock_board_industry_cons_ths），每板块一次请求；
-    单板块失败记 warning 跳过（不中断全量）；映射空时抛错（如实降级）。
-    返回 {count, mapping: {SH600519: 酿酒行业, ...}, source: 'ths-industry-cons'}。
+    ak.sw_index_first_info() 给出 31 个申万一级行业（如 801120.SI）；
+    逐行业 ak.sw_index_third_cons(symbol=code) 拉成分股（股票代码如 600419.SH，
+    含 申万1级 列即一级行业名），共 31 次请求，耗时可控；
+    单行业失败记 warning 跳过（不中断全量）；映射空时抛错（如实降级）。
+    返回 {count, mapping: {SH600519: 食品饮料, ...}, source: 'sw-industry-cons'}。
     """
-    boards_df = _call_akshare(lambda: ak.stock_board_industry_name_ths())
+    boards_df = _call_akshare(lambda: ak.sw_index_first_info())
     if boards_df is None or len(boards_df) == 0:
-        raise RuntimeError("industry map: no THS industry boards returned")
+        raise RuntimeError("industry map: no SW first-level industries returned")
     mapping: Dict[str, str] = {}
     for record in boards_df.to_dict(orient="records"):
-        board_name = _clean_value(record.get("name") or record.get("板块名称"))
-        if not board_name or not isinstance(board_name, str):
+        board_code = _clean_value(record.get("行业代码") or record.get("code") or record.get("代码"))
+        board_name = _clean_value(record.get("行业名称") or record.get("name") or record.get("名称"))
+        if not board_code or not isinstance(board_code, str):
             continue
         try:
             cons_df = _call_akshare(
-                lambda b=board_name: ak.stock_board_industry_cons_ths(symbol=b)
+                lambda c=board_code: ak.sw_index_third_cons(symbol=c)
             )
-        except Exception as exc:  # noqa: BLE001 - 单板块失败跳过（不中断全量）
-            logger.warning("industry cons for board %s failed: %s", board_name, exc)
+        except Exception as exc:  # noqa: BLE001 - 单行业失败跳过（不中断全量）
+            logger.warning("industry cons for SW board %s failed: %s", board_code, exc)
             continue
         if cons_df is None or len(cons_df) == 0:
             continue
         for row in cons_df.to_dict(orient="records"):
-            code = _normalize_code(row.get("代码") or row.get("股票代码") or row.get("code"))
-            if code:
-                mapping[code] = board_name
+            code = _normalize_code(row.get("股票代码") or row.get("代码") or row.get("code"))
+            if not code:
+                continue
+            # 优先成分行的 申万1级 列（一级行业名），缺失时退回板块表的行业名称。
+            industry = _clean_value(row.get("申万1级")) or (
+                board_name if isinstance(board_name, str) else None
+            )
+            if industry:
+                mapping[code] = industry
     if not mapping:
         raise RuntimeError("industry map: empty mapping (all boards failed)")
-    return {"count": len(mapping), "mapping": mapping, "source": "ths-industry-cons"}
+    return {"count": len(mapping), "mapping": mapping, "source": "sw-industry-cons"}
 
 
 def _get_industry_map_cached() -> Dict[str, Any]:
@@ -1250,7 +1260,8 @@ def industry_map():
     """A股行业归属映射（board-fe-2 §1-②）。降级语义同全站：失败 503 {ok:false}。
 
     覆盖范围披露（PM 口径④）：仅 A 股（SH/SZ/BJ 前缀）；港股 HK/美股 US 无可用
-    免费行业源，不返回也不虚构。来源标注 source=ths-industry-cons（同花顺行业板块成分）。
+    免费行业源，不返回也不虚构。来源标注 source=sw-industry-cons（申万一级行业成分，
+    legulegu 数据源）。
     """
     try:
         data = _get_industry_map_cached()

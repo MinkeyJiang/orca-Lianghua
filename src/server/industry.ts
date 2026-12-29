@@ -5,8 +5,8 @@
  * （schema 有列但行业数据源从未接入，risk.ts sector_exposure 规则因此
  * 「板块归属未接入，暂不拦截」）。本模块接通数据链路：
  *
- * - 数据源：侧车 GET /industry-map（board-fe-2 新增端点，同花顺行业板块成分，
- *   非东财 clist 域，不受反爬影响）；来源与覆盖范围如实标注（source 字段透传）。
+ * - 数据源：侧车 GET /industry-map（board-fe-2 新增端点，申万一级行业成分，
+ *   legulegu 数据源，非东财 clist 域，不受反爬影响）；来源与覆盖范围如实标注（source 字段透传）。
  * - 覆盖范围（PM 口径④，不虚构）：仅 A 股（SH/SZ/BJ 前缀）；港股 HK/美股 US
  *   无可用免费行业源，缺口如实留空（industry 保持 NULL），绝不编造。
  * - 写入：stock_meta.industry 列（v22 迁移新增，只增零破坏）；UPSERT 只回填
@@ -38,7 +38,7 @@ export interface IndustryBackfillResult {
     updated: number;
     /** 映射总行数（侧车返回） */
     mappedTotal: number;
-    /** 数据源标注（侧车透传，如 ths-industry-cons） */
+    /** 数据源标注（侧车透传，如 sw-industry-cons） */
     source: string;
     /** 覆盖缺口披露：未能回填的映射行（stock_meta 无该行） */
     missingInMeta: string[];
@@ -48,7 +48,7 @@ export interface IndustryBackfillResult {
 }
 
 const COVERAGE_NOTE =
-  "行业源覆盖范围：仅 A 股（SH/SZ/BJ 前缀，来源同花顺行业板块成分）；港股(HK)/美股(US) 无可用免费行业源，行业保持为空（缺口如实披露，不虚构）。";
+  "行业源覆盖范围：仅 A 股（SH/SZ/BJ 前缀，来源申万一级行业成分，31 类）；港股(HK)/美股(US) 无可用免费行业源，行业保持为空（缺口如实披露，不虚构）。";
 
 /**
  * 执行一次行业回填：拉侧车 /industry-map → UPSERT stock_meta.industry。
