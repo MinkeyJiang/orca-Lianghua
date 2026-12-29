@@ -5,40 +5,32 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>信号列表 · 股票看板</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🚦</text></svg>" />
+  <script>
+    // 主题防闪白：读 localStorage 直接设 data-theme（首帧即目标主题）；token 契约见 src/public/theme.js
+    (function () {
+      try {
+        var t = localStorage.getItem("rt-theme");
+        if (t === "dark" || t === "contrast") document.documentElement.setAttribute("data-theme", t);
+      } catch (e) {}
+    })();
+  </script>
+  <link rel="stylesheet" href="/tokens.css" />
   <style>
     /* ============================================================
        信号列表页 · 白底 v2.2 风格（自包含，不引用 mockup 目录）
        ============================================================ */
+    /* board-themes-1：色彩 token 全量上收 tokens.css（三主题）；
+       页面级补充：--up-dim/--down-dim/--down-strong（浅色域特例，深色下由 tokens 全局接管）。 */
     :root {
-      /* 浅底三级层次 */
-      --bg: #f2f4f8;
-      --panel: #ffffff;
-      --panel-2: #f7f9fc;
-      --panel-3: #eef1f6;
-      --border: #e2e7ef;
-      --border-soft: #edf0f5;
-      --text: #1a2230;
-      --text-dim: #5c6a82;
-      --text-faint: #909cb2;
-      /* 红涨绿跌（白底校准） */
-      --up: #e0202c;
-      --up-dim: rgba(224,32,44,.08);
-      --down: #0a9e4b;
+      --up-dim: rgba(224, 32, 44, 0.08);
+      --down-dim: rgba(10, 158, 75, 0.08);
       --down-strong: #07793a;
-      --down-dim: rgba(10,158,75,.08);
-      --accent: #2563eb;
-      --accent-2: #7c3aed;
-      --warn: #b45309;
     }
     * { box-sizing: border-box; }
     html, body { margin: 0; }
     body {
-      background: var(--bg);
-      color: var(--text);
-      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif;
       font-size: 13px;
       line-height: 1.45;
-      -webkit-font-smoothing: antialiased;
     }
     a { color: var(--accent); text-decoration: none; }
     a:hover { color: var(--up-strong); }
@@ -46,32 +38,32 @@
     /* ===== 顶栏 ===== */
     header.topbar {
       position: sticky; top: 0; z-index: 100;
-      background: rgba(255,255,255,.92); backdrop-filter: blur(10px);
+      background: var(--topbar-bg); backdrop-filter: blur(10px);
       border-bottom: 1px solid var(--border);
       padding: 10px 18px;
       display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
     }
     .topbar .brand { font-size: 16px; font-weight: 700; letter-spacing: .5px; display: flex; align-items: center; gap: 8px; color: var(--text); }
     .topbar .brand .logo { font-size: 20px; }
-    .topbar .clock { color: var(--text-dim); font-size: 12px; font-variant-numeric: tabular-nums; }
+    .topbar .clock { color: var(--text-muted); font-size: 12px; font-variant-numeric: tabular-nums; }
     .spacer { flex: 1; }
 
     /* ===== 导航 ===== */
     nav.page-nav { display: flex; gap: 2px; flex-wrap: wrap; }
     nav.page-nav a {
       padding: 6px 13px; border-radius: 7px; font-size: 13px; font-weight: 500;
-      color: var(--text-dim);
+      color: var(--text-muted);
     }
-    nav.page-nav a:hover { background: var(--panel-3); color: var(--text); }
+    nav.page-nav a:hover { background: var(--surface-3); color: var(--text); }
     nav.page-nav a.active { background: var(--accent); color: #fff; }
 
     .container { max-width: 1440px; margin: 0 auto; padding: 0 16px 40px; }
 
     /* ===== 面板 ===== */
     .panel {
-      background: var(--panel); border: 1px solid var(--border);
+      background: var(--surface); border: 1px solid var(--border);
       border-radius: 12px; padding: 14px 16px; margin-top: 14px;
-      box-shadow: 0 1px 2px rgba(16,24,40,.04); overflow-x: hidden;
+      box-shadow: var(--shadow-1); overflow-x: hidden;
     }
     .panel-h { display: flex; align-items: center; gap: 10px; margin: 0 0 10px; flex-wrap: wrap; }
     .panel-h h2 { font-size: 14px; margin: 0; font-weight: 700; letter-spacing: .3px; color: var(--text); }
@@ -82,37 +74,37 @@
     th, td { padding: 7px 10px; text-align: right; border-bottom: 1px solid var(--border-soft); white-space: nowrap; }
     th { color: var(--text-faint); font-weight: 600; font-size: 11px; text-transform: uppercase; letter-spacing: .4px; }
     th:first-child, td:first-child, th:nth-child(2), td:nth-child(2) { text-align: left; }
-    tbody tr:hover { background: var(--panel-2); }
+    tbody tr:hover { background: var(--surface-2); }
     tbody tr:last-child td { border-bottom: none; }
     td.num { font-variant-numeric: tabular-nums; }
     .code-link { color: var(--accent); cursor: pointer; }
     .code-link:hover { text-decoration: underline; }
-    .pos-name { color: var(--text-dim); font-size: 11px; margin-left: 6px; }
-    .muted { color: var(--text-dim); }
+    .pos-name { color: var(--text-muted); font-size: 11px; margin-left: 6px; }
+    .muted { color: var(--text-muted); }
 
     /* ===== 徽章 ===== */
     .badge {
       display: inline-block; padding: 1px 8px; border-radius: 9px; font-size: 11px;
-      margin: 1px 4px 1px 0; border: 1px solid var(--border); color: var(--text-dim); background: var(--panel-2);
+      margin: 1px 4px 1px 0; border: 1px solid var(--border); color: var(--text-muted); background: var(--surface-2);
     }
-    .badge.info { color: var(--accent); border-color: rgba(37,99,235,.35); background: rgba(37,99,235,.06); }
-    .badge.danger { color: var(--up); border-color: rgba(224,32,44,.4); background: var(--up-dim); }
-    .badge.ok { color: var(--down-strong); border-color: rgba(10,158,75,.4); background: var(--down-dim); }
-    .badge.purple { color: var(--accent-2); border-color: rgba(124,58,237,.35); background: rgba(124,58,237,.06); }
+    .badge.info { color: var(--accent); border-color: var(--accent); background: var(--up-dim); } /* 特例：透明度纹理复用 up-dim（无 accent-dim token） */
+    .badge.danger { color: var(--up); border-color: var(--up); background: var(--up-dim); }
+    .badge.ok { color: var(--down-strong); border-color: var(--down); background: var(--down-dim); }
+    .badge.purple { color: var(--accent-2); border-color: var(--accent-2); background: var(--up-dim); } /* 特例：同上 */
 
     /* ===== 控件 ===== */
     .toolbar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 12px; }
     button {
-      background: #fff; color: var(--text);
-      border: 1px solid var(--border); border-radius: 7px;
+      background: var(--control-bg); color: var(--text);
+      border: 1px solid var(--control-border); border-radius: var(--radius-s);
       padding: 6px 13px; cursor: pointer; font-size: 12px;
     }
-    button:hover { background: var(--panel-3); border-color: var(--text-faint); }
+    button:hover { background: var(--control-hover); border-color: var(--text-faint); }
     button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
-    button.primary:hover { background: #1d4fd7; }
+    button.primary:hover { background: var(--accent); filter: brightness(1.12); }
     input, select {
-      background: #fff; color: var(--text);
-      border: 1px solid var(--border); border-radius: 7px;
+      background: var(--control-bg); color: var(--text);
+      border: 1px solid var(--control-border); border-radius: var(--radius-s);
       padding: 6px 10px; font-size: 12px; outline: none;
     }
     input:focus, select:focus { border-color: var(--accent); }
@@ -126,7 +118,7 @@
     .down { color: var(--down); }
 
     ::-webkit-scrollbar { width: 8px; height: 8px; }
-    ::-webkit-scrollbar-thumb { background: #cdd4e0; border-radius: 4px; }
+    /* 滚动条随主题：tokens.css 全局已定义 */
     ::-webkit-scrollbar-track { background: transparent; }
 
     @media (max-width: 760px) {
@@ -151,6 +143,7 @@
       <a href="/strategy.html">策略</a>
       <a href="/workspace.html">工作台</a>
     </nav>
+    <button id="theme-toggle" data-theme-toggle title="切换主题（浅色 → 深色 → 高对比循环）">☀ 浅色</button>
   </header>
 
   <div class="container">
@@ -190,6 +183,9 @@
 
   <script type="module">
     import { register } from "/refresh.js";
+    import { initTheme } from "/theme.js";
+
+    initTheme(); // 主题初始化（localStorage 持久化 + [data-theme-toggle] 绑定）
 
     const $ = (sel) => document.querySelector(sel);
 
