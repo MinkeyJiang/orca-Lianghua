@@ -14,7 +14,7 @@ import type Database from "better-sqlite3";
  */
 
 /** 当前 schema 目标版本（新增迁移时递增，并在 MIGRATIONS 追加对应步骤） */
-export const TARGET_SCHEMA_VERSION = 21;
+export const TARGET_SCHEMA_VERSION = 22;
 
 type MigrationStep = {
   version: number;
@@ -1612,8 +1612,30 @@ const v21: MigrationStep = {
   },
 };
 
+/**
+ * v22（board-fe-2 §1-②）：stock_meta.industry 行业归属列（只增零破坏）。
+ * 背景：持仓板块暴露依赖 stock_meta.industry，schema 有列但行业数据源从未接入
+ *（字段全库为空，risk.ts sector_exposure 规则「板块归属未接入，暂不拦截」）。
+ * 本迁移补上列；数据由行业回填服务（industry.ts，侧车 /industry-map 同花顺行业
+ * 源）UPSERT 回填，不在此处虚构数据。可空 TEXT，旧行不受影响；重跑幂等（先查表结构）。
+ * 覆盖范围：仅 A 股（SH/SZ/BJ）；港股/美股无可用免费源保持 NULL（不虚构，报告披露）。
+ * 回滚：`ALTER TABLE stock_meta DROP COLUMN industry;`（SQLite ≥3.35；备份三件随报告）。
+ */
+const v22: MigrationStep = {
+  version: 22,
+  name: "stock-meta-industry-column-v22",
+  up: (d) => {
+    const cols = (
+      d.prepare(`PRAGMA table_info(stock_meta)`).all() as { name: string }[]
+    ).map((c) => c.name);
+    if (!cols.includes("industry")) {
+      d.exec(`ALTER TABLE stock_meta ADD COLUMN industry TEXT;`);
+    }
+  },
+};
+
 /** 按版本号升序排列的迁移步骤 */
-const MIGRATIONS: MigrationStep[] = [v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17, v18, v19, v20, v21];
+const MIGRATIONS: MigrationStep[] = [v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17, v18, v19, v20, v21, v22];
 
 /**
  * 执行迁移：从 user_version 逐级推进到 TARGET_SCHEMA_VERSION。
