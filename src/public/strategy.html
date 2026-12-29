@@ -5,92 +5,85 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>量化策略 · 股票看板</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>📈</text></svg>" />
+  <script>
+    // 主题防闪白：读 localStorage 直接设 data-theme（首帧即目标主题）；token 契约见 src/public/theme.js
+    (function () {
+      try {
+        var t = localStorage.getItem("rt-theme");
+        if (t === "dark" || t === "contrast") document.documentElement.setAttribute("data-theme", t);
+      } catch (e) {}
+    })();
+  </script>
+  <link rel="stylesheet" href="/tokens.css" />
   <style>
     /* ============================================================
        量化策略板块页（批3d N5/M14）· 白底 v2.2 风格（自包含，无外部资源）
        ============================================================ */
     :root {
-      --bg: #f2f4f8;
-      --panel: #ffffff;
-      --panel-2: #f7f9fc;
-      --panel-3: #eef1f6;
-      --border: #e2e7ef;
-      --border-soft: #edf0f5;
-      --text: #1a2230;
-      --text-dim: #5c6a82;
-      --text-faint: #909cb2;
-      --up: #e0202c;
-      --up-dim: rgba(224,32,44,.08);
-      --down: #0a9e4b;
+      /* 页面级补充 token（浅色域特例；三主题切换时由 tokens.css 全局变量接管主色） */
+      --up-dim: rgba(224, 32, 44, 0.08);
+      --down-dim: rgba(10, 158, 75, 0.08);
       --down-strong: #07793a;
-      --down-dim: rgba(10,158,75,.08);
-      --accent: #2563eb;
-      --accent-2: #7c3aed;
-      --warn: #b45309;
     }
     * { box-sizing: border-box; }
     html, body { margin: 0; }
     body {
-      background: var(--bg);
-      color: var(--text);
-      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif;
       font-size: 13px;
       line-height: 1.45;
-      -webkit-font-smoothing: antialiased;
     }
     a { color: var(--accent); text-decoration: none; }
     a:hover { text-decoration: underline; }
 
     header.topbar {
       position: sticky; top: 0; z-index: 100;
-      background: rgba(255,255,255,.92); backdrop-filter: blur(10px);
+      background: var(--topbar-bg); backdrop-filter: blur(10px);
       border-bottom: 1px solid var(--border);
       padding: 10px 18px;
       display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
     }
     .topbar .brand { font-size: 16px; font-weight: 700; letter-spacing: .5px; display: flex; align-items: center; gap: 8px; color: var(--text); }
     .topbar .brand .logo { font-size: 20px; }
-    .topbar .clock { color: var(--text-dim); font-size: 12px; font-variant-numeric: tabular-nums; }
+    .topbar .clock { color: var(--text-muted); font-size: 12px; font-variant-numeric: tabular-nums; }
     .spacer { flex: 1; }
     nav.page-nav { display: flex; gap: 2px; flex-wrap: wrap; }
     nav.page-nav a {
       padding: 6px 13px; border-radius: 7px; font-size: 13px; font-weight: 500;
-      color: var(--text-dim);
+      color: var(--text-muted);
     }
-    nav.page-nav a:hover { background: var(--panel-3); color: var(--text); text-decoration: none; }
+    nav.page-nav a:hover { background: var(--surface-3); color: var(--text); text-decoration: none; }
     nav.page-nav a.active { background: var(--accent); color: #fff; }
 
     .container { max-width: 1440px; margin: 0 auto; padding: 0 16px 40px; }
 
-    .meta-line { color: var(--text-dim); font-size: 12px; margin: 14px 2px 0; }
+    .meta-line { color: var(--text-muted); font-size: 12px; margin: 14px 2px 0; }
 
     /* 策略卡片网格 */
     .strategy-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(430px, 1fr)); gap: 16px; margin-top: 14px; }
     .strategy-card {
-      background: var(--panel); border: 1px solid var(--border);
-      border-radius: 12px; padding: 16px 18px;
-      box-shadow: 0 1px 2px rgba(16,24,40,.04);
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: var(--radius-l); padding: 16px 18px;
+      box-shadow: var(--shadow-1);
       display: flex; flex-direction: column; gap: 10px;
     }
     .card-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
     .card-head h2 { font-size: 15px; margin: 0; font-weight: 700; }
-    .card-head .desc { color: var(--text-dim); font-size: 12px; width: 100%; }
-    .badge { display: inline-block; padding: 1px 9px; border-radius: 9px; font-size: 11px; font-weight: 600; border: 1px solid var(--border); color: var(--text-dim); background: var(--panel-2); }
-    .badge.on { color: var(--down-strong); border-color: rgba(10,158,75,.4); background: var(--down-dim); }
+    .card-head .desc { color: var(--text-muted); font-size: 12px; width: 100%; }
+    .badge { display: inline-block; padding: 1px 9px; border-radius: 9px; font-size: 11px; font-weight: 600; border: 1px solid var(--border); color: var(--text-muted); background: var(--surface-2); }
+    .badge.on { color: var(--down-strong); border-color: var(--down); background: var(--down-dim); }
     .badge.off { color: var(--text-faint); }
 
-    .section-h { font-size: 12px; font-weight: 700; color: var(--text-dim); letter-spacing: .4px; margin: 4px 0 0; }
+    .section-h { font-size: 12px; font-weight: 700; color: var(--text-muted); letter-spacing: .4px; margin: 4px 0 0; }
     .section-h .hint { font-weight: 400; color: var(--text-faint); font-size: 11px; margin-left: 6px; }
 
     table { width: 100%; border-collapse: collapse; }
     th, td { padding: 6px 8px; text-align: right; border-bottom: 1px solid var(--border-soft); white-space: nowrap; }
     th { color: var(--text-faint); font-weight: 600; font-size: 11px; }
     th:first-child, td:first-child, th:nth-child(2), td:nth-child(2) { text-align: left; }
-    tbody tr:hover { background: var(--panel-2); }
+    tbody tr:hover { background: var(--surface-2); }
     tbody tr:last-child td { border-bottom: none; }
     td.num { font-variant-numeric: tabular-nums; }
     .code-link { font-weight: 600; }
-    .muted { color: var(--text-dim); }
+    .muted { color: var(--text-muted); }
 
     /* 收益跟踪小节：统计格 */
     .track-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px 14px; }
@@ -103,8 +96,8 @@
 
     .empty-hint { color: var(--text-faint); padding: 16px 6px; text-align: center; }
     .card-error {
-      color: var(--warn); background: rgba(180,83,9,.07);
-      border: 1px dashed rgba(180,83,9,.45); border-radius: 8px;
+      color: var(--warn); background: var(--up-dim);
+      border: 1px dashed var(--warn); border-radius: var(--radius-s);
       padding: 10px 12px; font-size: 12px;
     }
     .risk-note { color: var(--warn); font-size: 11px; margin: 14px 2px 0; }
@@ -135,6 +128,7 @@
       <a class="active" href="/strategy.html">策略</a>
       <a href="/workspace.html">工作台</a>
     </nav>
+    <button id="theme-toggle" data-theme-toggle title="切换主题（浅色 → 深色 → 高对比循环）">☀ 浅色</button>
   </header>
 
   <div class="container">
@@ -147,6 +141,9 @@
 
   <script type="module">
     import { register } from "/refresh.js";
+    import { initTheme } from "/theme.js";
+
+    initTheme(); // 主题初始化（localStorage 持久化 + [data-theme-toggle] 绑定）
 
     const $ = (sel) => document.querySelector(sel);
 

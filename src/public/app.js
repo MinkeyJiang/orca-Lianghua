@@ -3,6 +3,7 @@
 
 // rt-dashboard-v1 §3：统一自动刷新模块（分档 15s / 时段联动 / 冻结角标 / 手动防抖 / 隐藏暂停）
 import { register, fetchRealtimeQuotes } from "/refresh.js";
+import { initTheme } from "/theme.js";
 
 const $ = (sel) => document.querySelector(sel);
 
@@ -108,7 +109,7 @@ function renderPositions() {
         const pctCls = q ? cls(q.percent) : "muted";
         const weightBar =
           p.weightPercent != null
-            ? `<div class="pct-bar" style="width:${Math.min(p.weightPercent * 2, 100)}%;background:${p.weightPercent > 0 ? "#58a6ff" : "#8b949e"}"></div>`
+            ? `<div class="pct-bar" style="width:${Math.min(p.weightPercent * 2, 100)}%;background:var(--accent)"></div>`
             : "";
         const buyDate = p.buyDate ? p.buyDate : "—";
         return `<tr data-id="${p.id}">
@@ -411,15 +412,17 @@ function renderKlineChart() {
   for (let i = 0; i <= 4; i++) {
     const p = pMin + ((pMax - pMin) * i) / 4;
     const yy = y(p);
-    gridLines += `<line x1="${padL}" y1="${yy}" x2="${W - padR}" y2="${yy}" stroke="#21262d" stroke-width="1"/>` +
-      `<text x="${padL - 6}" y="${yy + 4}" fill="#8b949e" font-size="10" text-anchor="end">${p.toFixed(pMax < 10 ? 3 : 2)}</text>`;
+    gridLines += `<line x1="${padL}" y1="${yy}" x2="${W - padR}" y2="${yy}" stroke="var(--chart-grid)" stroke-width="1"/>` +
+      `<text x="${padL - 6}" y="${yy + 4}" fill="var(--chart-text)" font-size="10" text-anchor="end">${p.toFixed(pMax < 10 ? 3 : 2)}</text>`;
   }
 
   let candles = "";
   let areaPath = "";
   rows.forEach((r, i) => {
     const up = r.close >= r.open;
-    const color = up ? "#f85149" : "#3fb950";
+    // board-themes-1：K线红涨绿跌从 CSS 变量取色（主题切换时重绘，语义不反转）
+    const css = getComputedStyle(document.documentElement);
+    const color = up ? css.getPropertyValue("--up").trim() || "#e0202c" : css.getPropertyValue("--down").trim() || "#0a9e4b";
     const cx = x(i);
     const bodyTop = y(Math.max(r.open, r.close));
     const bodyBot = y(Math.min(r.open, r.close));
@@ -438,17 +441,17 @@ function renderKlineChart() {
   const step = Math.max(Math.floor(n / 8), 1);
   for (let i = n - 1; i >= 0; i -= step) {
     const d = rows[i].date.slice(5);
-    dateTicks += `<text x="${x(i)}" y="${H - 8}" fill="#8b949e" font-size="10" text-anchor="middle">${d}</text>`;
+    dateTicks += `<text x="${x(i)}" y="${H - 8}" fill="var(--chart-text)" font-size="10" text-anchor="middle">${d}</text>`;
   }
 
   const last = rows[n - 1];
   el.innerHTML = `<svg viewBox="0 0 ${W} ${H}" width="100%" height="${H}" style="display:block">
     ${gridLines}
-    <path d="${areaPath}" fill="rgba(88,166,255,0.06)" stroke="none"/>
+    <path d="${areaPath}" fill="var(--chart-area)" stroke="none"/>
     ${candles}
     ${dateTicks}
-    <text x="${padL - 6}" y="${padT - 2}" fill="#8b949e" font-size="10" text-anchor="end">价</text>
-    <text x="${W - padR}" y="${H - padB + 12}" fill="#8b949e" font-size="10" text-anchor="end">最近: ${last.date} 收 ${fmt(last.close)}</text>
+    <text x="${padL - 6}" y="${padT - 2}" fill="var(--chart-text)" font-size="10" text-anchor="end">价</text>
+    <text x="${W - padR}" y="${H - padB + 12}" fill="var(--chart-text)" font-size="10" text-anchor="end">最近: ${last.date} 收 ${fmt(last.close)}</text>
   </svg>`;
 }
 
@@ -874,11 +877,11 @@ function renderEquityChart() {
   for (let i = 0; i <= 4; i++) {
     const v = vMin + ((vMax - vMin) * i) / 4;
     const yy = y(v);
-    grid += `<line x1="${padL}" y1="${yy}" x2="${W - padR}" y2="${yy}" stroke="#21262d" stroke-width="1"/>` +
-      `<text x="${padL - 6}" y="${yy + 4}" fill="#8b949e" font-size="10" text-anchor="end">${Math.round(v).toLocaleString("zh-CN")}</text>`;
+    grid += `<line x1="${padL}" y1="${yy}" x2="${W - padR}" y2="${yy}" stroke="var(--chart-grid)" stroke-width="1"/>` +
+      `<text x="${padL - 6}" y="${yy + 4}" fill="var(--chart-text)" font-size="10" text-anchor="end">${Math.round(v).toLocaleString("zh-CN")}</text>`;
   }
   const baseY = y(bt.initialCapital);
-  grid += `<line x1="${padL}" y1="${baseY}" x2="${W - padR}" y2="${baseY}" stroke="#8b949e" stroke-dasharray="4 4" stroke-width="1"/>`;
+  grid += `<line x1="${padL}" y1="${baseY}" x2="${W - padR}" y2="${baseY}" stroke="var(--chart-text)" stroke-dasharray="4 4" stroke-width="1"/>`;
 
   let path = "";
   rows.forEach((r, i) => {
@@ -888,16 +891,18 @@ function renderEquityChart() {
   let ticks = "";
   const step = Math.max(Math.floor(n / 6), 1);
   for (let i = n - 1; i >= 0; i -= step) {
-    ticks += `<text x="${x(i)}" y="${H - 6}" fill="#8b949e" font-size="10" text-anchor="middle">${rows[i].date.slice(0, 7)}</text>`;
+    ticks += `<text x="${x(i)}" y="${H - 6}" fill="var(--chart-text)" font-size="10" text-anchor="middle">${rows[i].date.slice(0, 7)}</text>`;
   }
 
   const lastVal = rows[n - 1].equity;
-  const lineColor = lastVal >= bt.initialCapital ? "#f85149" : "#3fb950";
+  // board-themes-1：权益曲线颜色随主题（盈利=红涨系，亏损=绿跌系，语义不反转）
+  const c = getComputedStyle(document.documentElement);
+  const lineColor = lastVal >= bt.initialCapital ? (c.getPropertyValue("--up").trim() || "#e0202c") : (c.getPropertyValue("--down").trim() || "#0a9e4b");
   el.innerHTML = `<svg viewBox="0 0 ${W} ${H}" width="100%" height="${H}" style="display:block">
     ${grid}
     <path d="${path}" fill="none" stroke="${lineColor}" stroke-width="1.6"/>
     ${ticks}
-    <text x="${W - padR}" y="${padT + 8}" fill="#8b949e" font-size="10" text-anchor="end">权益曲线（虚线=本金）</text>
+    <text x="${W - padR}" y="${padT + 8}" fill="var(--chart-text)" font-size="10" text-anchor="end">权益曲线（虚线=本金）</text>
   </svg>`;
 }
 
@@ -1127,11 +1132,17 @@ function bindEvents() {
     renderKlineChart();
     renderEquityChart();
   });
+  // board-themes-1：主题切换时图表重绘（K线/权益曲线取 CSS 变量色，随主题即时刷新）
+  window.addEventListener("rt-theme-change", () => {
+    renderKlineChart();
+    renderEquityChart();
+  });
 }
 
 // ---------- 启动 ----------
 async function init() {
   bindEvents();
+  initTheme(); // 主题初始化（localStorage 持久化 + [data-theme-toggle] 绑定）
   // 首屏展示三只示例行情（若自选为空且持仓为空）；F2：A09 现金状态同拉（徽章数据源）
   await Promise.all([loadWatchlist(), loadPositions(), loadExposuresStatus()]);
   loadRules();

@@ -534,9 +534,10 @@ function ensureBadge() {
     borderRadius: "10px",
     fontSize: "12px",
     fontWeight: "600",
-    border: "1px solid rgba(210,153,34,.55)",
-    color: "#b45309",
-    background: "rgba(210,153,34,.1)",
+    // board-themes-1：颜色走 tokens.css 语义变量（三主题下均可见：warn 系边界+淡底）
+    border: "1px solid var(--warn)",
+    color: "var(--warn)",
+    background: "var(--up-dim)", // 特例：透明度纹理复用（warn 无 dim 变量）
     whiteSpace: "nowrap",
   });
   const host = document.querySelector("header.topbar") || document.body;
